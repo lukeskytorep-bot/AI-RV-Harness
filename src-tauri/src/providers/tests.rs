@@ -1442,6 +1442,50 @@ fn emits_openrouter_and_custom_manual_sampling_without_leaking_to_other_provider
 }
 
 #[test]
+fn zai_direct_serializes_only_model_specific_thinking() {
+    let base = provider_base_url(ProviderKind::Zai, None).unwrap();
+    for (model, effort, thinking, expected_effort) in [
+        ("glm-4.6", Some("none"), Some("disabled"), None),
+        ("glm-4.7", Some("high"), Some("enabled"), None),
+        ("glm-5.2", Some("none"), Some("disabled"), None),
+        ("glm-5.2", Some("low"), Some("enabled"), Some("high")),
+        ("glm-5.2", Some("xhigh"), Some("enabled"), Some("max")),
+        ("glm-5.3", Some("low"), Some("enabled"), Some("low")),
+        ("glm-5.3-flash", Some("high"), Some("enabled"), Some("high")),
+        ("glm-5.3-flashx-legal", Some("max"), Some("enabled"), Some("max")),
+        ("glm-5.3-flash", None, None, None),
+        ("glm-latest", None, None, None),
+    ] {
+        let mut request = chat_request(ProviderKind::Zai, model);
+        request.max_output_tokens = Some(32_768);
+        request.reasoning_effort = effort.map(str::to_string);
+        if effort.is_some() {
+            request.reasoning_transport_kind = Some("enabled_boolean".into());
+            request.reasoning_transport_value = Some("false".into());
+        }
+
+        validate_chat_request(&request).unwrap();
+        let (url, body) = build_chat_request(&request, &base).unwrap();
+        assert_eq!(url, "https://api.z.ai/api/paas/v4/chat/completions");
+        assert_eq!(body["model"], model);
+        assert_eq!(body.get("thinking").and_then(|value| value["type"].as_str()), thinking);
+        assert_eq!(body.get("reasoning_effort").and_then(Value::as_str), expected_effort);
+        assert_eq!(body["max_tokens"], 32_768);
+        for field in ["reasoning", "clear_thinking", "do_sample", "top_p", "top_k", "seed", "stream"] {
+            assert!(body.get(field).is_none(), "unexpected field {field} for {model}");
+        }
+    }
+
+    for (model, effort) in [("glm-5.3", "none"), ("glm-5.3-flash", "medium"), ("glm-latest", "high")] {
+        let mut request = chat_request(ProviderKind::Zai, model);
+        request.reasoning_effort = Some(effort.into());
+        assert!(build_chat_request(&request, &base)
+            .unwrap_err()
+            .contains("unsupported for this Z.AI model"));
+    }
+}
+
+#[test]
 fn direct0_characterizes_direct_provider_sampling_gate_without_enabling_it() {
     for provider in [
         ProviderKind::Openai,

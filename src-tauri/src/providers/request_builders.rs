@@ -22,7 +22,17 @@ pub(super) fn build_chat_request(request: &ProviderChatRequest, base: &str) -> R
         ProviderFamily::OllamaCloud => super::ollama_cloud::build(request,base),
         ProviderFamily::Google => build_google_request(request, base),
         ProviderFamily::Anthropic => Ok(build_anthropic_request(request, base)),
-        ProviderFamily::OpenaiCompatible => Ok(build_openai_compatible_request(request, base)),
+        ProviderFamily::OpenaiCompatible => {
+            let (url, body) = build_openai_compatible_request(request, base);
+            if !matches!(request.provider, ProviderKind::Zai) {
+                return Ok((url, body));
+            }
+            let Value::Object(mut body) = body else {
+                unreachable!("OpenAI-compatible request builder returns an object");
+            };
+            super::zai::apply_reasoning(&mut body, &request.model_id, request.reasoning_effort.as_deref())?;
+            Ok((url, Value::Object(body)))
+        }
     }
 }
 
@@ -69,8 +79,10 @@ pub(super) fn build_openai_compatible_request(request: &ProviderChatRequest, bas
                 body.insert("reasoning_effort".into(), json!(value));
             }
         }
-    } else if let Some(value) = request.reasoning_transport_value.as_deref().or(request.reasoning_effort.as_deref()) {
-        body.insert("reasoning_effort".into(), json!(value));
+    } else if !matches!(request.provider, ProviderKind::Zai) {
+        if let Some(value) = request.reasoning_transport_value.as_deref().or(request.reasoning_effort.as_deref()) {
+            body.insert("reasoning_effort".into(), json!(value));
+        }
     }
     if matches!(request.provider, ProviderKind::Openrouter) {
         if let Some(routing) = request.provider_routing.as_ref() {

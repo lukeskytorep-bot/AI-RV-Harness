@@ -1,4 +1,5 @@
 import {ollamaThinkingCapability} from "./ollamaThinking";
+import { zaiDirectReasoningCapability } from "./zaiDirectReasoning";
 import registryJson from "../resources/modelReasoningRegistry.json";
 import type { ProviderKind, ProviderModel, ReasoningCapability, ReasoningEffort, ReasoningOption, ReasoningTransport } from "./types";
 
@@ -11,6 +12,7 @@ const registry = registryJson as RegistryDocument;
 
 export function applyModelReasoningRegistry(provider: ProviderKind, modelId: string, discovered: ReasoningCapability): ReasoningCapability {
   // Hosted thinking has its own model-specific native wire values. Never borrow another dialect.
+  if (provider === "zai") return zaiDirectReasoningCapability(modelId, discovered);
   if (provider === "ollama_cloud") return discovered.options ? discovered : ollamaThinkingCapability(modelId);
   if (discovered.registryVersion === registry.registryVersion && discovered.options) return discovered;
 

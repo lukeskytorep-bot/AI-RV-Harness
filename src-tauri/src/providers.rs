@@ -15,6 +15,7 @@ mod endpoint_capabilities;
 mod errors;
 mod reasoning;
 mod request_builders;
+mod zai;
 mod response_parsers;
 mod response_evidence;
 mod streaming;

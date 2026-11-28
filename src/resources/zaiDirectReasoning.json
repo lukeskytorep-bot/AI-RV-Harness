@@ -1,0 +1,23 @@
+[
+  {
+    "models": ["glm-4.6", "glm-4.7", "glm-5", "glm-5.1"],
+    "mode": "toggle",
+    "mandatory": false,
+    "options": ["none", "high"],
+    "legacyEfforts": {}
+  },
+  {
+    "models": ["glm-5.2"],
+    "mode": "effort",
+    "mandatory": false,
+    "options": ["none", "high", "max"],
+    "legacyEfforts": { "minimal": "none", "low": "high", "medium": "high", "xhigh": "max" }
+  },
+  {
+    "models": ["glm-5.3", "glm-5.3-flash", "glm-5.3-flashx", "glm-5.3-flashx-legal"],
+    "mode": "effort",
+    "mandatory": true,
+    "options": ["low", "high", "max"],
+    "legacyEfforts": {}
+  }
+]
