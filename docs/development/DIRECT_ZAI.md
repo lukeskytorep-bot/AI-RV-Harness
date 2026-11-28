@@ -35,8 +35,29 @@ For the same model IDs the native adapter sends `stream: true` and reads
 SSE through the shared timeout and cancellation transport. A complete
 stream requires `[DONE]`. Visible deltas stay separate from reasoning,
 and usage is collected when supplied. Unlisted model IDs use the existing
-non-streaming path. Preserved Thinking requires exact historical reasoning
-blocks and remains a separate continuation contract.
+non-streaming path.
+
+## Preserved Thinking
+
+Conversation and RV session flows that use provider continuation store the
+exact native `reasoning_content` from completed assistant turns for the
+listed GLM-4.7 and GLM-5 models. GLM-4.6 and unlisted models retain their
+previous behavior. Thinking Off suppresses capture and forbids replay.
+Replay requests attach reasoning to the original assistant messages in
+order and set `thinking.clear_thinking` to false when replay state is
+present. Internal reasoning stays out of the visible transcript. The
+continuation is bound to the credential, connection, endpoint, requested
+model and accepted assistant text. A legacy RV snapshot without a frozen
+continuation route continues text-only.
+
+SQLite migration 040 adds the Z.AI transport to the existing private
+continuation tables. A Conversation can use the existing Continue text-only
+action to clear incompatible continuation state.
+
+Before sending a Z.AI request, the adapter checks that explicit supported
+reasoning and Top P values still agree with their effective values.
+GLM-5.2 aliases are compared canonically. The adapter leaves saved settings
+and experiment hashes intact.
 
 Sources:
 

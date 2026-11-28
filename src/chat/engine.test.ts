@@ -1,3 +1,4 @@
+import { BrowserWorkspacesConversationsRepository } from "../storage/browser/workspacesConversationsRepository";
 import { approveChatResponseRetry } from "./responseRecovery";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProviderConfig, ProviderModel } from "../providers/types";
@@ -296,6 +297,85 @@ describe("chat engine isolation", () => {
     const priorAssistant = replayed?.messages.find((message) => message.id === "m1");
     expect(priorAssistant?.continuationState?.transport).toBe("openrouter");
     expect(priorAssistant?.continuationState && "reasoningDetails" in priorAssistant.continuationState ? priorAssistant.continuationState.reasoningDetails : undefined).toEqual(details);
+  });
+
+  it("rehydrates Z.AI reasoning in assistant message order after reopening a conversation", async () => {
+    const repository = repo([]);
+    const zai = { ...provider, provider: "zai" as const };
+    const zaiModel = { ...model, provider: "zai" as const, modelId: "glm-5.2", route: "zai:glm-5.2" };
+    const input = {
+      repository, threadId: "zai-continuity", mode: "conversation" as const, language: "en" as const,
+      providerConfig: zai, model: zaiModel, resolveBindingEndpoint: async () => "https://api.z.ai/api/paas/v4",
+    };
+    const privateTraces = [" first \n trace ", "\t second  trace "];
+    for (const [index, trace] of privateTraces.entries()) {
+      await sendChatTurn({
+        ...input, content: `Turn ${index + 1}`,
+        chat: async () => ({ content: `Visible ${index + 1}`, reasoningContent: trace, reasoningSource: "zai_reasoning_content", finishReason: "stop", usage: {} }),
+      });
+      clearAllConversationContinuationMemoryForTests();
+    }
+
+    const chat = vi.fn<NonNullable<Parameters<typeof sendChatTurn>[0]["chat"]>>()
+      .mockResolvedValue({ content: "Third answer", finishReason: "stop", usage: {} });
+    await sendChatTurn({ ...input, content: "Third turn", chat });
+    const messages = chat.mock.calls[0][0].messages;
+    expect(messages.filter((message) => message.role === "assistant").map((message) => message.continuationState))
+      .toEqual(privateTraces.map((reasoningContent, index) => expect.objectContaining({
+        transport: "zai-direct", reasoningContent, visibleContent: `Visible ${index + 1}`,
+      })));
+    expect(JSON.stringify(await repository.listChatMessages(input.threadId))).not.toContain("trace");
+
+    clearAllConversationContinuationMemoryForTests();
+    chat.mockClear();
+    await expect(sendChatTurn({ ...input, content: "Other credential", chat, providerConfig: { ...zai, credentialId: "other" } }))
+      .rejects.toBeInstanceOf(ConversationContinuationBreakError);
+    expect(chat).not.toHaveBeenCalled();
+  });
+
+  it("requires text-only approval after a rejected Z.AI capture and a Conversation restart", async () => {
+    stubLocalStorage();
+    let tick = 0;
+    const now = () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)).toISOString();
+    const repository = new BrowserWorkspacesConversationsRepository({ now });
+    const thread = await repository.createChatThread("workspace", "conversation", "Z.AI restart");
+    const input = {
+      repository, threadId: thread.id, mode: "conversation" as const, language: "en" as const,
+      providerConfig: { ...provider, provider: "zai" as const },
+      model: { ...model, provider: "zai" as const, modelId: "glm-5.2", route: "zai:glm-5.2" },
+      resolveBindingEndpoint: async () => "https://api.z.ai/api/paas/v4",
+    };
+    const answer = (content: string, reasoningContent: string) => ({
+      content, reasoningContent, reasoningSource: "zai_reasoning_content", finishReason: "stop", usage: {},
+    });
+    await sendChatTurn({ ...input, content: "First", chat: async () => answer("First answer", "first trace") });
+    const rejected = await sendChatTurn({
+      ...input, content: "Second",
+      chat: async () => answer("Second answer", "PRIVATE".repeat(80_000)),
+    });
+    expect(rejected.assistant.metadata).toEqual({ continuationCaptureInvalid: true });
+    expect(await repository.listChatMessageProviderStates(thread.id)).toHaveLength(1);
+    expect(JSON.stringify(await repository.listChatMessages(thread.id))).not.toContain("PRIVATE");
+
+    const chat = vi.fn<NonNullable<Parameters<typeof sendChatTurn>[0]["chat"]>>()
+      .mockResolvedValue(answer("Third answer", "fresh trace"));
+    await expect(sendChatTurn({ ...input, content: "Before restart", chat })).rejects
+      .toMatchObject({ name: "ConversationContinuationBreakError", messageId: rejected.assistant.id });
+    clearAllConversationContinuationMemoryForTests();
+    const reopened = { ...input, repository: new BrowserWorkspacesConversationsRepository({ now }) };
+    await expect(sendChatTurn({ ...reopened, content: "After restart", chat })).rejects
+      .toMatchObject({ name: "ConversationContinuationBreakError", messageId: rejected.assistant.id });
+    expect(chat).not.toHaveBeenCalled();
+
+    await sendChatTurn({ ...reopened, content: "Continue", chat, allowTextOnlyContinuation: true });
+    expect(chat.mock.calls[0][0].messages.some((message) => message.continuationState)).toBe(false);
+    clearAllConversationContinuationMemoryForTests();
+    const restarted = { ...input, repository: new BrowserWorkspacesConversationsRepository({ now }) };
+    expect((await restarted.repository.listChatMessages(thread.id)).find((message) => message.id === rejected.assistant.id))
+      .toMatchObject({ content: "Second answer", metadata: {} });
+    await sendChatTurn({ ...restarted, content: "Fresh chain", chat });
+    expect(chat.mock.calls[1][0].messages.flatMap((message) => message.continuationState ?? []))
+      .toEqual([expect.objectContaining({ transport: "zai-direct", reasoningContent: "fresh trace" })]);
   });
 
   it("counts replayed OpenRouter continuation state before provider dispatch and blocks an oversized context", async () => {

@@ -17,7 +17,14 @@ pub(super) fn parse_chat_response(
             let mistral_content = matches!(provider, ProviderKind::Mistral)
                 .then(|| payload.pointer("/choices/0/message/content").and_then(Value::as_array).cloned())
                 .flatten();
+            let zai_native_reasoning = matches!(provider, ProviderKind::Zai)
+                && payload.pointer("/choices/0/message/reasoning_content").is_some_and(Value::is_string);
             let mut parsed = parse_openai_compatible_response(payload, request_id)?;
+            if zai_native_reasoning
+                && parsed.reasoning_source.as_deref() == Some("openai_reasoning_content")
+            {
+                parsed.reasoning_source = Some("zai_reasoning_content".to_string());
+            }
             if matches!(provider, ProviderKind::Mistral)
                 && parsed.reasoning_source.as_deref() == Some("openai_reasoning_details")
             {

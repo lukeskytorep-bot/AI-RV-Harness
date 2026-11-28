@@ -1,3 +1,4 @@
+import { validateZaiReplay } from "../providers/zaiContinuation";
 import {validateCustomThinkingReplay} from "../providers/customThinkingContinuation";
 import {validateOllamaReplayForRequest} from "../providers/ollamaContinuation";
 import { CONTINUATION_LIMITS_V1, validateContinuationRequestBudget, validateProviderContinuationState, type ContinuationValidationCode, type ProviderContinuationState } from "../providers/continuationContract";
@@ -88,6 +89,7 @@ export function applyConversationContinuationMemory(input: {
   normalizedEndpoint: string;
   allowTextOnlyContinuation?: boolean;
   customThinkingEnabled?: boolean;
+  zaiThinkingEnabled?: boolean;
 }): { messages: ProviderMessage[]; textOnlyFallbackUsed: boolean } {
   const entries = memory.get(input.threadId);
   if (!entries?.size) return { messages: input.messages, textOnlyFallbackUsed: false };
@@ -102,7 +104,11 @@ export function applyConversationContinuationMemory(input: {
       firstBreak ??= { messageId: message.id, issue: entry.issue };
       return message;
     }
-    const compatible = entry.state.transport === "custom-openai" && !input.customThinkingEnabled
+    const compatible = entry.state.transport === "zai-direct"
+      ? input.zaiThinkingEnabled
+        ? validateZaiReplay({ state: entry.state, config: input.config, modelId: input.requestedModelId, endpoint: input.normalizedEndpoint, visibleContent: message.content })
+        : { ok: false as const, issue: { code: "incompatible_replay" as const, message: "Z.AI preserved reasoning is unavailable for the selected route or thinking is Off." } }
+      : entry.state.transport === "custom-openai" && !input.customThinkingEnabled
       ? {ok: false as const, issue: {code: "incompatible_replay" as const, message: "Custom thinking is Off or no longer supported by the selected route; continue without thinking to proceed."}}
       : entry.state.transport === "custom-openai"
       ? validateCustomThinkingReplay({state: entry.state, config: input.config, requestedModelId: input.requestedModelId, normalizedEndpoint: input.normalizedEndpoint})

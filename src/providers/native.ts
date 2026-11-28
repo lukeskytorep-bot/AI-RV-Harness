@@ -1,4 +1,4 @@
-import { canonicalZaiReasoningEffort } from "./zaiDirectReasoning";
+import { canonicalZaiReasoningEffort, isKnownZaiModel, isSupportedZaiReasoningEffort, ZAI_TOP_P_MIN } from "./zaiDirectReasoning";
 import { nativeWorkflowBinding, providerAbortFromSignal } from "../application/abortOwnership";
 import { parseProviderFinalCandidate } from "./finalCandidate";
 import { parseProviderResponseEvidence } from "./responseEvidence";
@@ -142,13 +142,22 @@ export async function providerChatAttempt(input: {
   const zaiDirect = input.config.provider === "zai";
   const requestedEffort = input.settings.requested.reasoningEffort;
   const effectiveEffort = input.settings.effective.reasoningEffort;
-  if (zaiDirect && requestedEffort !== undefined && effectiveEffort === undefined
-    && canonicalZaiReasoningEffort(input.modelId, requestedEffort) !== requestedEffort) {
-    throw new ProviderCallError({
-      code: "configuration",
-      phase: "before_dispatch",
-      message: "The saved Z.AI settings do not retain the selected reasoning effort.",
-    });
+  if (zaiDirect) {
+    const canonicalRequested = requestedEffort === undefined ? undefined : canonicalZaiReasoningEffort(input.modelId, requestedEffort);
+    const canonicalEffective = effectiveEffort === undefined ? undefined : canonicalZaiReasoningEffort(input.modelId, effectiveEffort);
+    const hasReasoningIntent = requestedEffort !== undefined && isSupportedZaiReasoningEffort(input.modelId, requestedEffort);
+    const requestedTopP = input.settings.requested.topP;
+    const effectiveTopP = input.settings.effective.topP;
+    const hasTopPIntent = requestedTopP !== undefined && requestedTopP >= ZAI_TOP_P_MIN && requestedTopP <= 1 && isKnownZaiModel(input.modelId);
+    const reasoningMismatch = (hasReasoningIntent || effectiveEffort !== undefined) && canonicalRequested !== canonicalEffective;
+    const topPMismatch = (hasTopPIntent || effectiveTopP !== undefined) && requestedTopP !== effectiveTopP;
+    if (reasoningMismatch || topPMismatch) {
+      throw new ProviderCallError({
+        code: "configuration",
+        phase: "before_dispatch",
+        message: "Saved Z.AI settings do not match the selected reasoning effort or Top P.",
+      });
+    }
   }
   const requestId = crypto.randomUUID();
   const cancel = () => {
@@ -240,6 +249,7 @@ export async function providerChatAttempt(input: {
     ...(parseProviderResponseEvidence(response.response_evidence) ? { responseEvidence: parseProviderResponseEvidence(response.response_evidence) } : {}),
     content: response.content,
     reasoningContent: response.reasoning_content ?? undefined,
+    ...(response.reasoning_source === "zai_reasoning_content" ? { zaiReasoningVisibleContent: response.content } : {}),
     reasoningDetails: response.reasoning_details ?? undefined,
     reasoningSource: response.reasoning_source ?? undefined,
     finishReason: response.finish_reason ?? undefined,

@@ -265,10 +265,26 @@ export class BrowserWorkspacesConversationsRepository implements WorkspacesConve
     const freshKey = this.providerStateFreshKey(threadId);
     const resetBefore = this.storage.getItem(resetKey);
     const freshBefore = this.storage.getItem(freshKey);
+    const messagesBefore = this.storage.getItem(CHAT_MESSAGES_KEY);
+    const messages = this.read<ChatMessage[]>(CHAT_MESSAGES_KEY, []);
+    const clearCaptureMarker = (message: ChatMessage) =>
+      message.threadId === threadId && message.role === "assistant" && message.metadata?.continuationCaptureInvalid === true;
     try {
       this.storage.setItem(resetKey, "1");
       this.storage.removeItem(freshKey);
+      if (messages.some(clearCaptureMarker)) {
+        this.write(CHAT_MESSAGES_KEY, messages.map((message) => {
+          if (!clearCaptureMarker(message)) return message;
+          const metadata = { ...message.metadata };
+          delete metadata.continuationCaptureInvalid;
+          return { ...message, metadata };
+        }));
+      }
     } catch (cause) {
+      if (this.storage.getItem(CHAT_MESSAGES_KEY) !== messagesBefore) {
+        if (messagesBefore === null) this.storage.removeItem(CHAT_MESSAGES_KEY);
+        else this.storage.setItem(CHAT_MESSAGES_KEY, messagesBefore);
+      }
       if (resetBefore === null) this.storage.removeItem(resetKey); else this.storage.setItem(resetKey, resetBefore);
       if (freshBefore === null) this.storage.removeItem(freshKey); else this.storage.setItem(freshKey, freshBefore);
       throw cause;

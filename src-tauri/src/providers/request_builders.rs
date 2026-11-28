@@ -39,6 +39,13 @@ pub(super) fn build_chat_request(request: &ProviderChatRequest, base: &str) -> R
                 body.insert("top_p".into(), json!(top_p));
             }
             super::zai::apply_reasoning(&mut body, &request.model_id, request.reasoning_effort.as_deref())?;
+            if request.messages.iter().any(|message| matches!(&message.continuation_state, Some(ProviderContinuationState::Zai(_)))) {
+                if !super::zai::preserved_thinking_enabled(&request.model_id, request.reasoning_effort.as_deref()) {
+                    return Err("Z.AI preserved reasoning requires an eligible model with thinking enabled.".into());
+                }
+                let thinking = body.entry("thinking").or_insert_with(|| json!({ "type": "enabled" }));
+                thinking["clear_thinking"] = Value::Bool(false);
+            }
             Ok((url, Value::Object(body)))
         }
     }
@@ -152,6 +159,11 @@ fn openai_message(provider: ProviderKind, message: &ProviderMessage) -> Value {
     let mut object = Map::new();
     object.insert("role".into(), Value::String(message.role.clone()));
     object.insert("content".into(), content);
+    if matches!(provider, ProviderKind::Zai) {
+        if let Some(ProviderContinuationState::Zai(state)) = message.continuation_state.as_ref() {
+            object.insert("reasoning_content".into(), Value::String(state.reasoning_content.clone()));
+        }
+    }
     if matches!(provider, ProviderKind::CustomOpenai) {
         if let Some(ProviderContinuationState::Custom(state)) = message.continuation_state.as_ref() {
             object.insert("reasoning_content".into(), Value::String(state.reasoning_content.clone()));

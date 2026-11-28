@@ -421,6 +421,8 @@ pub(super) struct OpenRouterStreamAccumulator {
     flavor: StreamingFlavor,
     content: String,
     reasoning: String,
+    zai_reasoning_content: String,
+    zai_reasoning_format_invalid: bool,
     reasoning_details: OpenRouterReasoningDetailsAccumulator,
     custom_reasoning_details: Vec<Value>,
     custom_reasoning_details_seen: bool,
@@ -592,6 +594,15 @@ impl OpenRouterStreamAccumulator {
         if !reasoning.is_empty() {
             self.reasoning.push_str(&reasoning);
         }
+        if self.flavor == StreamingFlavor::Zai {
+            match delta.get("reasoning_content") {
+                Some(Value::String(fragment)) => self.zai_reasoning_content.push_str(fragment),
+                None | Some(Value::Null) => {
+                    if !reasoning.is_empty() { self.zai_reasoning_format_invalid = true; }
+                }
+                Some(_) => self.zai_reasoning_format_invalid = true,
+            }
+        }
         if self.flavor == StreamingFlavor::OpenRouter {
             self.reasoning_details.ingest(reasoning_details_value).map_err(|message| {
                 self.error("invalid_provider_json", message, "parsing_body", request_id)
@@ -731,7 +742,9 @@ impl OpenRouterStreamAccumulator {
         } else {
             message.insert("content".into(), Value::String(self.content));
         }
-        if self.flavor != StreamingFlavor::Mistral && !self.reasoning.is_empty() {
+        if self.flavor == StreamingFlavor::Zai && !self.zai_reasoning_format_invalid && !self.zai_reasoning_content.trim().is_empty() {
+            message.insert("reasoning_content".into(), Value::String(self.zai_reasoning_content));
+        } else if self.flavor != StreamingFlavor::Mistral && !self.reasoning.is_empty() {
             message.insert("reasoning".into(), Value::String(self.reasoning));
         }
         if self.flavor == StreamingFlavor::OpenRouter && self.reasoning_details.field_seen {

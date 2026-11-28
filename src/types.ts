@@ -39,6 +39,7 @@ export interface ChatResponseRecovery {
 }
 
 export interface ChatMessageMetadata {
+  continuationCaptureInvalid?: true;
   responseRecovery?: ChatResponseRecovery;
   attachmentAttempts?: ChatAttachmentAttemptMetadata[];
   viewerOutputAttempts?: Array<Record<string, unknown>>;

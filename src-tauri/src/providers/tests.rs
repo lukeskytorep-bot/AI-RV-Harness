@@ -490,7 +490,7 @@ fn provider_message_deserializes_camel_case_continuation_state() {
         ProviderContinuationState::OpenRouter(state) => {
             assert_eq!(state.replay_fingerprint.actual_model_id.as_deref(), Some("provider-specific-model"));
         }
-        ProviderContinuationState::Google(_) | ProviderContinuationState::Anthropic(_) | ProviderContinuationState::Mistral(_) | ProviderContinuationState::Ollama(_) | ProviderContinuationState::Custom(_) => {
+        ProviderContinuationState::Google(_) | ProviderContinuationState::Anthropic(_) | ProviderContinuationState::Mistral(_) | ProviderContinuationState::Ollama(_) | ProviderContinuationState::Custom(_) | ProviderContinuationState::Zai(_) => {
             panic!("expected OpenRouter continuation state")
         }
     }
@@ -1486,6 +1486,41 @@ fn zai_direct_serializes_only_model_specific_thinking() {
 }
 
 #[test]
+fn zai_replays_bound_reasoning_in_message_order_with_clear_thinking_false() {
+    let base = provider_base_url(ProviderKind::Zai, None).unwrap();
+    let mut request = chat_request(ProviderKind::Zai, "glm-5.2");
+    let fingerprint = json!({
+        "transport":"zai-direct", "normalizedEndpoint":base, "providerConfigId":request.provider_config_id,
+        "credentialId":request.credential_id, "requestedModelId":request.model_id,
+        "stateFormat":"zai-reasoning-content", "stateFormatVersion":1
+    });
+    for (index, reasoning) in ["  first\ntrace ", " second  trace "].into_iter().enumerate() {
+        let visible = format!("answer {index}");
+        let message: ProviderMessage = serde_json::from_value(json!({
+            "role":"assistant", "content":visible,
+            "continuationState":{
+                "schemaVersion":1, "transport":"zai-direct", "format":"zai-reasoning-content",
+                "replayFingerprint":fingerprint, "reasoningContent":reasoning, "visibleContent":visible
+            }
+        })).unwrap();
+        request.messages.insert(index, message);
+    }
+    validate_chat_request(&request).unwrap();
+    validate_continuation_bindings(&request, &base).unwrap();
+    let (_, body) = build_chat_request(&request, &base).unwrap();
+    assert_eq!(body["thinking"], json!({"type":"enabled","clear_thinking":false}));
+    assert_eq!(body["messages"][0]["reasoning_content"], "  first\ntrace ");
+    assert_eq!(body["messages"][1]["reasoning_content"], " second  trace ");
+    assert!(body["messages"][2].get("reasoning_content").is_none());
+
+    request.reasoning_effort = Some("minimal".into());
+    assert!(validate_continuation_bindings(&request, &base).is_err());
+    request.reasoning_effort = None;
+    request.credential_id = "changed".into();
+    assert!(validate_continuation_bindings(&request, &base).is_err());
+}
+
+#[test]
 fn zai_direct_rejects_transport_only_and_invalid_sampling() {
     let base = provider_base_url(ProviderKind::Zai, None).unwrap();
     let mut request = chat_request(ProviderKind::Zai, "glm-5.2");
@@ -1539,6 +1574,8 @@ async fn zai_direct_reads_sse_content_reasoning_usage_and_done() {
             ": heartbeat\n\n",
             r#"data: {"choices":[{"delta":{"role":"assistant"}}]}"#,
             r#"data: {"choices":[{"delta":{"reasoning_content":"separate"}}]}"#,
+            r#"data: {"choices":[{"delta":{"reasoning_content":"  "}}]}"#,
+            r#"data: {"choices":[{"delta":{"reasoning_content":"trace"}}]}"#,
             r#"data: {"choices":[{"delta":{"content":"final"},"finish_reason":"stop"}]}"#,
             r#"data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":4,"total_tokens":11}}"#,
             "data: [DONE]",
@@ -1560,7 +1597,8 @@ async fn zai_direct_reads_sse_content_reasoning_usage_and_done() {
     ).await.unwrap();
     let parsed = parse_chat_response(ProviderKind::Zai, result.payload, result.request_id).unwrap();
     assert_eq!(parsed.content, "final");
-    assert_eq!(parsed.reasoning_content.as_deref(), Some("separate"));
+    assert_eq!(parsed.reasoning_content.as_deref(), Some("separate  trace"));
+    assert_eq!(parsed.reasoning_source.as_deref(), Some("zai_reasoning_content"));
     assert_eq!(parsed.finish_reason.as_deref(), Some("stop"));
     assert_eq!(parsed.usage.total_tokens, Some(11));
     assert_eq!(parsed.provider_request_id.as_deref(), Some("zai-1"));

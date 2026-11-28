@@ -178,6 +178,9 @@ export class SqliteWorkspacesConversationsRepository implements WorkspacesConver
   }
 
   async resetChatMessageProviderStates(threadId: string): Promise<void> {
-    await this.dependencies.executeWrite(`DELETE FROM chat_message_provider_state WHERE message_id IN (SELECT id FROM chat_messages WHERE thread_id = $1)`, [threadId]);
+    await this.dependencies.executeTransaction([
+      { query: `DELETE FROM chat_message_provider_state WHERE message_id IN (SELECT id FROM chat_messages WHERE thread_id = $1)`, values: [threadId] },
+      { query: `UPDATE chat_messages SET metadata_json = json_remove(metadata_json, '$.continuationCaptureInvalid') WHERE thread_id = $1 AND role = 'assistant' AND CASE WHEN json_valid(metadata_json) THEN json_type(metadata_json, '$.continuationCaptureInvalid') IS NOT NULL ELSE 0 END`, values: [threadId] },
+    ]);
   }
 }

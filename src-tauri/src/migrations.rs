@@ -203,6 +203,11 @@ pub(crate) const MIGRATION_SPECS: &[MigrationSpec] = &[
         description: "profile_clean_start",
         sql: include_str!("../migrations/039_profile_clean_start.sql"),
     },
+    MigrationSpec {
+        version: 40,
+        description: "zai_preserved_thinking",
+        sql: include_str!("../migrations/040_zai_preserved_thinking.sql"),
+    },
 ];
 
 pub(crate) const CURRENT_MIGRATION_VERSION: i64 =
@@ -225,13 +230,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_is_contiguous_and_current_version_is_039() {
+    fn registry_is_contiguous_and_current_version_is_040() {
         let versions = MIGRATION_SPECS
             .iter()
             .map(|migration| migration.version)
             .collect::<Vec<_>>();
-        assert_eq!(versions, (1_i64..=39).collect::<Vec<_>>());
-        assert_eq!(CURRENT_MIGRATION_VERSION, 39);
+        assert_eq!(versions, (1_i64..=40).collect::<Vec<_>>());
+        assert_eq!(CURRENT_MIGRATION_VERSION, 40);
         assert_eq!(registered_migrations().len(), MIGRATION_SPECS.len());
     }
 }

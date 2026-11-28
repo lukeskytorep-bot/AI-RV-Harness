@@ -64,6 +64,18 @@ describe("Z.AI direct transport", () => {
     expect(bridge.invoke).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [{ reasoningEffort: "minimal" }, { reasoningEffort: "high" }],
+    [{ reasoningEffort: "none" }, {}],
+    [{ topP: 0.8 }, {}],
+    [{ topP: 0.8 }, { topP: 0.7 }],
+    [{}, { topP: 0.8 }],
+  ] as const)("rejects inconsistent Z.AI settings before IPC (%j, %j)", async (requested, effective) => {
+    await expect(send({ requested, effective, omitted: [] }))
+      .rejects.toMatchObject({ details: { code: "configuration", phase: "before_dispatch" } });
+    expect(bridge.invoke).not.toHaveBeenCalled();
+  });
+
   it("sends manual top_p, keeps Auto omitted and retains maxOutputTokens", async () => {
     const requested = { topP: 0.01, maxOutputTokens: 32768 };
     const wire = await send(resolveGenerationSettings(model.capabilities, requested, context));

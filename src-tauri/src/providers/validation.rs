@@ -41,6 +41,7 @@ pub(super) fn validate_chat_request(request: &ProviderChatRequest) -> Result<(),
                     | (super::ProviderKind::Anthropic, ProviderContinuationState::Anthropic(_))
                     | (super::ProviderKind::Mistral, ProviderContinuationState::Mistral(_))
                     | (super::ProviderKind::OllamaCloud, ProviderContinuationState::Ollama(_))
+                    | (super::ProviderKind::Zai, ProviderContinuationState::Zai(_))
                     | (super::ProviderKind::CustomOpenai, ProviderContinuationState::Custom(_))
             );
             if !supported {
@@ -483,6 +484,33 @@ pub(super) fn validate_continuation_bindings(request: &ProviderChatRequest, norm
                     }
                 }
                 serde_json::to_vec(state).map_err(|_| "invalid Mistral continuation state".to_string())?.len()
+            }
+            ProviderContinuationState::Zai(state) => {
+                if !matches!(request.provider, super::ProviderKind::Zai)
+                    || !super::zai::preserved_thinking_enabled(&request.model_id, request.reasoning_effort.as_deref())
+                {
+                    return Err("Z.AI preserved reasoning requires an eligible model with thinking enabled.".into());
+                }
+                let fingerprint = &state.replay_fingerprint;
+                if state.schema_version != 1 || state.transport != "zai-direct" || state.format != "zai-reasoning-content"
+                    || fingerprint.transport != "zai-direct" || fingerprint.state_format != state.format
+                    || fingerprint.state_format_version != 1
+                {
+                    return Err("Unsupported Z.AI continuation format.".into());
+                }
+                if fingerprint.normalized_endpoint != normalized_endpoint
+                    || fingerprint.provider_config_id != request.provider_config_id
+                    || fingerprint.credential_id != request.credential_id
+                    || fingerprint.requested_model_id != request.model_id
+                {
+                    return Err("Z.AI continuation fingerprint mismatch.".into());
+                }
+                if !message.images.is_empty() || state.visible_content != message.content
+                    || state.reasoning_content.trim().is_empty() || state.reasoning_content.len() > MAX_BLOCK_BYTES
+                {
+                    return Err("Z.AI reasoning is invalid or does not match the assistant text.".into());
+                }
+                serde_json::to_vec(state).map_err(|_| "Invalid Z.AI continuation state.".to_string())?.len()
             }
             ProviderContinuationState::Custom(state) => {
                 if !matches!(request.provider, super::ProviderKind::CustomOpenai)

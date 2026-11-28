@@ -1,3 +1,5 @@
+import { captureZaiContinuation } from "../providers/zaiContinuation";
+import { canonicalZaiReasoningEffort, supportsZaiPreservedThinking } from "../providers/zaiDirectReasoning";
 import {captureCustomThinkingState} from "../providers/customThinkingContinuation";
 import {captureOllamaContinuationState} from "../providers/ollamaContinuation";
 import { chatResponseNeedsResolution, withChatResponseOperation } from "./responseRecovery";
@@ -184,21 +186,30 @@ export async function sendChatTurn(input: {
 async function hydrateConversationContinuationPersistence(input: {
   repository: ChatRepository;
   threadId: string;
+  history: ChatMessage[];
   allowTextOnlyContinuation?: boolean;
 }): Promise<void> {
-  if (!shouldHydrateConversationContinuationPersistence(input.threadId)) return;
   try {
+    const invalid = input.history.find((message) => message.role === "assistant" && message.metadata?.continuationCaptureInvalid === true);
+    if (invalid) {
+      throw new ConversationContinuationBreakError(invalid.id, {
+        code: "invalid_payload",
+        message: "Provider continuation could not be saved for an earlier assistant message. Continue text-only to start a fresh chain.",
+      });
+    }
+    if (!shouldHydrateConversationContinuationPersistence(input.threadId)) return;
     const bindings = await input.repository.listChatMessageProviderStates(input.threadId);
     for (const binding of bindings) {
       rememberConversationContinuationState(input.threadId, binding.ownerId, binding.state);
     }
   } catch (cause) {
-    if (!(cause instanceof ProviderContinuationPersistenceError)) throw cause;
-    const issue = {
-      code: cause.code === "persistence_integrity" ? "invalid_payload" as const : cause.code,
-      message: cause.message,
-    };
-    if (!input.allowTextOnlyContinuation) throw new ConversationContinuationBreakError(cause.ownerId, issue);
+    const failure = cause instanceof ProviderContinuationPersistenceError
+      ? new ConversationContinuationBreakError(cause.ownerId, {
+          code: cause.code === "persistence_integrity" ? "invalid_payload" : cause.code,
+          message: cause.message,
+        })
+      : cause;
+    if (!(failure instanceof ConversationContinuationBreakError) || !input.allowTextOnlyContinuation) throw failure;
     await input.repository.resetChatMessageProviderStates(input.threadId);
     clearConversationContinuationMemory(input.threadId);
     suppressConversationContinuationPersistenceHydration(input.threadId);
@@ -252,6 +263,7 @@ async function executeChatTurn(input: Parameters<typeof sendChatTurn>[0], append
     await hydrateConversationContinuationPersistence({
       repository: input.repository,
       threadId: input.threadId,
+      history: storedHistory,
       allowTextOnlyContinuation: input.allowTextOnlyContinuation,
     });
 
@@ -298,11 +310,15 @@ async function executeChatTurn(input: Parameters<typeof sendChatTurn>[0], append
   const customThinkingEnabled = input.providerConfig.provider === "custom_openai"
     && effectiveCustomProfile === "llama_cpp"
     && customTurnSettings?.effective.customReasoningMode === "on";
+  const selectedZaiEffort = input.requestedSettings?.reasoningEffort;
+  const zaiThinkingEnabled = input.providerConfig.provider === "zai"
+    && supportsZaiPreservedThinking(input.model.modelId)
+    && (selectedZaiEffort === undefined || canonicalZaiReasoningEffort(input.model.modelId, selectedZaiEffort) !== "none");
   const continuationConfig = input.providerConfig.provider === "custom_openai"
     ? { ...input.providerConfig, customCompatibilityProfile: effectiveCustomProfile }
     : input.providerConfig;
   if (input.mode === "conversation" && (["openrouter", "google", "mistral", "ollama_cloud"].includes(input.providerConfig.provider)
-    || (input.providerConfig.provider === "custom_openai" && customThinkingEnabled)) && (!input.chat || hasContinuationMemory)) {
+    || (input.providerConfig.provider === "custom_openai" && customThinkingEnabled) || zaiThinkingEnabled) && (!input.chat || hasContinuationMemory)) {
     normalizedEndpoint = await (input.resolveBindingEndpoint ?? providerBindingEndpoint)(input.providerConfig);
   }
   if (hasContinuationMemory) {
@@ -317,6 +333,7 @@ async function executeChatTurn(input: Parameters<typeof sendChatTurn>[0], append
       normalizedEndpoint,
       allowTextOnlyContinuation: input.allowTextOnlyContinuation,
       customThinkingEnabled,
+      zaiThinkingEnabled,
     });
     messages = replay.messages;
     if (replay.textOnlyFallbackUsed) {
@@ -458,13 +475,17 @@ async function executeChatTurn(input: Parameters<typeof sendChatTurn>[0], append
     | ReturnType<typeof captureMistralContinuationState>
     | ReturnType<typeof captureOllamaContinuationState>
     | ReturnType<typeof captureCustomThinkingState>
+    | ReturnType<typeof captureZaiContinuation>
     | undefined;
   const continuationDetailsPresent = input.providerConfig.provider === "custom_openai"
     ? customThinkingEnabled && response.reasoningSource === "openai_reasoning_content" && Boolean(response.reasoningContent?.trim())
     : input.providerConfig.provider === "openrouter"
     ? response.reasoningDetails !== undefined
     : Boolean(response.reasoningDetails?.length);
-  if (input.mode === "conversation" && continuationDetailsPresent && ["openrouter", "google", "mistral", "ollama_cloud", "custom_openai"].includes(input.providerConfig.provider)) {
+  if (input.mode === "conversation" && zaiThinkingEnabled && response.reasoningSource === "zai_reasoning_content") {
+    normalizedEndpoint ??= await (input.resolveBindingEndpoint ?? providerBindingEndpoint)(input.providerConfig);
+    continuationCapture = captureZaiContinuation({ config: input.providerConfig, modelId: input.model.modelId, endpoint: normalizedEndpoint, response });
+  } else if (input.mode === "conversation" && continuationDetailsPresent && ["openrouter", "google", "mistral", "ollama_cloud", "custom_openai"].includes(input.providerConfig.provider)) {
     normalizedEndpoint ??= await (input.resolveBindingEndpoint ?? providerBindingEndpoint)(input.providerConfig);
     continuationCapture = input.providerConfig.provider === "custom_openai"
       ? captureCustomThinkingState({config: continuationConfig, requestedModelId: input.model.modelId, normalizedEndpoint, reasoningContent: response.reasoningContent, reasoningSource: response.reasoningSource, visibleContent: response.content})
@@ -496,7 +517,10 @@ async function executeChatTurn(input: Parameters<typeof sendChatTurn>[0], append
   input.signal?.throwIfAborted();
   const assistant = continuationCapture?.state
     ? await input.repository.appendAssistantMessageWithProviderState(input.threadId, response.content, continuationCapture.state)
-    : await input.repository.appendChatMessage(input.threadId, "assistant", response.content);
+    : await input.repository.appendChatMessage(
+      input.threadId, "assistant", response.content,
+      continuationCapture?.issue ? { continuationCaptureInvalid: true } : undefined,
+    );
   await persistResponseState({ state: "complete", attempts: [...priorResponseAttempts, { ...responseAttempt, outcome: "complete" }] });
   if (continuationCapture?.state) rememberConversationContinuationState(input.threadId, assistant.id, continuationCapture.state);
   else if (continuationCapture?.issue) rememberConversationContinuationIssue(input.threadId, assistant.id, continuationCapture.issue);

@@ -433,9 +433,9 @@ it("migrates SQLite profiles to Standard by default and reopens a stored Clean s
     createId: () => "clean",
   });
   try {
-    for (const migration of migrations.slice(0, -1)) database.exec(readFileSync(new URL(migration, migrationDirectory), "utf8"));
+    for (const migration of migrations.filter((name) => name < "039_")) database.exec(readFileSync(new URL(migration, migrationDirectory), "utf8"));
     database.exec("INSERT INTO profiles (id, display_name, created_at, updated_at, default_viewer_system_prompt) VALUES ('legacy', 'Legacy', 't', 't', 'Saved guidance')");
-    expect(migrations.at(-1)).toBe("039_profile_clean_start.sql");
+    expect(migrations).toContain("039_profile_clean_start.sql");
     database.exec(readFileSync(new URL("039_profile_clean_start.sql", migrationDirectory), "utf8"));
     expect(() => database.exec("UPDATE profiles SET clean_start = 2 WHERE id = 'legacy'")).toThrow();
     await repository.createProfile({ name: "Clean", cleanStart: true });

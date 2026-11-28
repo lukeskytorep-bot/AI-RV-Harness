@@ -14,7 +14,12 @@ describe("S2 streaming workflow boundaries", () => {
     expect(messages).toContain("provisional-stream");
     expect(engine).toContain('streamWorkflowContext: "manual_rv"');
     expect(engine).toContain('streamWorkflowContext: "conversation"');
-    expect(engine.indexOf("onStreamEvent: input.onStreamEvent")).toBeLessThan(engine.indexOf('appendChatMessage(input.threadId, "assistant"'));
+    const streamCallback = engine.indexOf("onStreamEvent: input.onStreamEvent");
+    const plainAppend = engine.search(/appendChatMessage\(\s*input\.threadId,\s*"assistant"/);
+    const appendWithProviderState = engine.indexOf("appendAssistantMessageWithProviderState(input.threadId");
+    expect(streamCallback).toBeGreaterThanOrEqual(0);
+    expect(streamCallback).toBeLessThan(plainAppend);
+    expect(streamCallback).toBeLessThan(appendWithProviderState);
   });
 
   it("keeps RV Session Viewer and Monitor previews ephemeral while durable transcript writes remain controller-owned", () => {

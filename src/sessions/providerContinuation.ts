@@ -1,3 +1,4 @@
+import { captureZaiContinuation, validateZaiReplay, zaiContinuationFingerprint, ZAI_DIRECT_ENDPOINT } from "../providers/zaiContinuation";
 import {captureOllamaContinuationState,validateOllamaReplayForRequest} from "../providers/ollamaContinuation";
 import { validateContinuationRequestBudget, type ProviderContinuationState } from "../providers/continuationContract";
 import { captureAnthropicContinuationState, validateAnthropicReplayForRequest } from "../providers/anthropicContinuation";
@@ -39,13 +40,13 @@ function requireSupportedSessionContinuationRoute(
   route: SessionContinuationRouteSnapshot,
 ): SessionContinuationRouteSnapshot {
   const runtimeRoute = route as unknown as RuntimeSessionContinuationRouteSnapshot;
-  if (runtimeRoute.transport === "openrouter" || runtimeRoute.transport === "google-native" || runtimeRoute.transport === "anthropic-native" || runtimeRoute.transport === "mistral-native" || runtimeRoute.transport === "ollama-cloud") return route;
+  if (runtimeRoute.transport === "openrouter" || runtimeRoute.transport === "google-native" || runtimeRoute.transport === "anthropic-native" || runtimeRoute.transport === "mistral-native" || runtimeRoute.transport === "ollama-cloud" || runtimeRoute.transport === "zai-direct") return route;
   throw new SessionContinuationError("Unsupported frozen provider continuation transport.");
 }
 
 export function captureSessionContinuationRoute(config: ProviderConfig, model: ProviderModel): SessionContinuationRouteSnapshot | undefined {
   if (model.providerConfigId !== config.id || model.provider !== config.provider) {
-    if (config.provider === "openrouter" || config.provider === "google" || config.provider === "anthropic" || config.provider === "mistral" || config.provider === "ollama_cloud") throw new SessionContinuationError("Viewer model/provider route mismatch while freezing continuation state.");
+    if (config.provider === "openrouter" || config.provider === "google" || config.provider === "anthropic" || config.provider === "mistral" || config.provider === "ollama_cloud" || config.provider === "zai") throw new SessionContinuationError("Viewer model/provider route mismatch while freezing continuation state.");
     return undefined;
   }
   if (config.provider === "openrouter") {
@@ -93,6 +94,7 @@ export function captureSessionContinuationRoute(config: ProviderConfig, model: P
       stateFormatVersion: 1,
     };
   }
+  if (config.provider === "zai") return zaiContinuationFingerprint(config, model.modelId, ZAI_DIRECT_ENDPOINT);
   if (config.provider === "ollama_cloud") {
     return {
       transport: "ollama-cloud",
@@ -137,6 +139,9 @@ export function validateFrozenSessionContinuationRequest(
     transportMismatch = config.provider !== "mistral"
       || route.normalizedEndpoint !== MISTRAL_ENDPOINT
       || route.stateFormat !== "mistral-assistant-content";
+  } else if (route.transport === "zai-direct") {
+    transportMismatch = !zaiContinuationFingerprint(config, requestedModelId, route.normalizedEndpoint)
+      || route.stateFormat !== "zai-reasoning-content";
   } else if (route.transport === "ollama-cloud") {
     transportMismatch = config.provider !== "ollama_cloud"
       || route.normalizedEndpoint !== OLLAMA_ENDPOINT
@@ -166,6 +171,8 @@ export function validateFrozenSessionContinuationRoute(
     expectedProvider = "anthropic";
   } else if (route.transport === "mistral-native") {
     expectedProvider = "mistral";
+  } else if (route.transport === "zai-direct") {
+    expectedProvider = "zai";
   } else if (route.transport === "ollama-cloud") {
     expectedProvider = "ollama_cloud";
   } else {
@@ -197,6 +204,14 @@ export function captureSessionContinuationState(input: {
       normalizedEndpoint: route.normalizedEndpoint,
       reasoningDetails: input.response.reasoningDetails,
       continuationDiagnostics: input.response.continuationDiagnostics,
+    });
+  }
+  if (route.transport === "zai-direct") {
+    return captureZaiContinuation({
+      config: input.providerConfig,
+      modelId: input.model.modelId,
+      endpoint: route.normalizedEndpoint,
+      response: input.response,
     });
   }
   if (!input.response.reasoningDetails?.length) return {};
@@ -252,6 +267,9 @@ export async function persistSessionAssistantResponse(input: {
     return {};
   }
   const captured = captureSessionContinuationState(input);
+  if (captured.state?.transport === "zai-direct" && input.event.content !== captured.state.visibleContent) {
+    throw new SessionContinuationError("Z.AI reasoning cannot be replayed after the assistant text was changed.");
+  }
   if (captured.issue) {
     await input.repository.appendSessionEvent(input.sessionId, {
       ...input.event,
@@ -285,6 +303,7 @@ function replayStateForRoute(input: {
   route: SessionContinuationRouteSnapshot;
   config: ProviderConfig;
   requestedModelId: string;
+  visibleContent: string;
 }): { ok: true; state: ProviderContinuationState } | { ok: false; issue: { message: string } } {
   const route = requireSupportedSessionContinuationRoute(input.route);
   if (route.transport === "openrouter") {
@@ -305,6 +324,12 @@ function replayStateForRoute(input: {
   if (route.transport === "mistral-native") {
     return validateMistralReplayForRequest({
       state: input.state, config: input.config, requestedModelId: input.requestedModelId, normalizedEndpoint: route.normalizedEndpoint,
+    });
+  }
+  if (route.transport === "zai-direct") {
+    return validateZaiReplay({
+      state: input.state, config: input.config, modelId: input.requestedModelId,
+      endpoint: route.normalizedEndpoint, visibleContent: input.visibleContent,
     });
   }
   if (route.transport === "ollama-cloud") {
@@ -332,7 +357,7 @@ export async function hydrateSessionMessageContinuationForRequest(input: {
     if (marker?.status === "invalid") throw new SessionContinuationError("A persisted assistant Session event records invalid provider continuation state.");
     return input.message;
   }
-  const replay = replayStateForRoute({ state: binding.state, route, config: input.config, requestedModelId: input.requestedModelId });
+  const replay = replayStateForRoute({ state: binding.state, route, config: input.config, requestedModelId: input.requestedModelId, visibleContent: input.message.content });
   if (!replay.ok) throw new SessionContinuationError(`Persisted provider continuation state is incompatible with the frozen session route: ${replay.issue.message}`);
   return { ...input.message, continuationState: structuredClone(replay.state) };
 }
@@ -354,7 +379,7 @@ export async function hydrateSessionMessageContinuation(input: {
     if (marker?.status === "invalid") throw new SessionContinuationError("A persisted assistant Session event records invalid provider continuation state.");
     return input.message;
   }
-  const replay = replayStateForRoute({ state: binding.state, route, config: input.config, requestedModelId: input.model.modelId });
+  const replay = replayStateForRoute({ state: binding.state, route, config: input.config, requestedModelId: input.model.modelId, visibleContent: input.message.content });
   if (!replay.ok) throw new SessionContinuationError(`Persisted provider continuation state is incompatible with the frozen session route: ${replay.issue.message}`);
   return { ...input.message, continuationState: structuredClone(replay.state) };
 }

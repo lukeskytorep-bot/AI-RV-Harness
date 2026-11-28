@@ -401,4 +401,48 @@ describe("provider continuation session bridge", () => {
     expect(hydrated.continuationState && "content" in hydrated.continuationState ? hydrated.continuationState.content : undefined).toEqual(chunks);
   });
 
+  it("freezes, stores and rehydrates exact Z.AI continuation only on the matching Session route", async () => {
+    const zai = { ...config, provider: "zai" as const };
+    const zaiModel = { ...model, provider: "zai" as const, modelId: "glm-5.2", route: "zai:glm-5.2" };
+    const route = captureSessionContinuationRoute(zai, zaiModel);
+    expect(route?.transport).toBe("zai-direct");
+    expect(captureSessionContinuationRoute(zai, { ...zaiModel, modelId: "glm-4.6" })).toBeUndefined();
+    const response = { content: "Final", reasoningContent: "  exact \n reasoning  ", reasoningSource: "zai_reasoning_content", finishReason: "stop", usage: {} };
+    const event: SessionEventRecord = {
+      id: "zai-answer", sessionId: "session-1", sequenceNumber: 1, createdAt: "now",
+      eventType: "VIEWER_RESPONSE", role: "assistant", content: "Final", metadata: { continuationState: { status: "stored" } },
+    };
+    const appendSessionEventWithProviderState = vi.fn(async () => event);
+    const persisted = await persistSessionAssistantResponse({
+      repository: { appendSessionEvent: vi.fn(), appendSessionEventWithProviderState },
+      sessionId: event.sessionId, event, response, providerConfig: zai, model: zaiModel, route,
+    });
+    expect(persisted.state).toMatchObject({ transport: "zai-direct", reasoningContent: response.reasoningContent });
+    expect(appendSessionEventWithProviderState).toHaveBeenCalledOnce();
+    const state = persisted.state!;
+    const binding: ProviderContinuationStateBinding = {
+      ownerId: event.id, format: state.format, formatVersion: 1, transport: state.transport,
+      replayFingerprint: state.replayFingerprint, state: structuredClone(state),
+      payloadSha256: "test", payloadSizeBytes: 100, createdAt: "now",
+    };
+    const hydrate = (content: string, frozen = route) => hydrateSessionMessageContinuation({
+      repository: { getSessionEventProviderState: async () => binding },
+      snapshot: { ...snapshot(), continuationRoute: frozen },
+      config: zai, model: zaiModel, event, message: { role: "assistant", content },
+    });
+    await expect(hydrate("Final")).resolves.toMatchObject({ continuationState: state });
+    await expect(hydrate("Changed")).rejects.toThrow(/does not match/);
+    const legacy = await hydrateSessionMessageContinuation({
+      repository: { getSessionEventProviderState: vi.fn() }, snapshot: { ...snapshot(), continuationRoute: undefined },
+      config: zai, model: zaiModel, event, message: { role: "assistant", content: "Final" },
+    });
+    expect(legacy.continuationState).toBeUndefined();
+    expect(captureSessionContinuationState({ response: { ...response, finishReason: "length" }, providerConfig: zai, model: zaiModel, route })).toEqual({});
+    expect(captureSessionContinuationState({
+      response: { ...response, zaiReasoningVisibleContent: "Changed by controller" },
+      providerConfig: zai, model: zaiModel, route,
+    })).toMatchObject({ issue: { code: "incompatible_replay" } });
+    expect(captureSessionContinuationState({ response: { ...response, reasoningSource: "openai_reasoning" }, providerConfig: zai, model: zaiModel, route })).toEqual({});
+  });
+
 });

@@ -1,3 +1,4 @@
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import openRouterFixture from "../providers/continuation-fixtures/openrouter-reasoning-details.json";
 import { validateProviderContinuationState, type ProviderContinuationState } from "../providers/continuationContract";
@@ -194,18 +195,56 @@ describe("OPENROUTER-CONTINUITY-PERSISTENCE-1", () => {
     expect(transactions[0]![1]!.values?.[0]).toBe(assistant.id);
   });
 
-  it("uses a registered SECURITY-IPC delete for durable SQLite Conversation continuation reset", async () => {
-    const writes: Array<{ query: string; values?: unknown[] }> = [];
-    const repository = new SqliteWorkspacesConversationsRepository({
-      select: async <T>() => [] as T,
-      executeWrite: async (query, values) => { writes.push({ query, values }); return { rowsAffected: 1 }; },
-      executeTransaction: async () => [],
-      now: () => timestamp,
-    });
-    await repository.resetChatMessageProviderStates("thread-1");
-    expect(writes).toHaveLength(1);
-    expect(operationForWriteQuery(writes[0]!.query)).toBe("continuation_delete_chat_message_provider_state_01");
-    expect(writes[0]!.values).toEqual(["thread-1"]);
+  it("clears only the selected Conversation markers and state in one registered SQLite transaction", async () => {
+    const database = new DatabaseSync(":memory:");
+    try {
+      database.exec(`
+        CREATE TABLE chat_messages (id TEXT PRIMARY KEY, thread_id TEXT, role TEXT, metadata_json TEXT);
+        CREATE TABLE chat_message_provider_state (message_id TEXT);
+        INSERT INTO chat_messages VALUES
+          ('a', 'thread-1', 'assistant', '{"continuationCaptureInvalid":true,"attachmentAttempts":[]}'),
+          ('u', 'thread-1', 'user', '{"responseRecovery":{"state":"complete"}}'),
+          ('b', 'thread-2', 'assistant', '{"continuationCaptureInvalid":true}');
+        INSERT INTO chat_message_provider_state VALUES ('a'), ('b');
+      `);
+      const operations: string[] = [];
+      const repository = new SqliteWorkspacesConversationsRepository({
+        select: async <T>() => [] as T,
+        executeWrite: async () => { throw new Error("Expected transactional reset"); },
+        executeTransaction: async (statements) => {
+          database.exec("BEGIN");
+          try {
+            const changes = statements.map(({ query, values = [] }) => {
+              operations.push(operationForWriteQuery(query));
+              const bindings = Object.fromEntries(values.map((value, index) => [`$${index + 1}`, value as SQLInputValue]));
+              return Number(database.prepare(query).run(bindings).changes);
+            });
+            database.exec("COMMIT");
+            return changes;
+          } catch (cause) {
+            database.exec("ROLLBACK");
+            throw cause;
+          }
+        },
+        now: () => timestamp,
+      });
+      database.exec("CREATE TRIGGER fail_reset BEFORE UPDATE ON chat_messages BEGIN SELECT RAISE(ABORT, 'test reset failed'); END");
+      await expect(repository.resetChatMessageProviderStates("thread-1")).rejects.toThrow("test reset failed");
+      expect(database.prepare("SELECT * FROM chat_message_provider_state").all()).toEqual([{ message_id: "a" }, { message_id: "b" }]);
+      database.exec("DROP TRIGGER fail_reset");
+      operations.length = 0;
+
+      await repository.resetChatMessageProviderStates("thread-1");
+      expect(operations).toEqual(["continuation_delete_chat_message_provider_state_01", "continuation_clear_chat_capture_marker_01"]);
+      expect(database.prepare("SELECT * FROM chat_message_provider_state").all()).toEqual([{ message_id: "b" }]);
+      expect(database.prepare("SELECT id, metadata_json FROM chat_messages ORDER BY id").all()).toEqual([
+        { id: "a", metadata_json: '{"attachmentAttempts":[]}' },
+        { id: "b", metadata_json: '{"continuationCaptureInvalid":true}' },
+        { id: "u", metadata_json: '{"responseRecovery":{"state":"complete"}}' },
+      ]);
+    } finally {
+      database.close();
+    }
   });
 
   it("restores exact SQLite Conversation and Session provider state rows through the shared integrity validator", async () => {

@@ -209,6 +209,7 @@ enum ProviderContinuationState {
     Google(GoogleContinuationState),
     Anthropic(AnthropicContinuationState),
     Ollama(OllamaContinuationState),
+    Zai(ZaiContinuationState),
     Custom(CustomThinkingContinuationState),
     Mistral(MistralContinuationState),
 }
@@ -262,6 +263,18 @@ struct OllamaContinuationState {
     format: String,
     replay_fingerprint: ProviderReplayFingerprint,
     content: Vec<Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ZaiContinuationState {
+    schema_version: u8,
+    #[serde(deserialize_with = "deserialize_zai_transport")]
+    transport: String,
+    format: String,
+    replay_fingerprint: ProviderReplayFingerprint,
+    reasoning_content: String,
+    visible_content: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -399,6 +412,14 @@ impl ProviderCallError {
     fn configuration(message: impl Into<String>) -> Self {
         Self::new("configuration", message, "before_dispatch")
     }
+}
+
+fn deserialize_zai_transport<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    if value != "zai-direct" {
+        return Err(serde::de::Error::custom("not a Z.AI direct continuation transport"));
+    }
+    Ok(value)
 }
 
 fn deserialize_ollama_transport<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
@@ -714,6 +735,12 @@ pub async fn provider_chat(
         let mut failure=ProviderCallError::new("model_mismatch","Ollama Cloud returned a different model","validating_response");failure.metadata.response_evidence=Some(response_evidence);failure.metadata.final_candidate=response_parsers::capture_final_candidate(request.provider,&payload);return Err(failure);
     }
     let mut parsed = parse_finished_chat_response(request.provider, &payload, request_id, semantic_output_started, response_evidence)?;
+    if matches!(request.provider, ProviderKind::Zai)
+        && !zai::preserved_thinking_enabled(&request.model_id, request.reasoning_effort.as_deref())
+        && parsed.reasoning_source.as_deref() == Some("zai_reasoning_content")
+    {
+        parsed.reasoning_source = Some("openai_reasoning_content".to_string());
+    }
     parsed.continuation_diagnostics = continuation_diagnostics;
     parsed.debug_payload = Some(ProviderDebugPayload {
         endpoint: debug_endpoint,

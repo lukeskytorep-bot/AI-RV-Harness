@@ -29,6 +29,18 @@ pub(super) fn is_known_model(model_id: &str) -> bool {
     reasoning_contract(model_id).is_some()
 }
 
+pub(super) fn preserved_thinking_enabled(model_id: &str, effort: Option<&str>) -> bool {
+    if model_id == "glm-4.6" {
+        return false;
+    }
+    reasoning_contract(model_id).is_some_and(|contract| {
+        effort.is_none_or(|value| {
+            let selected = contract.legacy_efforts.get(value).map_or(value, String::as_str);
+            selected != "none" && contract.options.iter().any(|option| option == selected)
+        })
+    })
+}
+
 fn reasoning_contract(model_id: &str) -> Option<&'static ReasoningContract> {
     reasoning_contracts()
         .iter()

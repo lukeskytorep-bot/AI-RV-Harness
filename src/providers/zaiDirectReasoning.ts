@@ -25,6 +25,14 @@ export function canonicalZaiReasoningEffort(modelId: string | undefined, effort:
   return zaiContract(modelId)?.legacyEfforts[effort] ?? effort;
 }
 
+export function supportsZaiPreservedThinking(modelId: string): boolean {
+  return modelId !== "glm-4.6" && isKnownZaiModel(modelId);
+}
+
+export function isSupportedZaiReasoningEffort(modelId: string, effort: ReasoningEffort): boolean {
+  return zaiContract(modelId)?.options.includes(canonicalZaiReasoningEffort(modelId, effort)) ?? false;
+}
+
 export function zaiDirectReasoningCapability(modelId: string, discovered: ReasoningCapability): ReasoningCapability {
   const contract = zaiContract(modelId);
   if (!contract) {

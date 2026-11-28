@@ -111,6 +111,15 @@ export type SessionContinuationRouteSnapshot =
       stateFormatVersion: 1;
     }
   | {
+      transport: "zai-direct";
+      normalizedEndpoint: string;
+      providerConfigId: string;
+      credentialId: string;
+      requestedModelId: string;
+      stateFormat: "zai-reasoning-content";
+      stateFormatVersion: 1;
+    }
+  | {
       transport: "ollama-cloud";
       normalizedEndpoint: string;
       providerConfigId: string;
