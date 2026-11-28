@@ -6,12 +6,27 @@ interface ZaiReasoningContract {
   mode: "toggle" | "effort";
   mandatory: boolean;
   options: ReasoningEffort[];
+  legacyEfforts: Partial<Record<ReasoningEffort, ReasoningEffort>>;
 }
 
 const contracts = registry as ZaiReasoningContract[];
 
+export const ZAI_TOP_P_MIN = 0.01;
+
+function zaiContract(modelId: string | undefined): ZaiReasoningContract | undefined {
+  return contracts.find(({ models }) => modelId !== undefined && models.includes(modelId));
+}
+
+export function isKnownZaiModel(modelId: string | undefined): boolean {
+  return Boolean(zaiContract(modelId));
+}
+
+export function canonicalZaiReasoningEffort(modelId: string | undefined, effort: ReasoningEffort): ReasoningEffort {
+  return zaiContract(modelId)?.legacyEfforts[effort] ?? effort;
+}
+
 export function zaiDirectReasoningCapability(modelId: string, discovered: ReasoningCapability): ReasoningCapability {
-  const contract = contracts.find(({ models }) => models.includes(modelId));
+  const contract = zaiContract(modelId);
   if (!contract) {
     return {
       supported: discovered.supported,

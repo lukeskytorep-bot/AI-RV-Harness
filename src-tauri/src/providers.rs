@@ -27,7 +27,7 @@ use endpoint_capabilities::discover_openrouter_model_endpoints;
 use errors::provider_error_metadata;
 use request_builders::{build_chat_request, enable_chat_streaming, enable_mistral_chat_streaming};
 use response_parsers::parse_chat_response;
-use streaming::{send_blackbox_streaming_chat_request, send_custom_openai_streaming_chat_request, send_mistral_streaming_chat_request, send_openrouter_streaming_chat_request, ProviderContinuationStreamDiagnostics, ProviderStreamEvent};
+use streaming::{send_blackbox_streaming_chat_request, send_custom_openai_streaming_chat_request, send_mistral_streaming_chat_request, send_openrouter_streaming_chat_request, send_zai_streaming_chat_request, ProviderContinuationStreamDiagnostics, ProviderStreamEvent};
 use transport::{cancel_request, client, json_response, send_chat_request};
 use validation::validate_chat_request;
 
@@ -609,7 +609,8 @@ pub async fn provider_chat(
     let use_mistral_streaming = matches!(request.provider, ProviderKind::Mistral);
     let use_blackbox_streaming = matches!(request.provider, ProviderKind::Blackbox);
     let use_ollama_streaming = matches!(request.provider, ProviderKind::OllamaCloud);
-    let use_streaming = use_openrouter_streaming || use_custom_streaming || use_mistral_streaming || use_blackbox_streaming;
+    let use_zai_streaming = matches!(request.provider, ProviderKind::Zai) && zai::is_known_model(&request.model_id);
+    let use_streaming = use_openrouter_streaming || use_custom_streaming || use_mistral_streaming || use_blackbox_streaming || use_zai_streaming;
     if use_ollama_streaming {
         body["stream"] = Value::Bool(true);
     } else if use_mistral_streaming {
@@ -658,6 +659,14 @@ pub async fn provider_chat(
             ).await
         } else if use_mistral_streaming {
             send_mistral_streaming_chat_request(
+                builder,
+                request.request_id.as_deref(),
+                &secret,
+                &timeout_policy,
+                emit_stream_events.then_some(&on_stream),
+            ).await
+        } else if use_zai_streaming {
+            send_zai_streaming_chat_request(
                 builder,
                 request.request_id.as_deref(),
                 &secret,

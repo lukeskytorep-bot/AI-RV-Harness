@@ -1,3 +1,5 @@
+import { ZAI_TOP_P_MIN } from "./zaiDirectReasoning";
+
 export const OPENROUTER_TOP_P_MIN = 0;
 export const OPENROUTER_TOP_P_MAX = 1;
 export const OPENROUTER_TOP_K_MIN = 0;
@@ -54,7 +56,7 @@ export function validateOpenRouterAdditionalSamplingSettings(
 
 
 export function supportsAdditionalSamplingProvider(provider: string | undefined): boolean {
-  return provider === "openrouter" || provider === "custom_openai" || provider === "mistral" || provider === "blackbox" || provider === "ollama_cloud";
+  return provider === "openrouter" || provider === "custom_openai" || provider === "mistral" || provider === "blackbox" || provider === "ollama_cloud" || provider === "zai";
 }
 
 export function validateOpenRouterSamplingForProvider(
@@ -65,7 +67,12 @@ export function validateOpenRouterSamplingForProvider(
   if (!supportsAdditionalSamplingProvider(provider)) {
     throw new Error("Additional sampling parameters are valid only for OpenRouter, Custom OpenAI-compatible, or Mistral direct profiles.");
   }
-  return validateOpenRouterAdditionalSamplingSettings(settings);
+  const validated = validateOpenRouterAdditionalSamplingSettings(settings);
+  if (provider === "zai") {
+    if (validated.topK !== undefined || validated.seed !== undefined) throw new Error("Z.AI supports only top_p as an additional sampling setting.");
+    if (validated.topP !== undefined && validated.topP < ZAI_TOP_P_MIN) throw new RangeError("Z.AI top_p must be between 0.01 and 1.");
+  }
+  return validated;
 }
 
 export function hasManualOpenRouterSampling(settings?: OpenRouterAdditionalSamplingSettings): boolean {

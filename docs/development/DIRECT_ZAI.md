@@ -19,12 +19,24 @@ Auto leaves the request's thinking fields unset. The native builder derives
 rejects an explicit unsupported option before sending the request. The
 OpenRouter registry continues to govern OpenRouter routes independently.
 
-The standard API documents `top_p` in the range 0.01–1.0 and defaults
-`do_sample` to true. Setting `do_sample` to false disables the effect of
-sampling options such as temperature and top_p. This slice leaves sampling at
-its existing behavior. Model-aware `top_p` and SSE are the remaining DIRECT-4
-transport work. Preserved Thinking requires exact historical reasoning
-blocks and would need a separate binding and continuation contract.
+GLM-5.2 aliases resolve to the same canonical option for profile defaults,
+new requests and frozen settings. Resolution retains the requested value
+for provenance. IPC normalizes an archived effective alias without changing
+the stored snapshot. A frozen request that already lost the effective alias
+is rejected before dispatch. Native validation also rejects transport-only
+reasoning selections.
+
+The profile and Research controls enable `top_p` for the exact models
+above. Manual values must be within 0.01–1.0, and Auto omits the field.
+Z.AI uses its documented default for `do_sample`. The native adapter
+rejects manual `top_k` and `seed` for this route.
+
+For the same model IDs the native adapter sends `stream: true` and reads
+SSE through the shared timeout and cancellation transport. A complete
+stream requires `[DONE]`. Visible deltas stay separate from reasoning,
+and usage is collected when supplied. Unlisted model IDs use the existing
+non-streaming path. Preserved Thinking requires exact historical reasoning
+blocks and remains a separate continuation contract.
 
 Sources:
 

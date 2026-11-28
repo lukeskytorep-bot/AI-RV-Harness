@@ -30,6 +30,14 @@ pub(super) fn build_chat_request(request: &ProviderChatRequest, base: &str) -> R
             let Value::Object(mut body) = body else {
                 unreachable!("OpenAI-compatible request builder returns an object");
             };
+            if request.reasoning_effort.is_none()
+                && (request.reasoning_transport_kind.is_some() || request.reasoning_transport_value.is_some())
+            {
+                return Err("Explicit Z.AI reasoning requires a selected reasoning effort.".into());
+            }
+            if let Some(top_p) = request.top_p {
+                body.insert("top_p".into(), json!(top_p));
+            }
             super::zai::apply_reasoning(&mut body, &request.model_id, request.reasoning_effort.as_deref())?;
             Ok((url, Value::Object(body)))
         }

@@ -1,3 +1,4 @@
+import { canonicalZaiReasoningEffort } from "./zaiDirectReasoning";
 import { nativeWorkflowBinding, providerAbortFromSignal } from "../application/abortOwnership";
 import { parseProviderFinalCandidate } from "./finalCandidate";
 import { parseProviderResponseEvidence } from "./responseEvidence";
@@ -138,6 +139,17 @@ export async function providerChatAttempt(input: {
 }): Promise<ProviderChatResponse> {
   requireDesktop();
   if (input.signal?.aborted) throw providerAbortFromSignal(input.signal);
+  const zaiDirect = input.config.provider === "zai";
+  const requestedEffort = input.settings.requested.reasoningEffort;
+  const effectiveEffort = input.settings.effective.reasoningEffort;
+  if (zaiDirect && requestedEffort !== undefined && effectiveEffort === undefined
+    && canonicalZaiReasoningEffort(input.modelId, requestedEffort) !== requestedEffort) {
+    throw new ProviderCallError({
+      code: "configuration",
+      phase: "before_dispatch",
+      message: "The saved Z.AI settings do not retain the selected reasoning effort.",
+    });
+  }
   const requestId = crypto.randomUUID();
   const cancel = () => {
     void invoke("cancel_provider_request", { requestId }).catch(() => undefined);
@@ -155,14 +167,16 @@ export async function providerChatAttempt(input: {
         ...(nativeWorkflowBinding(input.signal) ? { workflowOwnership: nativeWorkflowBinding(input.signal) } : {}),
         modelId: input.modelId,
         messages: input.messages,
-        reasoningEffort: input.settings.effective.reasoningEffort,
+        reasoningEffort: zaiDirect && effectiveEffort !== undefined
+          ? canonicalZaiReasoningEffort(input.modelId, effectiveEffort)
+          : effectiveEffort,
         reasoningMaxTokens: input.settings.effective.reasoningMaxTokens,
         reasoningTransportKind: input.config.provider === "custom_openai" && input.settings.effective.customReasoningMode && input.settings.effective.customReasoningMode !== "default" ? "enabled_boolean" : input.settings.reasoningResolution?.transport.kind,
         reasoningTransportValue: input.config.provider === "custom_openai" && input.settings.effective.customReasoningMode && input.settings.effective.customReasoningMode !== "default" ? String(input.settings.effective.customReasoningMode === "on") : input.settings.reasoningResolution?.transport.value,
         temperature: input.settings.effective.temperature,
-        ...((input.config.provider === "openrouter" || input.config.provider === "custom_openai" || input.config.provider === "mistral" || input.config.provider === "blackbox" || input.config.provider === "ollama_cloud") && input.settings.effective.topP !== undefined ? { topP: input.settings.effective.topP } : {}),
-        ...((input.config.provider === "openrouter" || input.config.provider === "custom_openai" || input.config.provider === "mistral" || input.config.provider === "blackbox" || input.config.provider === "ollama_cloud") && input.settings.effective.topK !== undefined ? { topK: input.settings.effective.topK } : {}),
-        ...((input.config.provider === "openrouter" || input.config.provider === "custom_openai" || input.config.provider === "mistral" || input.config.provider === "blackbox" || input.config.provider === "ollama_cloud") && input.settings.effective.seed !== undefined ? { seed: input.settings.effective.seed } : {}),
+        ...((input.config.provider === "openrouter" || input.config.provider === "custom_openai" || input.config.provider === "mistral" || input.config.provider === "blackbox" || input.config.provider === "ollama_cloud" || zaiDirect) && input.settings.effective.topP !== undefined ? { topP: input.settings.effective.topP } : {}),
+        ...((input.config.provider === "openrouter" || input.config.provider === "custom_openai" || input.config.provider === "mistral" || input.config.provider === "blackbox" || input.config.provider === "ollama_cloud" || zaiDirect) && input.settings.effective.topK !== undefined ? { topK: input.settings.effective.topK } : {}),
+        ...((input.config.provider === "openrouter" || input.config.provider === "custom_openai" || input.config.provider === "mistral" || input.config.provider === "blackbox" || input.config.provider === "ollama_cloud" || zaiDirect) && input.settings.effective.seed !== undefined ? { seed: input.settings.effective.seed } : {}),
         maxOutputTokens: input.settings.effective.maxOutputTokens,
         ...(input.config.provider === "custom_openai" && input.config.customOutputTokenField ? { customOutputTokenField: input.config.customOutputTokenField } : {}),
         ...(input.config.provider === "custom_openai" ? { customCompatibilityProfile: input.settings.effective.customCompatibilityProfile ?? "generic" } : {}),

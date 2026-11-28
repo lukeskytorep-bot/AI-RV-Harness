@@ -1,3 +1,4 @@
+import { isKnownZaiModel, ZAI_TOP_P_MIN } from "../../providers/zaiDirectReasoning";
 import type { getCopy } from "../../i18n";
 import type { ProviderKind, ProviderModel } from "../../providers/types";
 import { openRouterSamplingModelCapabilityState, type OpenRouterSamplingModelCapabilityState } from "./openRouterSamplingModelCapability";
@@ -51,13 +52,15 @@ export function OpenRouterSamplingControls({
   const blackboxDirect = providerKind === "blackbox";
   const ollamaCloud = providerKind === "ollama_cloud";
   const providerContractSampling = customOpenAi || mistralDirect || blackboxDirect || ollamaCloud;
-  const topPState = providerContractSampling ? "supported" : openRouterSamplingModelCapabilityState(model, "top_p");
+  const zai = providerKind === "zai";
+  const topPMin = zai ? ZAI_TOP_P_MIN : 0;
+  const topPState = zai ? (isKnownZaiModel(model?.modelId) ? "supported" : "unknown") : providerContractSampling ? "supported" : openRouterSamplingModelCapabilityState(model, "top_p");
   const topKState = providerContractSampling ? "supported" : openRouterSamplingModelCapabilityState(model, "top_k");
   const seedState = providerContractSampling ? "supported" : openRouterSamplingModelCapabilityState(model, "seed");
   const topPDisabled = !enabled || topPState !== "supported";
   const topKDisabled = !enabled || topKState !== "supported";
   const seedDisabled = !enabled || seedState !== "supported";
-  const topPRange = topP === "" ? 1 : Math.max(0, Math.min(1, Number(topP) || 0));
+  const topPRange = topP === "" ? 1 : Math.max(topPMin, Math.min(1, Number(topP) || 0));
   const topKNumber = topK === "" ? 0 : Number(topK);
   const topKRange = Number.isFinite(topKNumber) ? Math.max(0, Math.min(200, topKNumber)) : 0;
 
@@ -71,12 +74,13 @@ export function OpenRouterSamplingControls({
       <div className="sampling-parameter-grid">
         <label>
           <span>Top P <small className={`sampling-capability ${topPState}`}>{capabilityLabel(copy, topPState)}</small></span>
-          <input aria-label="Top P" type="range" min="0" max="1" step="0.01" value={topPRange} disabled={topPDisabled} onChange={(event) => onTopP(event.target.value)} />
-          <input aria-label="Top P value" type="number" min="0" max="1" step="any" inputMode="decimal" value={topP} disabled={topPDisabled} placeholder={copy.autoProviderDefault} onChange={(event) => onTopP(event.target.value)} />
+          <input aria-label="Top P" type="range" min={topPMin} max="1" step="0.01" value={topPRange} disabled={topPDisabled} onChange={(event) => onTopP(event.target.value)} />
+          <input aria-label="Top P value" type="number" min={topPMin} max="1" step="any" inputMode="decimal" value={topP} disabled={topPDisabled} placeholder={copy.autoProviderDefault} onChange={(event) => onTopP(event.target.value)} />
           {enabled && topPState !== "supported" && topP !== "" && <button type="button" className="secondary-button sampling-auto-button" aria-label={`${copy.setSamplingAuto}: Top P`} onClick={() => onTopP("")}>{copy.setSamplingAuto}</button>}
           {topP === "" && <small className="sampling-auto-state">{copy.samplingAutoInactive}</small>}
           <small>{copy.topPLead}</small>
         </label>
+        {!zai && <>
         <label>
           <span>Top K <small className={`sampling-capability ${topKState}`}>{capabilityLabel(copy, topKState)}</small></span>
           <input aria-label="Top K" type="range" min="0" max="200" step="1" value={topKRange} disabled={topKDisabled} onChange={(event) => onTopK(event.target.value)} />
@@ -95,8 +99,9 @@ export function OpenRouterSamplingControls({
           {seed === "" && <small className="sampling-auto-state">{copy.samplingAutoInactive}</small>}
           <small>{copy.seedLead}</small>
         </label>
+        </>}
       </div>
-      <small className="sampling-runtime-note">{customOpenAi ? copy.samplingCustomRuntimeLead : mistralDirect ? copy.samplingMistralRuntimeLead : blackboxDirect ? copy.samplingBlackboxRuntimeLead : ollamaCloud ? copy.samplingOllamaCloudRuntimeLead : copy.samplingRuntimeLead}</small>
+      <small className="sampling-runtime-note">{zai ? copy.samplingZaiRuntimeLead : customOpenAi ? copy.samplingCustomRuntimeLead : mistralDirect ? copy.samplingMistralRuntimeLead : blackboxDirect ? copy.samplingBlackboxRuntimeLead : ollamaCloud ? copy.samplingOllamaCloudRuntimeLead : copy.samplingRuntimeLead}</small>
     </div>
   </details>;
 }

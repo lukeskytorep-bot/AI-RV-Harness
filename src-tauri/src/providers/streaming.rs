@@ -413,6 +413,7 @@ enum StreamingFlavor {
     CustomOpenAi,
     Mistral,
     Blackbox,
+    Zai,
 }
 
 #[derive(Default)]
@@ -443,6 +444,7 @@ impl OpenRouterStreamAccumulator {
     fn custom_openai() -> Self { Self { flavor: StreamingFlavor::CustomOpenAi, ..Self::default() } }
     fn mistral() -> Self { Self { flavor: StreamingFlavor::Mistral, ..Self::default() } }
     fn blackbox() -> Self { Self { flavor: StreamingFlavor::Blackbox, ..Self::default() } }
+    fn zai() -> Self { Self { flavor: StreamingFlavor::Zai, ..Self::default() } }
 
     fn process_frame_with_events(&mut self, frame: SseFrame, secret: &str, request_id: Option<&str>) -> Result<Vec<ProviderStreamEvent>, ProviderCallError> {
         match frame {
@@ -484,6 +486,16 @@ impl OpenRouterStreamAccumulator {
                 request_id,
             )
         })?;
+        let zai_error = self.flavor == StreamingFlavor::Zai
+            && payload.get("code").is_some() && payload.get("message").and_then(Value::as_str).is_some();
+        if zai_error {
+            return Err(stream_provider_error(
+                &json!({ "error": { "code": payload["code"], "message": payload["message"] } }),
+                secret,
+                request_id,
+                self.semantic_output_started,
+            ));
+        }
         if payload.get("error").is_some() {
             let event_has_semantic_output = payload
                 .get("choices")
@@ -891,6 +903,7 @@ async fn send_streaming_chat_request(
             StreamingFlavor::CustomOpenAi => OpenRouterStreamAccumulator::custom_openai(),
             StreamingFlavor::Mistral => OpenRouterStreamAccumulator::mistral(),
             StreamingFlavor::Blackbox => OpenRouterStreamAccumulator::blackbox(),
+            StreamingFlavor::Zai => OpenRouterStreamAccumulator::zai(),
             StreamingFlavor::OpenRouter => OpenRouterStreamAccumulator::default(),
         };
         let mut saw_transport_activity = false;
@@ -1023,4 +1036,14 @@ pub(super) async fn send_blackbox_streaming_chat_request(
     on_stream: Option<&Channel<ProviderStreamEvent>>,
 ) -> Result<StreamingChatResult, ProviderCallError> {
     send_streaming_chat_request(builder, request_id, secret, policy, on_stream, StreamingFlavor::Blackbox).await
+}
+
+pub(super) async fn send_zai_streaming_chat_request(
+    builder: RequestBuilder,
+    request_id: Option<&str>,
+    secret: &str,
+    policy: &ProviderTimeoutPolicy,
+    on_stream: Option<&Channel<ProviderStreamEvent>>,
+) -> Result<StreamingChatResult, ProviderCallError> {
+    send_streaming_chat_request(builder, request_id, secret, policy, on_stream, StreamingFlavor::Zai).await
 }

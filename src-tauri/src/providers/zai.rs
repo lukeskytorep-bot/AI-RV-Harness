@@ -25,6 +25,16 @@ fn reasoning_contracts() -> &'static [ReasoningContract] {
     CONTRACTS.get_or_init(|| serde_json::from_str(SOURCE).expect("bundled Z.AI reasoning contract"))
 }
 
+pub(super) fn is_known_model(model_id: &str) -> bool {
+    reasoning_contract(model_id).is_some()
+}
+
+fn reasoning_contract(model_id: &str) -> Option<&'static ReasoningContract> {
+    reasoning_contracts()
+        .iter()
+        .find(|entry| entry.models.iter().any(|model| model == model_id))
+}
+
 pub(super) fn apply_reasoning(
     body: &mut Map<String, Value>,
     model_id: &str,
@@ -35,10 +45,7 @@ pub(super) fn apply_reasoning(
     };
 
     let unsupported = || "Selected reasoning option is unsupported for this Z.AI model.".to_string();
-    let contract = reasoning_contracts()
-        .iter()
-        .find(|entry| entry.models.iter().any(|model| model == model_id))
-        .ok_or_else(unsupported)?;
+    let contract = reasoning_contract(model_id).ok_or_else(unsupported)?;
     let selected = contract.legacy_efforts.get(effort).map_or(effort, String::as_str);
     if !contract.options.iter().any(|option| option == selected) {
         return Err(unsupported());

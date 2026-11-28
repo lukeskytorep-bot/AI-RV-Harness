@@ -1,8 +1,9 @@
+import { isKnownZaiModel, ZAI_TOP_P_MIN } from "../../providers/zaiDirectReasoning";
 import type { getCopy } from "../../i18n";
 import { isRouteAllowedForCredential, splitModelRouteKey } from "../../modelRoutes";
 import { defaultTemperatureForModel, reasoningEffortForModel } from "../../profileViewerDefaults";
 import type { CustomReasoningMode, ProviderConfig, ProviderModel, ReasoningEffort } from "../../providers/types";
-import { validateOpenRouterAdditionalSamplingSettings, type OpenRouterAdditionalSamplingSettings } from "../../providers/openRouterSamplingSettings";
+import { validateOpenRouterAdditionalSamplingSettings, validateOpenRouterSamplingForProvider, type OpenRouterAdditionalSamplingSettings } from "../../providers/openRouterSamplingSettings";
 import type { CustomTemperatureMode, ProfileAiConfigurationInput } from "../../types";
 import { openRouterSamplingModelCapabilityState, type OpenRouterSamplingModelParameter } from "./openRouterSamplingModelCapability";
 
@@ -115,8 +116,14 @@ export function buildProfileAiConfiguration(
     ...(temperature !== undefined ? { defaultViewerTemperature: temperature } : {}),
     ...(provider.provider === "custom_openai" && customTemperatureMode && customTemperatureMode !== "legacy" ? { defaultViewerCustomTemperatureMode: customTemperatureMode } : {}),
     ...(provider.provider === "custom_openai" && customReasoningMode ? { defaultViewerCustomReasoningMode: customReasoningMode } : {}),
-    ...((provider.provider === "openrouter" || provider.provider === "custom_openai" || provider.provider === "mistral" || provider.provider === "blackbox") && openRouterSampling !== undefined
+    ...((provider.provider === "openrouter" || provider.provider === "custom_openai" || provider.provider === "mistral" || provider.provider === "blackbox" || provider.provider === "zai") && openRouterSampling !== undefined
       ? (() => {
+          if (provider.provider === "zai") {
+            const { enabled, topP } = openRouterSampling;
+            if (topP !== undefined && (topP < ZAI_TOP_P_MIN || topP > 1)) throw new Error(copy.zaiTopPOutOfRange);
+            if (enabled && topP !== undefined && !isKnownZaiModel(viewerModel.modelId)) throw new Error(copy.samplingResolveManualCapability);
+            return { defaultViewerOpenRouterSampling: validateOpenRouterSamplingForProvider("zai", { enabled, topP }) };
+          }
           const validatedSampling = validateOpenRouterAdditionalSamplingSettings(openRouterSampling);
           if (provider.provider === "openrouter") {
             assertManualOpenRouterSamplingSupportedByModel(copy, viewerModel, validatedSampling);

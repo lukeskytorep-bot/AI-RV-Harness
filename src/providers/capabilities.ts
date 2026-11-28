@@ -9,6 +9,7 @@ import type {
   ProviderModel,
   ReasoningEffort,
 } from "./types";
+import { canonicalZaiReasoningEffort, isKnownZaiModel, ZAI_TOP_P_MIN } from "./zaiDirectReasoning";
 import { applyModelReasoningRegistry, findReasoningOption } from "./modelReasoningRegistry";
 
 const REASONING_EFFORTS: ReasoningEffort[] = ["max", "xhigh", "high", "medium", "low", "minimal", "none"];
@@ -245,6 +246,7 @@ export function normalizeModelDiscovery(config: ProviderConfig, payload: unknown
         route: `${config.provider}:${id}`,
         capabilities: {
           ...normalized.capabilities,
+          ...(config.provider === "zai" ? { supportsStreaming: isKnownZaiModel(id) } : {}),
           reasoning: applyModelReasoningRegistry(config.provider, id, normalized.capabilities.reasoning),
         },
         pricing: normalized.pricing,
@@ -294,17 +296,22 @@ export function resolveGenerationSettings(
   if (!suppressReasoningControls && requested.reasoningEffort !== undefined) {
     if (effective.reasoningMaxTokens !== undefined) {
       omitted.push("reasoningEffort");
-    } else if (capabilities.reasoning.supported && capabilities.reasoning.efforts.includes(requested.reasoningEffort)) {
-      effective.reasoningEffort = requested.reasoningEffort;
-      const option = findReasoningOption(capabilities.reasoning, requested.reasoningEffort);
-      reasoningResolution = {
-        selected: requested.reasoningEffort,
-        label: option?.label ?? requested.reasoningEffort.toUpperCase(),
-        verification: option?.verification ?? (capabilities.reasoning.confidence === "verified" ? "registry" : "provider_metadata"),
-        transport: option?.transport ?? { kind: "effort", value: requested.reasoningEffort },
-      };
     } else {
-      omitted.push("reasoningEffort");
+      const effort = context?.provider === "zai"
+        ? canonicalZaiReasoningEffort(capabilities.reasoning.registryModelId, requested.reasoningEffort)
+        : requested.reasoningEffort;
+      if (capabilities.reasoning.supported && capabilities.reasoning.efforts.includes(effort)) {
+        effective.reasoningEffort = effort;
+        const option = findReasoningOption(capabilities.reasoning, effort);
+        reasoningResolution = {
+          selected: effort,
+          label: option?.label ?? effort.toUpperCase(),
+          verification: option?.verification ?? (capabilities.reasoning.confidence === "verified" ? "registry" : "provider_metadata"),
+          transport: option?.transport ?? { kind: "effort", value: effort },
+        };
+      } else {
+        omitted.push("reasoningEffort");
+      }
     }
   }
 
@@ -337,21 +344,27 @@ export function resolveGenerationSettings(
     if (!Number.isFinite(requested.topP) || requested.topP < 0 || requested.topP > 1) {
       throw new RangeError("topP must be a finite number between 0 and 1.");
     }
-    effective.topP = requested.topP;
+    if (context?.provider === "zai" && (!isKnownZaiModel(capabilities.reasoning.registryModelId) || requested.topP < ZAI_TOP_P_MIN)) {
+      omitted.push("topP");
+    } else {
+      effective.topP = requested.topP;
+    }
   }
 
   if (requested.topK !== undefined) {
     if (!Number.isSafeInteger(requested.topK) || requested.topK < 0) {
       throw new RangeError("topK must be a non-negative safe integer.");
     }
-    effective.topK = requested.topK;
+    if (context?.provider === "zai") omitted.push("topK");
+    else effective.topK = requested.topK;
   }
 
   if (requested.seed !== undefined) {
     if (!Number.isSafeInteger(requested.seed) || requested.seed < 0) {
       throw new RangeError("seed must be a non-negative safe integer.");
     }
-    effective.seed = requested.seed;
+    if (context?.provider === "zai") omitted.push("seed");
+    else effective.seed = requested.seed;
   }
 
   if (requested.maxOutputTokens !== undefined) {

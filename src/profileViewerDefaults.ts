@@ -1,3 +1,5 @@
+import { supportsAdditionalSamplingProvider } from "./providers/openRouterSamplingSettings";
+import { canonicalZaiReasoningEffort } from "./providers/zaiDirectReasoning";
 import { resolveGenerationSettings } from "./providers/capabilities";
 import type { GenerationSettings, ProviderModel, ReasoningEffort } from "./providers/types";
 import type { InterfaceLanguage, Profile, ViewerSystemPromptSnapshot } from "./types";
@@ -17,6 +19,7 @@ export function reasoningEffortForModel(
   effort?: ReasoningEffort,
 ): ReasoningEffort | undefined {
   if (!model || !effort || !model.capabilities.reasoning.supported) return undefined;
+  if (model.provider === "zai") effort = canonicalZaiReasoningEffort(model.modelId, effort);
   if (model.capabilities.reasoning.mandatory && effort === "none") return undefined;
   return model.capabilities.reasoning.efforts.includes(effort) ? effort : undefined;
 }
@@ -51,7 +54,7 @@ export function profileGenerationDefaults(
                   : defaultTemperatureForModel(model),
             }
           : {}),
-    ...((model.provider === "openrouter" || model.provider === "custom_openai" || model.provider === "mistral" || model.provider === "blackbox" || model.provider === "ollama_cloud") && profile?.defaultViewerOpenRouterSampling?.enabled === true
+    ...(supportsAdditionalSamplingProvider(model.provider) && profile?.defaultViewerOpenRouterSampling?.enabled === true
       ? {
           ...(profile.defaultViewerOpenRouterSampling.topP !== undefined ? { topP: profile.defaultViewerOpenRouterSampling.topP } : {}),
           ...(profile.defaultViewerOpenRouterSampling.topK !== undefined ? { topK: profile.defaultViewerOpenRouterSampling.topK } : {}),

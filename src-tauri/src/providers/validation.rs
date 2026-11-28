@@ -73,10 +73,24 @@ pub(super) fn validate_chat_request(request: &ProviderChatRequest) -> Result<(),
             return Err("temperature must be finite".to_string());
         }
     }
+    let zai = matches!(request.provider, super::ProviderKind::Zai);
+    if zai {
+        if request.top_k.is_some() || request.seed.is_some() {
+            return Err("Z.AI supports only top_p as an additional sampling parameter".into());
+        }
+        if let Some(top_p) = request.top_p {
+            if !super::zai::is_known_model(&request.model_id) {
+                return Err("Z.AI top_p is not verified for this model".into());
+            }
+            if !(0.01..=1.0).contains(&top_p) {
+                return Err("Z.AI top_p must be between 0.01 and 1".into());
+            }
+        }
+    }
     const JS_MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
     let has_additional_sampling = request.top_p.is_some() || request.top_k.is_some() || request.seed.is_some();
     if has_additional_sampling {
-        if !matches!(request.provider, super::ProviderKind::Openrouter | super::ProviderKind::CustomOpenai | super::ProviderKind::Mistral | super::ProviderKind::Blackbox | super::ProviderKind::OllamaCloud) {
+        if !zai && !matches!(request.provider, super::ProviderKind::Openrouter | super::ProviderKind::CustomOpenai | super::ProviderKind::Mistral | super::ProviderKind::Blackbox | super::ProviderKind::OllamaCloud) {
             return Err("additional sampling parameters are supported only for OpenRouter, Custom OpenAI-compatible, Mistral direct, or Blackbox requests".to_string());
         }
         if matches!(request.provider, super::ProviderKind::Openrouter) {

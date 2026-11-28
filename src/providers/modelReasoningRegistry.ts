@@ -1,5 +1,5 @@
 import {ollamaThinkingCapability} from "./ollamaThinking";
-import { zaiDirectReasoningCapability } from "./zaiDirectReasoning";
+import { isKnownZaiModel, zaiDirectReasoningCapability } from "./zaiDirectReasoning";
 import registryJson from "../resources/modelReasoningRegistry.json";
 import type { ProviderKind, ProviderModel, ReasoningCapability, ReasoningEffort, ReasoningOption, ReasoningTransport } from "./types";
 
@@ -69,6 +69,7 @@ export function applyReasoningRegistryToProviderModel(model: ProviderModel): Pro
     ...model,
     capabilities: {
       ...model.capabilities,
+      ...(model.provider === "zai" ? { supportsStreaming: isKnownZaiModel(model.modelId) } : {}),
       reasoning: applyModelReasoningRegistry(model.provider, model.modelId, model.capabilities.reasoning),
     },
   };

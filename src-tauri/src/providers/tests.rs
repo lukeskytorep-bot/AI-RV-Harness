@@ -19,7 +19,7 @@ use super::errors::safe_provider_error;
 use super::request_builders::{build_anthropic_request, build_google_request, build_openai_compatible_request, enable_chat_streaming, enable_mistral_chat_streaming};
 use super::response_parsers::{parse_anthropic_response, parse_google_response, parse_openai_compatible_response};
 use super::streaming::{
-    send_blackbox_streaming_chat_request, send_custom_openai_streaming_chat_request, send_mistral_streaming_chat_request, send_openrouter_streaming_chat_request, OpenRouterStreamAccumulator, ProviderStreamEvent, SseDecoder, SseFrame,
+    send_blackbox_streaming_chat_request, send_custom_openai_streaming_chat_request, send_mistral_streaming_chat_request, send_openrouter_streaming_chat_request, send_zai_streaming_chat_request, OpenRouterStreamAccumulator, ProviderStreamEvent, SseDecoder, SseFrame,
     MAX_ACCUMULATED_STREAM_DATA_BYTES, MAX_PENDING_SSE_EVENT_BYTES,
 };
 use super::transport::retry_after_value_ms_at;
@@ -1486,10 +1486,110 @@ fn zai_direct_serializes_only_model_specific_thinking() {
 }
 
 #[test]
+fn zai_direct_rejects_transport_only_and_invalid_sampling() {
+    let base = provider_base_url(ProviderKind::Zai, None).unwrap();
+    let mut request = chat_request(ProviderKind::Zai, "glm-5.2");
+    request.reasoning_transport_kind = Some("enabled_boolean".into());
+    request.reasoning_transport_value = Some("false".into());
+    validate_chat_request(&request).unwrap();
+    assert!(build_chat_request(&request, &base).unwrap_err().contains("requires a selected reasoning effort"));
+    request.reasoning_effort = Some("none".into());
+    let (_, body) = build_chat_request(&request, &base).unwrap();
+    assert_eq!(body["thinking"]["type"], "disabled");
+
+    for value in [0.0, 0.009, 1.01, f64::NAN] {
+        request.top_p = Some(value);
+        assert!(validate_chat_request(&request).unwrap_err().contains("between 0.01 and 1"));
+    }
+    for value in [0.01, 1.0] {
+        request.top_p = Some(value);
+        validate_chat_request(&request).unwrap();
+        let (_, body) = build_chat_request(&request, &base).unwrap();
+        assert_eq!(body["top_p"], json!(value));
+        assert!(body.get("do_sample").is_none());
+    }
+    request.top_k = Some(0);
+    assert!(validate_chat_request(&request).unwrap_err().contains("only top_p"));
+    request.top_k = None;
+    request.seed = Some(1);
+    assert!(validate_chat_request(&request).unwrap_err().contains("only top_p"));
+    request.seed = None;
+    request.model_id = "glm-latest".into();
+    assert!(validate_chat_request(&request).unwrap_err().contains("not verified"));
+    request.top_p = None;
+    validate_chat_request(&request).unwrap();
+}
+
+#[tokio::test]
+async fn zai_direct_reads_sse_content_reasoning_usage_and_done() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let request = read_simulator_request(&mut socket).await;
+        let wire_body = request.split("\r\n\r\n").nth(1).unwrap();
+        let body: Value = serde_json::from_str(wire_body).unwrap();
+        assert_eq!(body["stream"], json!(true));
+        assert_eq!(body["top_p"], json!(0.8));
+        assert_eq!(body["thinking"]["type"], "disabled");
+        assert!(body.get("reasoning_effort").is_none());
+        assert!(body.get("stream_options").is_none());
+        socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nX-Request-Id: zai-1\r\nConnection: close\r\n\r\n").await.unwrap();
+        for frame in [
+            ": heartbeat\n\n",
+            r#"data: {"choices":[{"delta":{"role":"assistant"}}]}"#,
+            r#"data: {"choices":[{"delta":{"reasoning_content":"separate"}}]}"#,
+            r#"data: {"choices":[{"delta":{"content":"final"},"finish_reason":"stop"}]}"#,
+            r#"data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":4,"total_tokens":11}}"#,
+            "data: [DONE]",
+        ] {
+            socket.write_all(frame.as_bytes()).await.unwrap();
+            socket.write_all(b"\n\n").await.unwrap();
+        }
+    });
+
+    let mut request = chat_request(ProviderKind::Zai, "glm-5.2");
+    request.top_p = Some(0.8);
+    request.reasoning_effort = Some("minimal".into());
+    validate_chat_request(&request).unwrap();
+    let (url, mut body) = build_chat_request(&request, &format!("http://{address}")).unwrap();
+    enable_chat_streaming(&mut body).unwrap();
+    let result = send_zai_streaming_chat_request(
+        client().unwrap().post(url).json(&body),
+        None, "simulator-secret", &short_stream_policy(500, 500, 2_000), None,
+    ).await.unwrap();
+    let parsed = parse_chat_response(ProviderKind::Zai, result.payload, result.request_id).unwrap();
+    assert_eq!(parsed.content, "final");
+    assert_eq!(parsed.reasoning_content.as_deref(), Some("separate"));
+    assert_eq!(parsed.finish_reason.as_deref(), Some("stop"));
+    assert_eq!(parsed.usage.total_tokens, Some(11));
+    assert_eq!(parsed.provider_request_id.as_deref(), Some("zai-1"));
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn zai_direct_requires_done_and_surfaces_provider_error_after_output() {
+    for (last_frame, expected) in [
+        ("", "response_body_read"),
+        ("data: {\"code\":1234,\"message\":\"failed\"}\n\n", "provider_error"),
+    ] {
+        let (url, server) = start_sse_server(vec![
+            (1, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"partial\"}}]}\n\n"),
+            (1, last_frame),
+        ]).await;
+        let error = send_zai_streaming_chat_request(
+            reqwest::Client::new().post(url), None, "secret", &short_stream_policy(500, 500, 2_000), None,
+        ).await.unwrap_err();
+        assert_eq!(error.code.as_ref(), expected);
+        assert_eq!(error.metadata.semantic_output_started, Some(true));
+        server.await.unwrap();
+    }
+}
+
+#[test]
 fn direct0_characterizes_direct_provider_sampling_gate_without_enabling_it() {
     for provider in [
         ProviderKind::Openai,
-        ProviderKind::Zai,
         ProviderKind::Deepseek,
     ] {
         let mut request = chat_request(provider, "direct-0-model");

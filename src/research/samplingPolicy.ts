@@ -1,3 +1,4 @@
+import { isKnownZaiModel, ZAI_TOP_P_MIN } from "../providers/zaiDirectReasoning";
 import { validateOpenRouterAdditionalSamplingSettings } from "../providers/openRouterSamplingSettings";
 import type { GenerationSettings, ProviderModel } from "../providers/types";
 import type { Profile } from "../types";
@@ -29,6 +30,9 @@ export function researchSamplingCapabilityState(
   model: ProviderModel,
   parameter: ResearchSamplingParameter,
 ): ResearchSamplingCapabilityState {
+  if (model.provider === "zai") return parameter === "topP"
+    ? (isKnownZaiModel(model.modelId) ? "supported" : "unknown")
+    : "unsupported";
   if (model.provider === "custom_openai" || model.provider === "mistral" || model.provider === "blackbox" || model.provider === "ollama_cloud") return "supported";
   if (model.provider !== "openrouter") return "unsupported";
   const wireName = WIRE_NAME[parameter];
@@ -47,21 +51,21 @@ export function researchSamplingFromProfile(profile: Profile | null, provider: P
 } {
   const snapshot: ResearchSamplingProfileSnapshot = { source: "profile", profileId: profile?.id ?? "" };
   const stored = profile?.defaultViewerOpenRouterSampling;
-  if (!stored || (provider !== "openrouter" && provider !== "custom_openai" && provider !== "mistral" && provider !== "blackbox" && provider !== "ollama_cloud")) return { requested: {}, snapshot };
+  if (!stored || (provider !== "openrouter" && provider !== "custom_openai" && provider !== "mistral" && provider !== "blackbox" && provider !== "ollama_cloud" && provider !== "zai")) return { requested: {}, snapshot };
   const validated = validateOpenRouterAdditionalSamplingSettings(stored);
   if (!validated.enabled) return { requested: {}, snapshot };
   const requested: GenerationSettings = {
     ...(validated.topP !== undefined ? { topP: validated.topP } : {}),
-    ...(validated.topK !== undefined ? { topK: validated.topK } : {}),
-    ...(validated.seed !== undefined ? { seed: validated.seed } : {}),
+    ...(provider !== "zai" && validated.topK !== undefined ? { topK: validated.topK } : {}),
+    ...(provider !== "zai" && validated.seed !== undefined ? { seed: validated.seed } : {}),
   };
   return {
     requested,
     snapshot: {
       ...snapshot,
       ...(validated.topP !== undefined ? { topP: validated.topP } : {}),
-      ...(validated.topK !== undefined ? { topK: validated.topK } : {}),
-      ...(validated.seed !== undefined ? { seed: validated.seed } : {}),
+      ...(provider !== "zai" && validated.topK !== undefined ? { topK: validated.topK } : {}),
+      ...(provider !== "zai" && validated.seed !== undefined ? { seed: validated.seed } : {}),
     },
   };
 }
@@ -75,6 +79,9 @@ export function assertResearchSamplingSupported(
   if (!models.length) throw new Error("Research sampling cannot be verified because no Viewer route is selected.");
   for (const model of models) {
     for (const parameter of parameters) {
+      if (model.provider === "zai" && parameter === "topP" && (requested.topP! < ZAI_TOP_P_MIN || requested.topP! > 1)) {
+        throw new Error("Z.AI top_p must be between 0.01 and 1 before Experiment Lock.");
+      }
       const state = researchSamplingCapabilityState(model, parameter);
       if (state !== "supported") {
         const wireName = WIRE_NAME[parameter];
