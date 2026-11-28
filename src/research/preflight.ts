@@ -302,8 +302,12 @@ export function runResearchPreflight(config: ResearchConfig, inventory: Research
       ? pass("field_guide_locked_blocks", "Locked Core Identity and Locked Base Vocabulary versions are frozen with the Research config")
       : fail("field_guide_locked_blocks", "Research Field Guide control must freeze the current locked Core Identity, Base Vocabulary and session language"));
 
-    const lockedPrefix = buildEffectiveViewerPrompt(config.sessionLanguage, "");
-    const promptsKeepLockedBlocks = config.conditions.every((condition) => condition.systemPrompt?.content.startsWith(lockedPrefix));
+    const promptsKeepLockedBlocks = config.conditions.every((condition) => {
+      const prompt = condition.systemPrompt;
+      if (!prompt) return false;
+      const lockedPrefix = buildEffectiveViewerPrompt(config.sessionLanguage, "", prompt.baseVocabularyEnabled !== false);
+      return prompt.baseVocabularyEnabled === false ? prompt.content === lockedPrefix : prompt.content.startsWith(lockedPrefix);
+    });
     const manualPromptExperiment = config.templateType === "system_prompt" && config.promptResearchSource === "manual";
     if (config.fieldGuideControl.mode === "off") {
       const validOff = config.conditions.every((condition) => !condition.fieldGuide) && (manualPromptExperiment || promptsKeepLockedBlocks);
@@ -319,7 +323,7 @@ export function runResearchPreflight(config: ResearchConfig, inventory: Research
         const route = modelMap.get(modelRouteKey(condition.providerConfigId, condition.modelId))?.route;
         return Boolean(snapshot?.versionId
           && snapshot.contentSha256
-          && snapshot.content.trim()
+          && (snapshot.content.trim() || (snapshot.content === "" && condition.systemPrompt?.baseVocabularyEnabled === false))
           && snapshot.language === config.sessionLanguage
           && snapshot.identity.aiIdentityId === snapshot.aiIdentityId
           && snapshot.identity.profileId === condition.profileId
@@ -334,7 +338,7 @@ export function runResearchPreflight(config: ResearchConfig, inventory: Research
       const promptsMatchSnapshots = config.conditions.every((condition) => condition.fieldGuide
         && condition.systemPrompt?.fieldGuide?.versionId === condition.fieldGuide.versionId
         && condition.systemPrompt.fieldGuide.contentSha256 === condition.fieldGuide.contentSha256
-        && condition.systemPrompt.content === buildEffectiveViewerPrompt(config.sessionLanguage, condition.fieldGuide.content)
+        && condition.systemPrompt.content === buildEffectiveViewerPrompt(config.sessionLanguage, condition.fieldGuide.content, condition.systemPrompt.baseVocabularyEnabled !== false)
         && (condition.promptSource === "active_field_guide" || condition.promptSource === "historical_field_guide"));
       if (config.fieldGuideControl.mode === "history") {
         const selected = config.fieldGuideControl.selectedVersionIds ?? [];

@@ -65,15 +65,21 @@ function packet(language: "pl" | "en" = "en"): FieldGuideUpdatePacket {
   };
 }
 
-function integrationHarness(options: { language?: "pl" | "en"; research?: boolean } = {}) {
+function integrationHarness(options: { language?: "pl" | "en"; research?: boolean; cleanStart?: boolean } = {}) {
   const language = options.language ?? "en";
-  const sessionFrozen: FieldGuideSessionSnapshot = { ...frozen, language, lexiconId: `ai-field-perception-lexicon.${language}` };
+  const sessionFrozen: FieldGuideSessionSnapshot = {
+    ...frozen, language, lexiconId: `ai-field-perception-lexicon.${language}`,
+    ...(options.cleanStart ? {
+      content: "", contentSha256: createHash("sha256").update("").digest("hex"), estimatedTokens: 0,
+      sourceKind: "clean-start", baseVocabularyEnabled: false,
+    } : {}),
+  };
   let currentRun = structuredClone(trainingRun);
   const created: FieldGuideVersion[] = [];
   const baseVersion: FieldGuideVersion = {
     id: "fg-v1", aiIdentityId: identity.id, language, versionNumber: 1, content: sessionFrozen.content, contentSha256: sessionFrozen.contentSha256,
     estimatedTokens: sessionFrozen.estimatedTokens, estimatorVersion: "conservative-char-v1", capacityTokensAtCreation: 2048, activationStatus: "active",
-    sourceSnapshot: { schemaVersion: 1, sourceKind: "factory-baseline", profileId: "profile", capturedAt: "old" }, createdAt: "old",
+    sourceSnapshot: { schemaVersion: 1, sourceKind: sessionFrozen.sourceKind, profileId: "profile", capturedAt: "old" }, createdAt: "old",
   };
   let activeVersion = baseVersion;
   const bundle = (): FieldGuideBundle => ({
@@ -206,8 +212,8 @@ describe("Field Guide Update", () => {
     expect(h.created[0].sourceSnapshot.lexiconId).toBe(`ai-field-perception-lexicon.${language}`);
   });
 
-  it("creates one replacement version from the frozen session snapshot with complete provenance", async () => {
-    const h = integrationHarness();
+  it.each([false, true])("learns a replacement Field Guide with complete provenance (clean start: %s)", async (cleanStart) => {
+    const h = integrationHarness({ cleanStart });
     const frozenBefore = structuredClone(h.sessionFrozen);
     const chat = vi.fn(async () => response('{"decision":"UPDATE","fieldGuide":"Vertical geometric pressure plus rhythmic reflection is more useful than coldness alone.","changeSummary":"Refined lighthouse-like structural signature without target identity"}'));
     const result = await runFieldGuideUpdate({ budgetPolicy: "training_reveal", repository: h.repository, trainingRun: h.run, sessionId: "session-1", postRevealReview: "Review", providerConfig: provider, model, chat });

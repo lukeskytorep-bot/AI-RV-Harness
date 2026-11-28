@@ -181,7 +181,7 @@ describe("Viewer Notes", () => {
   });
 
 
-  it.each(["training-complete","training-length","training-json","training-capacity","training-capacity-json","stop-length","stop-json","missing-policy","wrong-policy","no-code-clean","no-code-initial","no-code-repair","no-code-clean-repair","no-code-recovery"] as const)("uses the exact prompt snapshot and post-update Field Guide for Reflection: %s", async scenario => {
+  it.each(["clean-start","training-complete","training-length","training-json","training-capacity","training-capacity-json","stop-length","stop-json","missing-policy","wrong-policy","no-code-clean","no-code-initial","no-code-repair","no-code-clean-repair","no-code-recovery"] as const)("uses the exact prompt snapshot and post-update Field Guide for Reflection: %s", async scenario => {
     const providerConfig: ProviderConfig = { id: "provider", provider: "openrouter", label: "Provider", credentialId: "credential", enabled: true, createdAt: "now", updatedAt: "now" };
     const model: ProviderModel = {
       providerConfigId: providerConfig.id,
@@ -192,7 +192,8 @@ describe("Viewer Notes", () => {
       capabilities: { inputModalities: ["text"], outputModalities: ["text"], supportsVision: false, supportsStreaming: true, reasoning: { supported: false, efforts: [], confidence: "unknown" }, temperature: { supported: false, confidence: "unknown" }, supportedParameters: [], contextTokens: 100_000, maxOutputTokens: 8_192, source: "provider", capturedAt: "now" },
       pricing: {}, recommended: false, rawMetadata: {}, refreshedAt: "now",
     };
-    const effectivePrompt = "LOCKED CORE IDENTITY\nLOCKED BASE VOCABULARY\nFROZEN FIELD GUIDE BEFORE TRAINING";
+    const cleanStart = scenario === "clean-start";
+    const effectivePrompt = cleanStart ? "LOCKED CORE IDENTITY" : "LOCKED CORE IDENTITY\nLOCKED BASE VOCABULARY\nFROZEN FIELD GUIDE BEFORE TRAINING";
     const effectivePromptSha = await sha256Text(effectivePrompt);
     const frozenGuide = { aiIdentityId: "identity", language: "en" as const, versionId: "fg-before", versionNumber: 4, content: "guide before", contentSha256: await sha256Text("guide before"), estimatedTokens: 3, estimatorVersion: "conservative-char-v1" as const, capacityTokens: 2048 as const, modelRoute: model.route, capturedAt: "now", sourceKind: "factory-baseline" as const };
     const snapshot = {
@@ -203,6 +204,14 @@ describe("Viewer Notes", () => {
       viewerNotes: { enabled: true, aiIdentityId: "identity", noteType: "viewer_self_notes", content: "Current procedural notes", contentSha256: "notes-sha", estimatedTokens: 5, estimatorVersion: "conservative-char-v1", capacityTokens: 1024, modelRoute: model.route, capturedAt: "now" },
       revealSource: "automatic", applicationVersion: "0.7.13", createdAt: "now",
     } as SessionSnapshot;
+    if (cleanStart) {
+      snapshot.rvSystemPrompt = {
+        ...snapshot.rvSystemPrompt!,
+        baseVocabularyEnabled: false,
+        fieldGuide: { ...frozenGuide, content: "", contentSha256: await sha256Text(""), estimatedTokens: 0, sourceKind: "clean-start", baseVocabularyEnabled: false },
+      };
+      snapshot.viewerNotes = { ...snapshot.viewerNotes!, content: "", contentSha256: await sha256Text(""), estimatedTokens: 0 };
+    }
     const withoutCode = scenario.startsWith("no-code-");
     const targetPolicy = withoutCode ? targetCodePolicy("without_code") : undefined;
     if (targetPolicy) {
@@ -213,7 +222,9 @@ describe("Viewer Notes", () => {
     }
     const afterGuide = { id: "fg-after", aiIdentityId: "identity", language: "en", versionNumber: 5, content: "guide after this exact training", contentSha256: await sha256Text("guide after this exact training"), estimatedTokens: 6, estimatorVersion: "conservative-char-v1", capacityTokensAtCreation: 2048, activationStatus: "active", sourceSessionId: "session_1", sourceSnapshot: { schemaVersion: 1, sourceKind: "training-reflection", profileId: "profile", capturedAt: "now", sourceSessionId: "session_1", fieldGuideUpdatePacketSha256: "field-packet" }, createdAt: "now" };
     const begin = vi.fn(async (input: Parameters<AppRepository["beginViewerNoteReflection"]>[0]) => ({ ...input, noteType: "viewer_self_notes", attemptCount: 0, status: "PENDING", createdAt: "now" }));
-    const commit = vi.fn(async () => ({ status: "NO_CHANGE" as const }));
+    const commit = vi.fn(async (input: Parameters<AppRepository["commitViewerNoteReflection"]>[0]) => cleanStart
+      ? { status: "UPDATE" as const, version: { id: "first-notes", versionNumber: 1, contentSha256: input.contentSha256 } }
+      : { status: "NO_CHANGE" as const });
     const repository = workflowTestRepository({
       getSessionSnapshot: vi.fn(async () => snapshot),
       getReveal: vi.fn(async () => ({ source: "automatic_target", text: "Reveal", hash: "reveal-sha", artifactManifest: [] })),
@@ -252,6 +263,10 @@ describe("Viewer Notes", () => {
       if(scenario==="training-length"&&budgets.length===1||["training-json","training-capacity"].includes(scenario)&&budgets.length===2)return {responseEvidence:{version:1 as const,transportOutcome:"response_finished" as const,boundary:"body_read" as const},content:"partial",finishReason:"length",usage:{}};
       if(scenario==="training-json"&&budgets.length===1)return {responseEvidence:{version:1 as const,transportOutcome:"response_finished" as const,boundary:"body_read" as const},content:"malformed JSON",usage:{}};
       if(["training-capacity", "training-capacity-json"].includes(scenario)&&budgets.length===1)return {responseEvidence:{version:1 as const,transportOutcome:"response_finished" as const,boundary:"body_read" as const},content:JSON.stringify({decision:"UPDATE",notes:"x".repeat(6000),changeSummary:"too long"}),usage:{}};
+      if (cleanStart) return {
+        content: '{"decision":"UPDATE","notes":"Keep observations separate from guesses.","changeSummary":"First procedural lesson."}',
+        usage: {},
+      };
       return { responseEvidence:{version:1 as const,transportOutcome:"response_finished" as const,boundary:"body_read" as const}, content: '{"decision":"NO_CHANGE","notes":null,"changeSummary":"Distinct procedural notes remain sufficient"}', usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, providerRequestId: "req" };
     });
 
@@ -280,6 +295,13 @@ describe("Viewer Notes", () => {
       expect(result?.settlement?.version?.contentSha256).toBe(snapshot.viewerNotes?.contentSha256);
       if (blocked) { expect(commit).not.toHaveBeenCalled(); expect(repository.failViewerNoteReflection).toHaveBeenCalledTimes(1); }
       else expect(commit).toHaveBeenCalledOnce();
+      return;
+    }
+    if (cleanStart) {
+      expect(result?.status).toBe("UPDATE");
+      expect(result?.settlement?.version).toMatchObject({ id: "first-notes", versionNumber: 1 });
+      expect(begin.mock.calls[0][0].baseVersionId).toBeUndefined();
+      expect(commit.mock.calls[0][0]).toMatchObject({ decision: "UPDATE", notes: "Keep observations separate from guesses." });
       return;
     }
     const failed = ["training-json", "training-capacity", "training-capacity-json"].includes(scenario);

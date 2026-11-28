@@ -129,6 +129,7 @@ async function frozenBlindResumeInput(input: ExecuteTrainingRunInput, checkpoint
     language: snapshot.sessionLanguage,
     content: snapshot.rvSystemPrompt.fullContent,
     contentSha256: snapshot.rvSystemPrompt.contentSha256,
+    ...(snapshot.rvSystemPrompt.baseVocabularyEnabled === false ? { baseVocabularyEnabled: false as const } : {}),
     ...(snapshot.rvSystemPrompt.fieldGuide ? { fieldGuide: snapshot.rvSystemPrompt.fieldGuide } : {}),
   } : undefined;
   return { session, snapshot, protocol, capturedAutomaticReveal, rvSystemPrompt };

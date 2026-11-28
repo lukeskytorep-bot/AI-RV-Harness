@@ -53,7 +53,7 @@ function bundle(active?: FieldGuideVersion): FieldGuideBundle {
 function repository(options: { baselines?: FieldGuideLegacyBaseline[]; active?: FieldGuideVersion } = {}) {
   let active = options.active;
   const createFieldGuideVersion = vi.fn(async (input: Parameters<AppRepository["createFieldGuideVersion"]>[0]) => {
-    active = { ...version(input.content, input.sourceSnapshot.sourceKind), contentSha256: input.contentSha256, estimatedTokens: input.estimatedTokens, sourceSnapshot: input.sourceSnapshot };
+    active = { ...version(input.content, input.sourceSnapshot.sourceKind), language: input.language, contentSha256: input.contentSha256, estimatedTokens: input.estimatedTokens, sourceSnapshot: input.sourceSnapshot };
     return active;
   });
   const resolveLegacyFieldGuideBaseline = vi.fn(async (input: Parameters<AppRepository["resolveLegacyFieldGuideBaseline"]>[0]) => {
@@ -71,6 +71,22 @@ function repository(options: { baselines?: FieldGuideLegacyBaseline[]; active?: 
 }
 
 describe("Field Guide session foundation", () => {
+  it.each(["en", "pl"] as const)("starts a clean %s Viewer from identity only and preserves that policy after learning", async (language) => {
+    const initial = repository();
+    const input = { profile: { ...profile, cleanStart: true }, providerConfig, model, language, now: () => now };
+    const frozen = await prepareFieldGuideForSession({ ...input, repository: initial.repo });
+    expect(frozen).toMatchObject({ content: "", estimatedTokens: 0, sourceKind: "clean-start", baseVocabularyEnabled: false });
+    expect(initial.createFieldGuideVersion).toHaveBeenCalledOnce();
+    const firstPrompt = await viewerSystemPromptSnapshotFromFieldGuide(frozen);
+    expect(firstPrompt.content).toBe(lockedViewerIdentity(language));
+
+    const reopened = repository({ active: { ...version("Learned observation", "training-reflection"), language } });
+    const later = await prepareFieldGuideForSession({ ...input, repository: reopened.repo });
+    const laterPrompt = await viewerSystemPromptSnapshotFromFieldGuide(later);
+    expect(laterPrompt.content).toBe(`${lockedViewerIdentity(language)}\n\nLearned observation`);
+    expect(reopened.createFieldGuideVersion).not.toHaveBeenCalled();
+  });
+
   it("bootstraps the factory Field Guide without the locked Base Vocabulary and freezes exact Viewer identity provenance", async () => {
     const { repo, createFieldGuideVersion } = repository();
     const snapshot = await prepareFieldGuideForSession({ repository: repo, profile, providerConfig, model, language: "en", now: () => now });

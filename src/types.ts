@@ -78,6 +78,7 @@ export interface AppSettings {
 }
 
 export interface Profile {
+  cleanStart?: boolean;
   targetCodeMode?: TargetCodeMode;
   id: string;
   name: string;
@@ -120,6 +121,7 @@ export interface ProfileAiConfigurationInput {
 }
 
 export interface ViewerSystemPromptSnapshot {
+  baseVocabularyEnabled?: false;
   id: string;
   version: string;
   content: string;
@@ -143,6 +145,7 @@ export interface Workspace {
 }
 
 export interface CreateProfileInput {
+  cleanStart?: boolean;
   targetCodeMode?: TargetCodeMode;
   name: string;
   humanName?: string;

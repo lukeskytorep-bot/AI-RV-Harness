@@ -23,11 +23,12 @@ export function researchLockedViewerVersions() {
   } as const;
 }
 
-export async function lockedOnlyResearchPrompt(language: InterfaceLanguage): Promise<ViewerSystemPromptSnapshot> {
-  const content = buildEffectiveViewerPrompt(language, "");
+export async function lockedOnlyResearchPrompt(language: InterfaceLanguage, cleanStart = false): Promise<ViewerSystemPromptSnapshot> {
+  const content = buildEffectiveViewerPrompt(language, "", !cleanStart);
   return {
     id: `research_locked_viewer_${language}`,
     version: `${VIEWER_PROMPT_VERSION}:research-locked-only`,
+    ...(cleanStart ? { baseVocabularyEnabled: false as const } : {}),
     content,
     contentSha256: await sha256Text(content),
   };
@@ -48,11 +49,12 @@ export async function manualResearchPromptSnapshot(
   };
 }
 
-export async function researchPromptFromFieldGuide(snapshot: ResearchFieldGuideSnapshot): Promise<ViewerSystemPromptSnapshot> {
-  const content = buildEffectiveViewerPrompt(snapshot.language, snapshot.content);
+export async function researchPromptFromFieldGuide(snapshot: ResearchFieldGuideSnapshot, cleanStart = false): Promise<ViewerSystemPromptSnapshot> {
+  const content = buildEffectiveViewerPrompt(snapshot.language, snapshot.content, !cleanStart);
   return {
     id: `research_field_guide_${snapshot.aiIdentityId}_${snapshot.language}`,
     version: `${VIEWER_PROMPT_VERSION}:field-guide:${snapshot.versionId}`,
+    ...(cleanStart ? { baseVocabularyEnabled: false as const } : {}),
     content,
     contentSha256: await sha256Text(content),
     fieldGuide: snapshot,

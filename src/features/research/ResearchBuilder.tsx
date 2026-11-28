@@ -345,8 +345,8 @@ export function ResearchConfigBuilder({ copy, settings, repository, profiles, wo
     const ordinaryPrompt = template === "system_prompt"
       ? undefined
       : ordinaryFieldGuide
-        ? await researchPromptFromFieldGuide(ordinaryFieldGuide)
-        : await lockedOnlyResearchPrompt(language);
+        ? await researchPromptFromFieldGuide(ordinaryFieldGuide, baseProfile.cleanStart)
+        : await lockedOnlyResearchPrompt(language, baseProfile.cleanStart);
     const base = (key: string, label: string, overrides: Partial<ResearchConditionDefinition> = {}): ResearchConditionDefinition => ({
       key, label, profileId: baseProfile.id, providerConfigId: baseProvider.id, modelId: baseModel.modelId, requestedSettings: fixedRequestedSettings,
       ...(ordinaryPrompt ? { systemPrompt: structuredClone(ordinaryPrompt) } : {}),
@@ -381,10 +381,12 @@ export function ResearchConfigBuilder({ copy, settings, repository, profiles, wo
       });
     } else if (template === "context_instructions") {
       const baseBlocks = {
-        system_prompt: { content: ordinaryFieldGuide?.content ?? "", source: ordinaryFieldGuide ? `field_guide:${ordinaryFieldGuide.versionId}` : "field_guide:off", ...(ordinaryFieldGuide ? { version: String(ordinaryFieldGuide.versionNumber) } : {}), availability: ordinaryFieldGuide ? "available" as const : "disabled" as const },
+        system_prompt: { content: ordinaryFieldGuide?.content ?? "", source: ordinaryFieldGuide ? `field_guide:${ordinaryFieldGuide.versionId}` : "field_guide:off", ...(ordinaryFieldGuide ? { version: String(ordinaryFieldGuide.versionNumber) } : {}), availability: ordinaryFieldGuide?.content ? "available" as const : "disabled" as const },
         viewer_notes: { content: currentViewerNotes?.enabled ? currentViewerNotes.content : "", source: currentViewerNotes?.enabled ? `viewer_notes:${currentViewerNotes.versionId ?? "current"}` : "viewer_notes:off", ...(currentViewerNotes?.enabled && currentViewerNotes.versionNumber !== undefined ? { version: String(currentViewerNotes.versionNumber) } : {}), availability: currentViewerNotes?.enabled ? "available" as const : "disabled" as const },
         viewer_identity: { content: lockedViewerIdentity(language), source: "locked_viewer_identity", version: researchLockedViewerVersions().lockedCoreIdentityVersion, availability: "available" as const },
-        base_vocabulary: { content: lockedViewerBaseVocabulary(language), source: "locked_base_vocabulary", version: researchLockedViewerVersions().lockedBaseVocabularyVersion, availability: "available" as const },
+        base_vocabulary: baseProfile.cleanStart
+          ? { content: "", source: "profile_clean_start", availability: "disabled" as const }
+          : { content: lockedViewerBaseVocabulary(language), source: "locked_base_vocabulary", version: researchLockedViewerVersions().lockedBaseVocabularyVersion, availability: "available" as const },
       };
       contextPreparation = await prepareContextResearchDraft(contextConditions.map(({ id, label, design }) => ({ id, label, design })), baseBlocks);
       conditions = contextPreparation.conditions.map((prepared) => base(prepared.id, prepared.label, {
@@ -409,7 +411,7 @@ export function ResearchConfigBuilder({ copy, settings, repository, profiles, wo
         conditions = await Promise.all(selected.map(async (snapshot) => base(
           `field_guide_v${snapshot.versionNumber}`,
           `Field Guide v${snapshot.versionNumber}`,
-          { systemPrompt: await researchPromptFromFieldGuide(snapshot), fieldGuide: structuredClone(snapshot), promptSource: "historical_field_guide" },
+          { systemPrompt: await researchPromptFromFieldGuide(snapshot, baseProfile.cleanStart), fieldGuide: structuredClone(snapshot), promptSource: "historical_field_guide" },
         )));
       }
     } else if (template === "sampling") {
@@ -446,9 +448,9 @@ export function ResearchConfigBuilder({ copy, settings, repository, profiles, wo
         if (!conditionProfile || !conditionProvider || !conditionModel) throw new Error(copy.configureProviderFirst);
         if (fieldGuideMode === "current") {
           const fieldGuide = await captureCurrentResearchFieldGuide({ repository, profileId: conditionProfile.id, providerConfig: conditionProvider, model: conditionModel, language });
-          return { ...condition, fieldGuide, systemPrompt: await researchPromptFromFieldGuide(fieldGuide), promptSource: "active_field_guide" as const };
+          return { ...condition, fieldGuide, systemPrompt: await researchPromptFromFieldGuide(fieldGuide, conditionProfile.cleanStart), promptSource: "active_field_guide" as const };
         }
-        return { ...condition, systemPrompt: await lockedOnlyResearchPrompt(language), promptSource: "locked_only" as const };
+        return { ...condition, systemPrompt: await lockedOnlyResearchPrompt(language, conditionProfile.cleanStart), promptSource: "locked_only" as const };
       }));
     }
     if (conditions.length < 2) throw new Error(copy.selectAtLeastTwo);

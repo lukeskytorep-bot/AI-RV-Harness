@@ -180,6 +180,7 @@ export interface SessionSnapshot {
     lockedBlocks?: LockedPromptBlockSnapshot[];
   };
   rvSystemPrompt?: {
+    baseVocabularyEnabled?: false;
     id: string;
     version: string;
     language: InterfaceLanguage;

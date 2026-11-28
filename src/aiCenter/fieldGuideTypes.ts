@@ -1,7 +1,7 @@
 export type FieldGuideLanguage = "pl" | "en";
 
 export type FieldGuideCapacity = 2048 | 4096 | 8192;
-export type FieldGuideSourceKind = "factory-baseline" | "legacy-profile-baseline" | "human-restore" | "training-reflection";
+export type FieldGuideSourceKind = "factory-baseline" | "clean-start" | "legacy-profile-baseline" | "human-restore" | "training-reflection";
 export type FieldGuideLegacyResolutionStatus = "unresolved" | "resolved" | "factory-equivalent";
 
 export interface FieldGuideSettings {
@@ -81,6 +81,7 @@ export interface FieldGuideBundle {
 }
 
 export interface FieldGuideSessionSnapshot {
+  baseVocabularyEnabled?: false;
   aiIdentityId: string;
   language: FieldGuideLanguage;
   versionId: string;

@@ -167,7 +167,13 @@ export function ChatPanel({ copy, settings, profile, workspace, repository, fixe
         ? getTelepathicProtocol(language).content
         : getRvLite(language, manualProtocol === "lite-core" ? "core" : "extended").content
     : undefined;
-  const rvSystemPrompt = mode === "manual_rv" ? buildEffectiveViewerPrompt(language, stripKnownLockedBaseVocabulary(localizedViewerEditablePrompt(profile?.defaultViewerSystemPrompt, language))) : undefined;
+  const rvSystemPrompt = mode === "manual_rv"
+    ? buildEffectiveViewerPrompt(
+      language,
+      profile?.cleanStart ? "" : stripKnownLockedBaseVocabulary(localizedViewerEditablePrompt(profile?.defaultViewerSystemPrompt, language)),
+      !profile?.cleanStart,
+    )
+    : undefined;
   const previewMessages = buildChatProviderMessages({ mode, language, history: messages, content: input.trim(), rvSystemPrompt, attachedProtocol, sources: selectedSources, images: chatImages, ...(mode === "conversation" && viewerLearningEnabled && viewerLearningSnapshot ? { viewerLearning: viewerLearningSnapshot } : {}) });
   const inMemoryContinuationBytes = mode === "conversation" && threadId ? estimateConversationContinuationMemoryBytes(threadId) : 0;
   const contextBudget = estimateContextBudget(previewMessages, selectedModel?.capabilities.contextTokens, effectiveMaxOutputTokens, {

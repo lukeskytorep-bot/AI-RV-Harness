@@ -1,6 +1,11 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import type { CustomReasoningMode, ReasoningEffort } from "../providers/types";
 import type { Profile } from "../types";
+import { operationForWriteQuery } from "./databaseWriteOperations";
 import { BrowserProfilesRepository } from "./browser/profilesRepository";
 import type { ProfilesRepository } from "./contracts/profilesRepository";
 import {
@@ -22,6 +27,7 @@ type ProfileRow = {
   id: string;
   display_name: string;
   target_code_mode: string;
+  clean_start: number;
   human_display_name: string | null;
   note: string | null;
   credential_id: string | null;
@@ -74,6 +80,7 @@ function toRow(profile: Profile): ProfileRow {
     id: profile.id,
     display_name: profile.name,
     target_code_mode: profile.targetCodeMode ?? "with_code",
+    clean_start: profile.cleanStart ? 1 : 0,
     human_display_name: profile.humanName ?? null,
     note: profile.note ?? null,
     credential_id: profile.credentialId ?? null,
@@ -120,6 +127,7 @@ function sqliteHarness(): ContractHarness {
           id: String(values[0]),
           display_name: String(values[1]),
           target_code_mode: String(values[22]),
+          clean_start: Number(values[23]),
           human_display_name: values[2] as string | null,
           note: values[3] as string | null,
           credential_id: values[4] as string | null,
@@ -202,6 +210,19 @@ function sqliteHarness(): ContractHarness {
 
 function runProfilesRepositoryContract(name: string, createHarness: () => ContractHarness) {
   describe(`${name} ProfilesRepository contract`, () => {
+    it("persists Clean start at creation and preserves it across profile edits", async () => {
+      const { repository } = createHarness();
+      const aiConfiguration = { defaultViewerSystemPrompt: "Bundled guide" };
+      const standard = await repository.createProfile({ name: "Standard", aiConfiguration });
+      const clean = await repository.createProfile({ name: "Clean", cleanStart: true, aiConfiguration });
+      await repository.updateProfile(clean.id, { name: "Clean renamed" });
+      const stored = await repository.listProfiles();
+      expect(stored.find((profile) => profile.id === standard.id)?.cleanStart).toBeUndefined();
+      expect(stored.find((profile) => profile.id === standard.id)?.defaultViewerSystemPrompt).toBe("Bundled guide");
+      expect(stored.find((profile) => profile.id === clean.id)).toMatchObject({ name: "Clean renamed", cleanStart: true });
+      expect(stored.find((profile) => profile.id === clean.id)?.defaultViewerSystemPrompt).toBeUndefined();
+    });
+
     it("normalizes new and updated Profile fields and keeps active ordering", async () => {
       const { repository } = createHarness();
       const first = await repository.createProfile({ name: "  First  ", humanName: "  Human  ", note: "  note  " });
@@ -384,3 +405,43 @@ function runProfilesRepositoryContract(name: string, createHarness: () => Contra
 
 runProfilesRepositoryContract("browser", browserHarness);
 runProfilesRepositoryContract("SQLite", sqliteHarness);
+
+it("migrates SQLite profiles to Standard by default and reopens a stored Clean start profile", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "rvh-profile-start-"));
+  const filename = join(directory, "profiles.sqlite");
+  const migrationDirectory = new URL("../../src-tauri/migrations/", import.meta.url);
+  const migrations = readdirSync(migrationDirectory).filter((name) => /^\d{3}_.+\.sql$/.test(name)).sort();
+  let database = new DatabaseSync(filename);
+  const repository = new SqliteProfilesRepository({
+    select: async <T>(query: string, values: unknown[] = []) => {
+      const bindings = Object.fromEntries(values.map((value, index) => [`$${index + 1}`, value as SQLInputValue]));
+      return database.prepare(query).all(bindings) as T;
+    },
+    executeWrite: async (query, values = []) => {
+      expect(operationForWriteQuery(query)).toBe("profiles_insert_profiles_01");
+      const bindings = Object.fromEntries(values.map((value, index) => [`$${index + 1}`, value as SQLInputValue]));
+      return database.prepare(query).run(bindings);
+    },
+    createId: () => "clean",
+  });
+  try {
+    for (const migration of migrations.slice(0, -1)) database.exec(readFileSync(new URL(migration, migrationDirectory), "utf8"));
+    database.exec("INSERT INTO profiles (id, display_name, created_at, updated_at, default_viewer_system_prompt) VALUES ('legacy', 'Legacy', 't', 't', 'Saved guidance')");
+    expect(migrations.at(-1)).toBe("039_profile_clean_start.sql");
+    database.exec(readFileSync(new URL("039_profile_clean_start.sql", migrationDirectory), "utf8"));
+    expect(() => database.exec("UPDATE profiles SET clean_start = 2 WHERE id = 'legacy'")).toThrow();
+    await repository.createProfile({ name: "Clean", cleanStart: true });
+
+    database.close();
+    database = new DatabaseSync(filename);
+    const profiles = await repository.listProfiles();
+    expect(profiles.find((profile) => profile.id === "legacy")).toMatchObject({ defaultViewerSystemPrompt: "Saved guidance", targetCodeMode: "with_code" });
+    expect(profiles.find((profile) => profile.id === "legacy")?.cleanStart).toBeUndefined();
+    expect(profiles.find((profile) => profile.id === "clean")).toMatchObject({ cleanStart: true });
+    expect(database.prepare("PRAGMA integrity_check").get()).toMatchObject({ integrity_check: "ok" });
+    expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  } finally {
+    database.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}, 60_000);

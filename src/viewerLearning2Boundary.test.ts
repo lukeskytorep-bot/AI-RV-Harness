@@ -51,6 +51,13 @@ function aggregateHash(roots: string[], normalizeMonitorStreaming = false): stri
           .replace('    expect(monitorOutputTokenBudget({ ...model, capabilities: { ...model.capabilities, maxOutputTokens: 32768 } }, 1)).toBe(32768);\n', ''))
       : normalizeMonitorStreaming && relative === "src/features/monitor/MonitorPanel.test.tsx"
         ? Buffer.from(bytes.toString("utf8").replace('kind: "legacy_combined", ', ""))
+      : relative === "src/resources/systemPrompts.ts"
+        ? Buffer.from(bytes.toString("utf8")
+          // Clean start changes only Viewer composition. Keep all prompt resources pinned.
+          .replace(`, includeBaseVocabulary = true): string {
+  if (!includeBaseVocabulary) {
+    return [VIEWER_IDENTITY[language], fieldGuide?.trim()].filter(Boolean).join("\\n\\n");
+  }`, "): string {"))
         : bytes;
     hash.update(relative); hash.update("\0"); hash.update(protectedBytes); hash.update("\0");
   }

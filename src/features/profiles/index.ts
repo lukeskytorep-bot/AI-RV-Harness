@@ -7,3 +7,4 @@ export { ProfileViewerControls } from "./ProfileViewerControls";
 export type { ProfileViewerControlsProps } from "./ProfileViewerControls";
 export { NEW_PROFILE_PROVIDER_CHOICE, useProfileSetupController } from "./useProfileSetupController";
 export type { ProfileSetupController, ProfileSetupControllerOptions } from "./useProfileSetupController";
+export { ProfileStartChoice } from "./ProfileStartChoice";

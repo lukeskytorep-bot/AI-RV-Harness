@@ -1,6 +1,6 @@
 # Current development status
 
-Reviewed 27 November 2026 against `ai-rv-2` at `30c44ff` (CODE-7 WIRE 1). The development package is **0.7.14** and the SQLite registry runs through migration **038**.
+Reviewed 27 November 2026 against `ai-rv-2` at `30c44ff` (CODE-7 WIRE 1). The development package is **0.7.14** and that baseline uses SQLite schema **038**. Clean start for new Profiles adds migration **039**, which defaults existing Profiles to Standard. See [AI Center and Viewer Learning](AI-Center-and-Viewer-Learning.md).
 
 The source includes separate Conversations/RV Sessions, typed Workspaces, 94 factory targets/eight categories, fixed-lead telepathic exchange/Training, durable Stop/Resume/End, frozen Research, paged telepathic history, native classic workflow heartbeat and Training Continuity T1–T5.
 

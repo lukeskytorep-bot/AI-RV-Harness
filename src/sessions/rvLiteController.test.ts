@@ -10,6 +10,8 @@ import type { AppRepository } from "../storage/repository";
 import type { TargetRecord } from "../targets/types";
 import { runAutomaticRvLiteSession } from "./rvLiteController";
 import type { SessionEventInput, SessionSnapshot } from "./types";
+import { viewerSystemPromptSnapshotFromFieldGuide } from "../aiCenter/fieldGuide";
+import { lockedViewerIdentity } from "../resources/systemPrompts";
 import { composeResearchContext } from "../research/contextComposition";
 
 const config: ProviderConfig = { id: "p", provider: "openrouter", label: "P", credentialId: "c", enabled: true, createdAt: "now", updatedAt: "now" };
@@ -35,6 +37,35 @@ function repository(log: string[], snapshots: SessionSnapshot[] = []) {
 }
 
 describe("automatic RV Lite controller", () => {
+  it("sends only Core Identity as system context on a clean start and still runs all protocol steps", async () => {
+    const snapshots: SessionSnapshot[] = [];
+    const rvSystemPrompt = await viewerSystemPromptSnapshotFromFieldGuide({
+      aiIdentityId: "identity", language: "en", versionId: "empty-guide", versionNumber: 1,
+      content: "", contentSha256: "a".repeat(64), estimatedTokens: 0, estimatorVersion: "conservative-char-v1",
+      capacityTokens: 2048, modelRoute: model.route, capturedAt: "now",
+      sourceKind: "clean-start", baseVocabularyEnabled: false,
+    });
+    const chat = vi.fn(async (request: Parameters<NonNullable<Parameters<typeof runAutomaticRvLiteSession>[0]["chat"]>>[0]) => {
+      expect(request.messages.filter((message) => message.role === "system"))
+        .toEqual([{ role: "system", content: lockedViewerIdentity("en") }]);
+      return { content: "Blind observation", usage: {} };
+    });
+    const result = await runAutomaticRvLiteSession({
+      repository: repository([], snapshots), workspaceId: "w", profileId: "profile", providerConfig: config, model,
+      protocol: getRvLite("en"), sessionLanguage: "en", requestedSettings: { maxOutputTokens: 1024 },
+      rvSystemPrompt, chat,
+      viewerNotes: {
+        enabled: true, aiIdentityId: "identity", noteType: "viewer_self_notes",
+        content: "", contentSha256: "a".repeat(64), estimatedTokens: 0, estimatorVersion: "conservative-char-v1",
+        capacityTokens: 2048, modelRoute: model.route, capturedAt: "now",
+      },
+    });
+    expect(chat).toHaveBeenCalledTimes(4);
+    expect(result.state).toBe("AwaitingReveal");
+    expect(snapshots[0].rvSystemPrompt?.baseVocabularyEnabled).toBe(false);
+    expect(snapshots[0].rvSystemPrompt?.lockedBlocks?.map((block) => block.id)).toEqual(["locked-viewer-identity"]);
+  });
+
   it("runs exactly four blind calls, persists each response first, deepens in Prompt 3, and reveals only after sealing", async () => {
     const log: string[] = [];
     const snapshots: SessionSnapshot[] = [];

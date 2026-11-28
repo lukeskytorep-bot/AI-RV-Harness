@@ -332,7 +332,10 @@ export function lockedTelepathicMonitorExecution(language: InterfaceLanguage): s
   return TELEPATHIC_MONITOR_EXECUTION[language];
 }
 
-export function buildEffectiveViewerPrompt(language: InterfaceLanguage, fieldGuide?: string): string {
+export function buildEffectiveViewerPrompt(language: InterfaceLanguage, fieldGuide?: string, includeBaseVocabulary = true): string {
+  if (!includeBaseVocabulary) {
+    return [VIEWER_IDENTITY[language], fieldGuide?.trim()].filter(Boolean).join("\n\n");
+  }
   const body = fieldGuide === undefined ? factoryViewerFieldGuide(language) : fieldGuide.trim();
   return `${VIEWER_IDENTITY[language]}\n\n${VIEWER_BASE_VOCABULARY[language]}\n\n${body}`;
 }

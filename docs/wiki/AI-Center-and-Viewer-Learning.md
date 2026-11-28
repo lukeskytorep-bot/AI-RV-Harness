@@ -8,6 +8,8 @@ Field Guide is learned perceptual guidance. Viewer Notes are operational lessons
 
 Only classic Training updates them after its own Reveal/Viewer Review, before Judge. Ordinary RV, Conversations, Research and AI–AI Telepathic Training consume permitted snapshots read-only. Notes reflection receives the exact session Viewer prompt and exact post-update/preserved Guide checkpoint; a later active version cannot substitute for it.
 
+When creating a Profile, **Standard** starts with the built-in Field Guide and Base Vocabulary. **Clean start** keeps Core Identity and the selected RV protocol, starts with an empty Field Guide and no Viewer Notes, and leaves the built-in Base Vocabulary disabled for that Profile. Classic Training can build both memories from scratch. Subsequent RV sessions can use the learned Field Guide and, when enabled, learned Viewer Notes. The choice is made at Profile creation.
+
 ## Failed updates
 
 Each memory kind has at most two dispatched requests per session/packet across transport retry and all repairs. An invalid second proposal is failed_preserved, not model NO_CHANGE. The previous exact version/absence stays and Training continues. A failure to create the first Notes version leaves no version; it does not create an empty one.

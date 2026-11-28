@@ -27,6 +27,12 @@ for (const language of ["pl", "en"] as const) it(`${language}: save failure stay
   try {
     await act(async () => root.render(<CreateProfileDialog copy={getCopy(language)} repository={{} as AppRepository} onCreate={onCreate} onCancel={vi.fn()} />));
     const form = host.querySelector("form")!;
+    const [standard, clean] = form.querySelectorAll<HTMLInputElement>(".profile-start-choice input");
+    expect(standard.checked).toBe(true);
+    expect(clean.checked).toBe(false);
+    await act(async () => clean.click());
+    expect(clean.checked).toBe(true);
+    expect(host.textContent).toContain(getCopy(language).profileStartCleanLead);
     const checkbox = host.querySelector<HTMLInputElement>(".profile-target-code-option input")!;
     expect(checkbox.checked).toBe(false);
     await act(async () => checkbox.click());
@@ -37,7 +43,11 @@ for (const language of ["pl", "en"] as const) it(`${language}: save failure stay
     expect(host.querySelector<HTMLButtonElement>('button.primary-button')?.disabled).toBe(false);
     await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     expect(onCreate).toHaveBeenCalledTimes(2);
-    expect(onCreate.mock.calls.map(call => call[4])).toEqual(["without_code", "without_code"]);
+    expect(onCreate.mock.calls.map(call => call.slice(4))).toEqual([
+      ["without_code", true],
+      ["without_code", true],
+    ]);
+    expect(clean.disabled || clean.closest("fieldset")?.disabled).toBe(true);
     expect(host.querySelector('[role="alert"]')).toBeNull();
   } finally { await act(async () => root.unmount()); }
 });
@@ -55,6 +65,7 @@ for (const language of ["pl", "en"] as const) it(`${language}: edit restores sav
     await act(async () => root.render(<EditProfileDialog copy={copy} profile={profile} providers={[]} models={[]} onCancel={vi.fn()} onSave={onSave} />));
     const checkbox = host.querySelector<HTMLInputElement>(".profile-target-code-option input")!;
     expect(checkbox.checked).toBe(true);
+    expect(host.querySelector(".profile-start-choice")).toBeNull();
     expect(host.textContent).toContain(copy.profileWithoutTargetCodeLead);
     await act(async () => checkbox.click());
     const submit = () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));

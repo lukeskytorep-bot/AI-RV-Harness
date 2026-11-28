@@ -198,6 +198,11 @@ pub(crate) const MIGRATION_SPECS: &[MigrationSpec] = &[
         description: "profile_target_code_mode",
         sql: include_str!("../migrations/038_profile_target_code_mode.sql"),
     },
+    MigrationSpec {
+        version: 39,
+        description: "profile_clean_start",
+        sql: include_str!("../migrations/039_profile_clean_start.sql"),
+    },
 ];
 
 pub(crate) const CURRENT_MIGRATION_VERSION: i64 =
@@ -220,13 +225,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_is_contiguous_and_current_version_is_038() {
+    fn registry_is_contiguous_and_current_version_is_039() {
         let versions = MIGRATION_SPECS
             .iter()
             .map(|migration| migration.version)
             .collect::<Vec<_>>();
-        assert_eq!(versions, (1_i64..=38).collect::<Vec<_>>());
-        assert_eq!(CURRENT_MIGRATION_VERSION, 38);
+        assert_eq!(versions, (1_i64..=39).collect::<Vec<_>>());
+        assert_eq!(CURRENT_MIGRATION_VERSION, 39);
         assert_eq!(registered_migrations().len(), MIGRATION_SPECS.len());
     }
 }

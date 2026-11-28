@@ -128,7 +128,8 @@ describe("POST-REVEAL-CONTEXT-1 boundaries", () => {
       .replace(/\nexport const runAutomaticTelepathicSession = [\s\S]*$/, ""))
       .replace("  lockedViewerBaseVocabulary,\n", "")
       .replace("  LOCKED_BASE_VOCABULARY_VERSION,\n", "")
-      .replace(/^\s*\{ id: "locked-viewer-base-vocabulary"[^\n]*\n/m, "")
+      .replace(/^          \.\.\.\(input\.rvSystemPrompt\.baseVocabularyEnabled === false \? \[\] : \[\n            \{ id: "locked-viewer-base-vocabulary"[^\n]*\n          \]\),\n/m, "")
+      .replace(/^        \.\.\.\(input\.rvSystemPrompt\.baseVocabularyEnabled === false \? \{ baseVocabularyEnabled: false as const \} : \{\}\),\n/m, "")
       .replace(/^\s*\.\.\.\(input\.rvSystemPrompt\.fieldGuide[^\n]*\n/m, "");
     // C5-R1 and Viewer Output Safety Steps A/B1 intentionally change Viewer execution wiring.
     // B1 also removes the user-configured session cost blocker while preserving cost reporting.

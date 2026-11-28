@@ -62,7 +62,7 @@ import type { AiCenterView } from "./features/aiCenter";
 import type { RvSession } from "./sessions/types";
 import { APP_VERSION } from "./version";
 import { HomeScreen } from "./features/home";
-import { CreateProfileDialog, NEW_PROFILE_PROVIDER_CHOICE, ProfilesScreen, ProfileViewerControls, useProfileSetupController } from "./features/profiles";
+import { CreateProfileDialog, NEW_PROFILE_PROVIDER_CHOICE, ProfilesScreen, ProfileStartChoice, ProfileViewerControls, useProfileSetupController } from "./features/profiles";
 import { TargetsScreen } from "./features/targets";
 import type { RvSessionsView } from "./features/rvSessions";
 import { FormDialog } from "./components/FormDialog";
@@ -317,9 +317,9 @@ export default function App() {
   const profileSaveSession = useRef<ViewerProfileSaveSession>({});
   useEffect(() => { if (!profileDialog) profileSaveSession.current = {}; }, [profileDialog]);
 
-  const createProfile = async (name: string, humanName: string | undefined, note: string | undefined, aiConfiguration: ProfileAiConfigurationInput, targetCodeMode?: TargetCodeMode) => {
+  const createProfile = async (name: string, humanName: string | undefined, note: string | undefined, aiConfiguration: ProfileAiConfigurationInput, targetCodeMode?: TargetCodeMode, cleanStart?: boolean) => {
     if (!repository) return;
-    const saved = await saveViewerProfile({ repository, values: { name, humanName, note, aiConfiguration, targetCodeMode }, session: profileSaveSession.current });
+    const saved = await saveViewerProfile({ repository, values: { name, humanName, note, aiConfiguration, targetCodeMode, cleanStart }, session: profileSaveSession.current });
     const { profile, conversationWorkspace, rvWorkspace } = saved.created!;
     const [nextProfiles, nextWorkspaces] = await Promise.all([repository.listProfiles(), repository.listWorkspaces()]);
     setProfiles(nextProfiles);
@@ -552,6 +552,7 @@ function FirstRunSetup({
   existingProfile: Profile | null;
   onComplete: (profile: Profile, initialConversationWorkspace?: Workspace, initialRvWorkspace?: Workspace) => Promise<void>;
 }) {
+  const [cleanStart, setCleanStart] = useState(existingProfile?.cleanStart ?? false);
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [profileName, setProfileName] = useState(existingProfile?.name ?? "");
   const [humanName, setHumanName] = useState(existingProfile?.humanName ?? "");
@@ -571,7 +572,7 @@ function FirstRunSetup({
       const aiConfiguration = setup.buildAiConfiguration(skipOptional);
       const saved = await saveViewerProfile({
         repository,
-        values: { name: profileName.trim(), humanName: humanName.trim() || undefined, note: existingProfile?.note, aiConfiguration, targetCodeMode },
+        values: { name: profileName.trim(), humanName: humanName.trim() || undefined, note: existingProfile?.note, aiConfiguration, targetCodeMode, cleanStart },
         existingProfileId: existingProfile?.id,
         session: profileSaveSession.current,
       });
@@ -599,6 +600,7 @@ function FirstRunSetup({
         </div>
 
         {step === 1 && <div className="first-run-body">
+          {!existingProfile && <ProfileStartChoice copy={copy} cleanStart={cleanStart} onChange={setCleanStart} disabled={busy || Boolean(profileSaveSession.current.created)} />}
           <div className="setup-section-heading"><KeyRound size={20} /><div><h2>{copy.setupProvider}</h2><p>{copy.setupProviderLead}</p></div></div>
           {!setup.desktop && <div className="runtime-warning"><ShieldCheck size={16} />{copy.setupNeedsDesktop}</div>}
           {setup.providers.length > 0 && <label>{copy.providerConnection}
@@ -625,7 +627,7 @@ function FirstRunSetup({
           <label>{copy.modelSearch}<input value={setup.modelSearch} onChange={(event) => setup.setModelSearch(event.target.value)} placeholder={copy.modelSearchPlaceholder} /></label>
           <label>{copy.defaultViewerModel}<select size={Math.min(8, Math.max(3, setup.visibleViewerModels.length))} value={setup.viewerModelId} onChange={(event) => setup.selectViewerModel(event.target.value)}>{setup.visibleViewerModels.map((model) => <option key={model.modelId} value={model.modelId}>{model.favorite ? "★ " : model.recommended ? "✦ " : ""}{model.displayName}</option>)}</select></label>
           {!setup.visibleViewerModels.length && <p className="provider-empty">{copy.noMatchingModels}</p>}
-          <ProfileViewerControls copy={copy} model={setup.viewerModel} providerKind={setup.selectedProvider?.provider} reasoning={setup.viewerReasoning} temperature={setup.viewerTemperature} temperatureMode={setup.viewerTemperatureMode} customReasoningMode={setup.viewerCustomReasoningMode} sampling={{ enabled: setup.viewerSamplingEnabled, topP: setup.viewerTopP, topK: setup.viewerTopK, seed: setup.viewerSeed }} systemPrompt={setup.viewerSystemPrompt} onReasoning={setup.setViewerReasoning} onTemperature={setup.setViewerTemperature} onTemperatureMode={setup.setViewerTemperatureMode} onCustomReasoningMode={setup.setViewerCustomReasoningMode} onSamplingEnabled={setup.setViewerSamplingEnabled} onSamplingTopP={setup.setViewerTopP} onSamplingTopK={setup.setViewerTopK} onSamplingSeed={setup.setViewerSeed} />
+          <ProfileViewerControls copy={copy} model={setup.viewerModel} providerKind={setup.selectedProvider?.provider} reasoning={setup.viewerReasoning} temperature={setup.viewerTemperature} temperatureMode={setup.viewerTemperatureMode} customReasoningMode={setup.viewerCustomReasoningMode} sampling={{ enabled: setup.viewerSamplingEnabled, topP: setup.viewerTopP, topK: setup.viewerTopK, seed: setup.viewerSeed }} systemPrompt={setup.viewerSystemPrompt} cleanStart={cleanStart} onReasoning={setup.setViewerReasoning} onTemperature={setup.setViewerTemperature} onTemperatureMode={setup.setViewerTemperatureMode} onCustomReasoningMode={setup.setViewerCustomReasoningMode} onSamplingEnabled={setup.setViewerSamplingEnabled} onSamplingTopP={setup.setViewerTopP} onSamplingTopK={setup.setViewerTopK} onSamplingSeed={setup.setViewerSeed} />
           <div className="identity-name-grid"><label>{copy.aiIsBeName}<input value={profileName} onChange={(event) => setProfileName(event.target.value)} placeholder="AI IS-BE" /></label><label>{copy.humanIsBeName}<input value={humanName} onChange={(event) => setHumanName(event.target.value)} placeholder="Human IS-BE" /></label></div>
           <small className="setup-security-note"><Users size={13} />{copy.identityNamesLead}</small>
           <label className="profile-target-code-option"><input type="checkbox" checked={targetCodeMode === "without_code"} onChange={(event) => setTargetCodeMode(event.target.checked ? "without_code" : "with_code")} disabled={busy} /><span>{copy.profileWithoutTargetCode}<small>{copy.profileWithoutTargetCodeLead}</small></span></label>

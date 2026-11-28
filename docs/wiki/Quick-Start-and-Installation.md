@@ -10,7 +10,7 @@ gh attestation verify "PATH_TO_ASSET" --repo lukeskytorep-bot/AI-RV-Harness
 
 Provenance is not Authenticode signing or a guarantee of correctness. Actions test artifacts do not automatically become public releases.
 
-On first start, create/test a provider connection, load models, explicitly select a default Viewer and create a Profile. Each new Profile receives a Conversation Workspace and an RV Workspace. Human IS-BE is an optional display name, not another provider credential.
+On first start, create/test a provider connection, load models, explicitly select a default Viewer and create a Profile. Each new Profile receives a Conversation Workspace and an RV Workspace. Human IS-BE is an optional display name, not another provider credential. Choose **Standard** or **Clean start** at the top of the setup form. Clean start begins with Core Identity and the selected RV protocol, with the Field Guide and Viewer Notes empty and built-in Base Vocabulary disabled.
 
 Choose Conversations for ordinary chat; RV Sessions for Manual/Automatic RV; classic Training for learning; AI–AI Training for separate read-only-learning telepathy; Research for frozen studies. New installations default to English and the Blue theme in the reviewed source; saved settings remain.
 

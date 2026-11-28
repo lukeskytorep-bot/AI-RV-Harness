@@ -1,7 +1,7 @@
 import { resolveGenerationSettings } from "./providers/capabilities";
 import type { GenerationSettings, ProviderModel, ReasoningEffort } from "./providers/types";
 import type { InterfaceLanguage, Profile, ViewerSystemPromptSnapshot } from "./types";
-import { buildLegacyEffectiveViewerPrompt, FACTORY_PROMPT_VERSION, factoryViewerEditablePrompt } from "./resources/systemPrompts";
+import { buildEffectiveViewerPrompt, buildLegacyEffectiveViewerPrompt, FACTORY_PROMPT_VERSION, factoryViewerEditablePrompt } from "./resources/systemPrompts";
 
 export const DEFAULT_VIEWER_TEMPERATURE = 0.9;
 export const MAX_PROFILE_SYSTEM_PROMPT_LENGTH = 100_000;
@@ -87,10 +87,11 @@ export async function profileSystemPromptSnapshot(
   const editable = !storedEditable || isBundledFactoryEditable
     ? factoryViewerEditablePrompt(language)
     : storedEditable;
-  const content = buildLegacyEffectiveViewerPrompt(language, editable);
+  const content = profile.cleanStart ? buildEffectiveViewerPrompt(language, "", false) : buildLegacyEffectiveViewerPrompt(language, editable);
   return {
     id: `profile_viewer_prompt_${profile.id}`,
     version: `${FACTORY_PROMPT_VERSION}:${profile.updatedAt}`,
+    ...(profile.cleanStart ? { baseVocabularyEnabled: false as const } : {}),
     content,
     contentSha256: await sha256Text(content),
   };
