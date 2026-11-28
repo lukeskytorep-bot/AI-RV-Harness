@@ -2,10 +2,11 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import nativeDatabase from "../../src-tauri/src/database.rs?raw";
 import { describe, expect, it } from "vitest";
 import type { CustomReasoningMode, ReasoningEffort } from "../providers/types";
 import type { Profile } from "../types";
-import { operationForWriteQuery } from "./databaseWriteOperations";
+import { normalizeWriteSql, operationForWriteQuery } from "./databaseWriteOperations";
 import { BrowserProfilesRepository } from "./browser/profilesRepository";
 import type { ProfilesRepository } from "./contracts/profilesRepository";
 import {
@@ -173,7 +174,7 @@ function sqliteHarness(): ContractHarness {
             default_viewer_top_k: values[9],
             default_viewer_seed: values[10],
           } : {}),
-          default_viewer_system_prompt: values[11],
+          default_viewer_system_prompt: row.clean_start === 1 ? null : values[11],
           default_monitor_system_prompt: values[12],
           default_monitor_provider_config_id: values[13],
           default_monitor_model_id: values[14],
@@ -216,10 +217,13 @@ function runProfilesRepositoryContract(name: string, createHarness: () => Contra
       const standard = await repository.createProfile({ name: "Standard", aiConfiguration });
       const clean = await repository.createProfile({ name: "Clean", cleanStart: true, aiConfiguration });
       await repository.updateProfile(clean.id, { name: "Clean renamed" });
+      const nextConfiguration = { defaultViewerModelId: "new-model", defaultViewerSystemPrompt: " Updated guide " };
+      await repository.setProfileAiConfiguration(clean.id, nextConfiguration);
+      await repository.setProfileAiConfiguration(standard.id, nextConfiguration);
       const stored = await repository.listProfiles();
       expect(stored.find((profile) => profile.id === standard.id)?.cleanStart).toBeUndefined();
-      expect(stored.find((profile) => profile.id === standard.id)?.defaultViewerSystemPrompt).toBe("Bundled guide");
-      expect(stored.find((profile) => profile.id === clean.id)).toMatchObject({ name: "Clean renamed", cleanStart: true });
+      expect(stored.find((profile) => profile.id === standard.id)?.defaultViewerSystemPrompt).toBe("Updated guide");
+      expect(stored.find((profile) => profile.id === clean.id)).toMatchObject({ name: "Clean renamed", cleanStart: true, defaultViewerModelId: "new-model" });
       expect(stored.find((profile) => profile.id === clean.id)?.defaultViewerSystemPrompt).toBeUndefined();
     });
 
@@ -418,7 +422,11 @@ it("migrates SQLite profiles to Standard by default and reopens a stored Clean s
       return database.prepare(query).all(bindings) as T;
     },
     executeWrite: async (query, values = []) => {
-      expect(operationForWriteQuery(query)).toBe("profiles_insert_profiles_01");
+      const operation = operationForWriteQuery(query);
+      expect(["profiles_insert_profiles_01", "profiles_update_profiles_02"]).toContain(operation);
+      const rustVariant = operation === "profiles_insert_profiles_01" ? "ProfilesInsertProfiles01" : "ProfilesUpdateProfiles02";
+      expect(nativeDatabase).toContain(`Self::${rustVariant} => "${normalizeWriteSql(query)}",`);
+      expect(nativeDatabase).toContain(`Self::${rustVariant} => ${values.length},`);
       const bindings = Object.fromEntries(values.map((value, index) => [`$${index + 1}`, value as SQLInputValue]));
       return database.prepare(query).run(bindings);
     },
@@ -431,13 +439,19 @@ it("migrates SQLite profiles to Standard by default and reopens a stored Clean s
     database.exec(readFileSync(new URL("039_profile_clean_start.sql", migrationDirectory), "utf8"));
     expect(() => database.exec("UPDATE profiles SET clean_start = 2 WHERE id = 'legacy'")).toThrow();
     await repository.createProfile({ name: "Clean", cleanStart: true });
+    await repository.setProfileAiConfiguration("clean", {
+      defaultViewerModelId: "new-model",
+      defaultViewerSystemPrompt: "Bundled guide",
+    });
 
     database.close();
     database = new DatabaseSync(filename);
     const profiles = await repository.listProfiles();
     expect(profiles.find((profile) => profile.id === "legacy")).toMatchObject({ defaultViewerSystemPrompt: "Saved guidance", targetCodeMode: "with_code" });
     expect(profiles.find((profile) => profile.id === "legacy")?.cleanStart).toBeUndefined();
-    expect(profiles.find((profile) => profile.id === "clean")).toMatchObject({ cleanStart: true });
+    expect(profiles.find((profile) => profile.id === "clean")).toMatchObject({ cleanStart: true, defaultViewerModelId: "new-model" });
+    expect(database.prepare("SELECT default_viewer_system_prompt FROM profiles WHERE id = 'clean'").get())
+      .toMatchObject({ default_viewer_system_prompt: null });
     expect(database.prepare("PRAGMA integrity_check").get()).toMatchObject({ integrity_check: "ok" });
     expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   } finally {

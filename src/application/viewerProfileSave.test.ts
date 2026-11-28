@@ -56,14 +56,22 @@ describe("Viewer profile save integration with repository persistence", () => {
     expect(guide.aiIdentityId).toBe(identity.id); expect(notes.aiIdentityId).toBe(identity.id);
     expect(await repo.listAiIdentities(profile.id)).toHaveLength(1);
   });
-  it("failed identity write reports partial save and retries the same durable profile", async () => {
+  it.each([false, true])("retries the same durable profile after a partial save (clean start: %s)", async (cleanStart) => {
     const repo = repository(); const session: ViewerProfileSaveSession = {};
     vi.spyOn(repo, "ensureAiIdentity").mockRejectedValueOnce(new Error("disk failure"));
-    const error = await saveViewerProfile({ repository: repo, values, session }).catch(e => e);
+    const input = {
+      ...values,
+      cleanStart,
+      aiConfiguration: { ...values.aiConfiguration, defaultViewerSystemPrompt: "Bundled guide" },
+    };
+    const error = await saveViewerProfile({ repository: repo, values: input, session }).catch(e => e);
     expect(profileSaveErrorMessage(error,"pl")).toContain("częściowo");
     expect(session.created).toBeDefined(); const id = session.created!.profile.id;
-    const retried = await saveViewerProfile({ repository: repo, values, session });
-    expect(retried.profile.id).toBe(id); expect(await repo.listProfiles()).toHaveLength(1);
+    const retried = await saveViewerProfile({ repository: repo, values: input, session });
+    expect(retried.profile.id).toBe(id);
+    expect(Boolean(retried.profile.cleanStart)).toBe(cleanStart);
+    expect(retried.profile.defaultViewerSystemPrompt).toBe(cleanStart ? undefined : "Bundled guide");
+    expect(await repo.listProfiles()).toHaveLength(1);
     expect(await repo.listWorkspaces()).toHaveLength(2); expect(await repo.listAiIdentities(id)).toHaveLength(1);
   });
   it("edit preflight failure leaves existing profile and learning untouched", async () => {

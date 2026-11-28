@@ -116,7 +116,7 @@ export class BrowserProfilesRepository implements ProfilesRepository {
           ...(input.defaultViewerOpenRouterSampling !== undefined
             ? { defaultViewerOpenRouterSampling: validateOpenRouterSamplingForProvider(input.credentialProvider, input.defaultViewerOpenRouterSampling)! }
             : {}),
-          defaultViewerSystemPrompt: input.defaultViewerSystemPrompt?.trim() || undefined,
+          defaultViewerSystemPrompt: profile.cleanStart ? undefined : input.defaultViewerSystemPrompt?.trim() || undefined,
           defaultMonitorSystemPrompt: input.defaultMonitorSystemPrompt?.trim() || undefined,
           defaultMonitorProviderConfigId: input.defaultMonitorProviderConfigId,
           defaultMonitorModelId: input.defaultMonitorModelId,

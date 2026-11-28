@@ -219,7 +219,7 @@ export class SqliteProfilesRepository implements ProfilesRepository {
               default_viewer_top_p = CASE WHEN $7 = 1 THEN $9 ELSE default_viewer_top_p END,
               default_viewer_top_k = CASE WHEN $7 = 1 THEN $10 ELSE default_viewer_top_k END,
               default_viewer_seed = CASE WHEN $7 = 1 THEN $11 ELSE default_viewer_seed END,
-              default_viewer_system_prompt = $12,
+              default_viewer_system_prompt = CASE WHEN clean_start = 1 THEN NULL ELSE $12 END,
               default_monitor_system_prompt = $13,
               default_monitor_provider_config_id = $14,
               default_monitor_model_id = $15,
