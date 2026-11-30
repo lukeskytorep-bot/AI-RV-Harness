@@ -1,0 +1,60 @@
+import type { DreamingRun, DreamingScope } from "../../dreaming/run";
+import type { DreamingRunStore } from "../contracts/dreamingRepository";
+import type { DatabaseWriteResult } from "../databaseNative";
+
+interface DreamingRow {
+  revision: number;
+  snapshot_json: string;
+  snapshot_sha256: string;
+  created_at: string;
+  progress_json: string;
+}
+
+interface Dependencies {
+  select<T>(query: string, values: unknown[]): Promise<T>;
+  write(query: string, values: unknown[]): Promise<DatabaseWriteResult>;
+}
+
+function progressJson(run: DreamingRun): string {
+  return JSON.stringify({ owner: run.owner, ownerEpoch: run.ownerEpoch, expiresAt: run.expiresAt, phase: run.phase, attempts: run.attempts });
+}
+
+export class SqliteDreamingRunStore implements DreamingRunStore {
+  constructor(private readonly io: Dependencies) {}
+
+  async listIds(scope: DreamingScope): Promise<string[]> {
+    const rows = await this.io.select<{ id: string }[]>(
+      "SELECT id FROM dreaming_runs WHERE profile_id = $1 AND viewer_id = $2 ORDER BY created_at DESC, id",
+      [scope.profileId, scope.viewerId],
+    );
+    return rows.map(row => row.id);
+  }
+
+  async get(scope: DreamingScope, id: string): Promise<DreamingRun | null> {
+    const [row] = await this.io.select<DreamingRow[]>(
+      "SELECT revision, snapshot_json, snapshot_sha256, created_at, progress_json FROM dreaming_runs WHERE id = $1 AND profile_id = $2 AND viewer_id = $3",
+      [id, scope.profileId, scope.viewerId],
+    );
+    if (!row) return null;
+    return {
+      ...JSON.parse(row.progress_json), id, scope, revision: row.revision, createdAt: row.created_at,
+      snapshot: JSON.parse(row.snapshot_json), snapshotSha256: row.snapshot_sha256,
+    };
+  }
+
+  async insert(run: DreamingRun): Promise<boolean> {
+    const result = await this.io.write(
+      "INSERT INTO dreaming_runs (id, profile_id, viewer_id, revision, snapshot_json, snapshot_sha256, created_at, progress_json) VALUES ($1,$2,$3,0,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING",
+      [run.id, run.scope.profileId, run.scope.viewerId, JSON.stringify(run.snapshot), run.snapshotSha256, run.createdAt, progressJson(run)],
+    );
+    return result.rowsAffected === 1;
+  }
+
+  async replace(run: DreamingRun, expectedRevision: number): Promise<boolean> {
+    const result = await this.io.write(
+      "UPDATE dreaming_runs SET revision = revision + 1, progress_json = $1 WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5 AND EXISTS (SELECT 1 FROM profiles WHERE id = $3 AND archived_at IS NULL)",
+      [progressJson(run), run.id, run.scope.profileId, run.scope.viewerId, expectedRevision],
+    );
+    return result.rowsAffected === 1;
+  }
+}

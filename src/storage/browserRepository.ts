@@ -1,3 +1,6 @@
+import { BrowserDreamingRunStore, withBrowserDreamingWrites } from "./browser/dreamingRunStore";
+import { DreamingRuns } from "./dreamingRuns";
+import type { DreamingRun } from "../dreaming/run";
 import { BrowserNativeConnectionsRepository } from "./browser/nativeConnectionsRepository";
 import { changeBrowserTrainingArchive, recoverBrowserTrainingArchive } from "./browser/trainingArchive";
 import { BrowserWorkspaceSourcesRepository } from "./browser/workspaceSourcesRepository";
@@ -42,6 +45,43 @@ function write<T>(key: string, value: T): void {
 }
 
 export class BrowserRepository implements AppRepository {
+  get dreaming() {
+    return new DreamingRuns(new BrowserDreamingRunStore(localStorage, (run, checkSources) => this.authorizeDreamingRun(run, checkSources)));
+  }
+
+  private async authorizeDreamingRun(run: DreamingRun, checkSources: boolean): Promise<boolean> {
+    const { profileId, viewerId } = run.scope;
+    const profile = (await this.listProfiles()).find(profile => profile.id === profileId && !profile.archivedAt);
+    const viewer = (await this.listAiIdentities(profileId)).find(identity =>
+      identity.id === viewerId && identity.role === "viewer" && identity.modelRoute === run.snapshot.modelRoute);
+    if (!profile || !viewer) return false;
+    if (!checkSources) return true;
+
+    const sources = new Map<string, DreamingRun["snapshot"]["sources"]>();
+    for (const source of run.snapshot.sources) {
+      const sessionSources = sources.get(source.sessionId) ?? [];
+      sessionSources.push(source);
+      sources.set(source.sessionId, sessionSources);
+    }
+    for (const [sessionId, reviews] of sources) {
+      const session = await this.getRvSession(sessionId);
+      if (!session || session.profileId !== profileId || session.archivedAt || session.researchProjectId
+        || session.state !== "Completed" || !session.completedAt || !await this.getReveal(sessionId)) return false;
+      const snapshot = await this.getSessionSnapshot(sessionId);
+      if (!snapshot || snapshot.sessionId !== sessionId || snapshot.profileId !== profileId
+        || snapshot.workspaceId !== session.workspaceId || snapshot.telepathic || snapshot.researchProjectId
+        || snapshot.sessionLanguage !== run.snapshot.language || snapshot.modelRoute !== run.snapshot.modelRoute) return false;
+      const guide = snapshot.rvSystemPrompt?.fieldGuide?.aiIdentityId;
+      const notes = snapshot.viewerNotes?.aiIdentityId;
+      if ((guide ?? notes) !== viewerId || (notes ?? viewerId) !== viewerId) return false;
+      const events = await this.listSessionEvents(sessionId);
+      if (events.some(event => event.eventType === "RV_USER_FINISHED")) return false;
+      if (!reviews.every(review => events.some(event => event.id === review.eventId && event.eventType === "POST_REVEAL_ASSISTANT"
+        && event.role === "assistant" && event.content === review.text))) return false;
+    }
+    return true;
+  }
+
   get nativeConnections() { return new BrowserNativeConnectionsRepository(); }
 
   constructor() {
@@ -306,12 +346,12 @@ export class BrowserRepository implements AppRepository {
   archiveTarget: AppRepository["archiveTarget"] = (id) => this.targetsRepository.archiveTarget(id);
   restoreTarget: AppRepository["restoreTarget"] = (id) => this.targetsRepository.restoreTarget(id);
   previewPermanentDelete: AppRepository["previewPermanentDelete"] = async (kind, id) => kind === "telepathic_series" ? previewBrowserTelepathicDelete(localStorage,id) : previewBrowserPermanentDelete(localStorage, kind, id);
-  purgeProfile: AppRepository["purgeProfile"] = async (id) => purgeBrowserPermanentDelete(localStorage, "profile", id);
-  purgeWorkspace: AppRepository["purgeWorkspace"] = async (id) => purgeBrowserPermanentDelete(localStorage, "workspace", id);
+  purgeProfile: AppRepository["purgeProfile"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(localStorage, "profile", id));
+  purgeWorkspace: AppRepository["purgeWorkspace"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(localStorage, "workspace", id));
   purgeChatThread: AppRepository["purgeChatThread"] = async (id) => purgeBrowserPermanentDelete(localStorage, "conversation", id);
-  purgeRvSession: AppRepository["purgeRvSession"] = async (id) => purgeBrowserPermanentDelete(localStorage, "rv_session", id);
-  purgeTrainingRun: AppRepository["purgeTrainingRun"] = async (id) => purgeBrowserPermanentDelete(localStorage, "training", id);
-  purgeResearchProject: AppRepository["purgeResearchProject"] = async (id) => purgeBrowserPermanentDelete(localStorage, "research", id);
+  purgeRvSession: AppRepository["purgeRvSession"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(localStorage, "rv_session", id));
+  purgeTrainingRun: AppRepository["purgeTrainingRun"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(localStorage, "training", id));
+  purgeResearchProject: AppRepository["purgeResearchProject"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(localStorage, "research", id));
   purgeTelepathicSeries: AppRepository["purgeTelepathicSeries"] = async (id,revision) => purgeBrowserPermanentDelete(localStorage,"telepathic_series",id,revision);
   purgeTarget: AppRepository["purgeTarget"] = async (id) => purgeBrowserPermanentDelete(localStorage, "target", id);
   recordTargetUsage: AppRepository["recordTargetUsage"] = (input) => this.targetsRepository.recordTargetUsage(input);

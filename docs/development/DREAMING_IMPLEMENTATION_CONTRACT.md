@@ -1,0 +1,196 @@
+# Dreaming implementation contract
+
+DREAM-0 design baseline `7509712982feb9951c96b2cd44477ee3386550ef` (`ai-rv-2`).
+This contract implements the design decisions in Dreaming V1.1, revision 3.
+DREAM-1 is the persistence foundation. Dreaming is manually started by the
+operator from AI Identity and works with completed RV and classic Training
+sessions. Training may link to the tab without starting a run.
+
+## Source selection and snapshot
+
+- Resolve the selected Viewer through the existing AI Identity route checks.
+  Search RV workspaces belonging to its Profile, including classic Training
+  targets linked through `sessionIds` or the active target checkpoint. Treat a
+  session as one source regardless of how it was found. Training marks a target
+  session `Completed` independently of the series. A checkpoint reference alone
+  does not establish completion.
+- Require a completed session, a persisted Reveal, and matching frozen Profile,
+  workspace, Viewer identity, provider/model route and session language. Read
+  identity evidence from the frozen Field Guide and Viewer Notes snapshots when
+  present and require agreement between them. The current Profile default or
+  identical model display name is insufficient to identify historical runs.
+  Where historical identity evidence is insufficient, report the reason and
+  exclude the source. Keep Research, Conversation, telepathic sessions, archived
+  sessions and unfinished or explicitly ended work outside this selection.
+- For classic Training, verify the settled Viewer review when checkpoint
+  evidence exists. For an older or standalone RV session, accept the committed
+  post-Reveal Viewer event from a completed session. Read nonempty
+  `POST_REVEAL_ASSISTANT` events with role `assistant`, in sequence order, from
+  `listSessionEvents`. A provider receipt by itself is insufficient. Report
+  malformed or unassignable legacy records. If both the typed transcript and
+  events are available, reject inconsistencies instead of importing text from
+  another role. Monitor, Judge, user instructions, blind transcript and private
+  continuation state are outside the evidence boundary.
+- Filter before limiting, then sort by `completedAt` descending and session ID
+  ascending on ties. Read past incompatible recent rows until 10, 20 or 30
+  eligible sessions have been found or the eligible history is exhausted.
+  Report the actual count and exclusions. Start requires at least one source.
+- Freeze source session/event IDs, exact committed Viewer text and hashes in
+  the run. Freeze the memory version IDs, hashes, capacities, route, language,
+  capabilities, generation settings and resource contract. Resume reads this
+  snapshot. It validates binding and authorization at the dispatch boundary and
+  never silently substitutes current history, model or memory. Historical text
+  is quoted as evidence. Expose `fullSessionRead: false`.
+
+## Choosing a common Field Guide
+
+Field Guide settings currently use `(aiIdentityId, language)`. Viewer Notes
+settings use `(aiIdentityId, viewer_self_notes)`. Workspace is source
+provenance. The selected identity already belongs to one Profile.
+
+Profile and Workspace records have no standalone privacy flag. For the V1
+choice, treat the operator's actively selected local Profile and its owned
+Viewer as the private context. Research, imported evidence and views of other
+Profiles cannot write the preference. Use the existing identity checks rather
+than interpreting a Profile name or adding a new audience category.
+
+Read both language bundles with `getExistingFieldGuideBundle`. An untouched
+`clean-start` blank, or a factory/legacy version that still matches the
+recognized factory baseline, is a fallback. An edited, learned, restored
+non-factory, or custom linked version supplies a substantive guide. An unchanged
+factory copy with different timestamps or activation IDs remains a fallback.
+Compare exact content hashes to collapse identical substantive guides.
+If both versions are fallbacks, use the existing language-matched active
+fallback, then the other existing fallback, then existing initialization at
+Start if needed. The tab and Dry Run use read-only lookups.
+
+Before the first manual Dreaming Start, existing resolution stays in effect.
+At that Start, resolve a single substantive guide automatically and record its
+language key for future reuse across languages. For two distinct substantive
+guides, manual Start pauses before snapshot and
+dispatch. Show both originals and offer **Use PL guide** or **Use EN guide**.
+Save a preference for the identity with the expected active revisions of both
+language bundles. Keep the existing document IDs and history and resolve new
+sessions, classic Training and Dreaming through the selected language key.
+Resolution stays pinned to that key as its active version advances. Continue
+to distinguish the session language from the stored guide language. Frozen
+sessions, Training checkpoints and Research snapshots keep their exact recorded
+versions. Cancellation preserves current state.
+
+## Attempts, capacity and preflight
+
+Reuse `outputRecovery.ts`, operation profiles, the shared request executor
+and endpoint routing. Use analytical output ceilings of 32,768 and 49,152
+tokens for review. Each memory proposal adds its respective document capacity
+to those ceilings. Treat the requested ceilings as a preflight requirement for
+Dreaming. A shared helper returning a lower usable cap is insufficient for this
+workflow. On OpenRouter verify endpoint-level fit and limit provider routing
+accordingly. Where fit cannot be verified, expose the reason to the operator.
+Preview target/requested and resolved settings separately. Apply the existing
+request timeout policy and report its effective limit in the run.
+
+`executeLearningProposal` on this baseline has two persistent slots, calls
+analytical recovery with `maximumAttempts: 1` per slot, and disables retries
+inside that slot with `configuredRetries: 0`. It persists recognized final
+output for replay, separate from private reasoning. Extract the attempt
+persistence port from its current Session-specific implementation. Keep the
+Training adapter, event names, attempt accounting and failure behavior.
+
+| First slot outcome | Next action |
+| --- | --- |
+| Valid UPDATE or NO_CHANGE | Validate and settle with no extra generation. |
+| Known capacity rejection | Second and final slot uses the full rejected proposal and existing capacity prompt. Target floor(0.9 × capacity) and show the measured overage. |
+| Known invalid JSON or schema | Repair in the same second slot, with no later capacity slot. |
+| Output limited, empty final or reasoning-only | Use the second slot with the larger recovery budget and existing recovery rules. |
+| Other safely classified provider failure | Follow the shared classification within the same allowance. |
+| Dispatch unknown | Reconcile durable evidence or resolve explicitly. A resume never silently resends the unknown attempt. |
+| Local preflight, ownership or repository failure | Propagate/record the actual failure without treating it as invalid model output. |
+
+An unsuccessful second slot preserves the prior document. Apply the same
+two-slot allowance to each of at most four review turns. A normal READ or
+DONE consumes one turn. A rejected READ also consumes its turn. The first
+version therefore permits at most 12 Harness generation dispatches per run
+(8 review + 2 Field Guide + 2 Viewer Notes); capability discovery is separate.
+This is the chosen Dreaming limit, to be enforced durably in DREAM-1 and
+tested at the dispatch boundary. Neither restart nor STOP resets it. Replay
+of a stored result never consumes a new dispatch.
+
+Bound review outputs and intermediate summaries to 2,048 estimated text tokens
+per accepted result including source references and JSON. Start with one
+review batch. If the full input cannot fit, use only a preflighted batch plan
+covering every source within the same four turns, including synthesis. Reject
+an infeasible plan before dispatch and let the operator change the selection
+or route. Before the final review turn state that DONE is required. Validate
+READ/DONE against bounded, versioned schemas with unique authorized IDs.
+Report denied reads and repeated/no-progress turns. Finalization requires
+a verified DONE and references to actual supplied evidence.
+
+Use `fieldLexicon.ts` and its canonical language resources. Full mode sends
+one copy per effective prompt. Concept mode indexes literal sections from the
+existing resources and keys the index by resource, language, version, hash and
+parser version. Repeated reads reuse the existing fragment; cumulative unique
+text is bounded by the full resource. Record actual read IDs and denial
+reasons. Preflight every materialized prompt, including worst-case read
+accumulation, batch synthesis and full-candidate repairs for both documents.
+Budget for the maximum permitted final output on each path. Check input +
+output + the existing context reserve at preflight and immediately before
+dispatch. Reject a route with unverified fit for those paths.
+
+## Persistence and settlement
+
+- DREAM-1 introduces versioned run, source, checkpoint, attempt and document
+  settlement records. Bind records to the Profile/Viewer and version/hash
+  the immutable snapshot. Reserve an attempt with a stable key
+  `(run, operation, turn-or-document, slot)` before dispatch under durable
+  ownership. Store bounded response evidence and validated final-channel
+  payload for replay. Keep provider receipts, a monotonic ownership fence and
+  the last committed checkpoint. Reuse workflow ownership and abort handling
+  with native write fences. Keep keys, private reasoning and continuation out
+  of Dreaming records and exports.
+- The SQLite Field Guide repository already inserts version and activation and
+  changes the pointer in a transaction. Its current pointer update is
+  unconditional and reads its base outside that transaction. Viewer Notes
+  already has a stale-base path for Notes. Dreaming needs one guarded
+  repository operation per document, including the outcome and checkpoint in
+  the same transaction. Use an expected-version comparison inside the commit,
+  including an expected missing version. Guard the run fence and durable
+  unique settlement key. On mismatch roll back the mutation and settle the
+  conflict without touching active memory. Allocate version order inside the
+  same write boundary and use explicit Dreaming provenance.
+- Browser must enforce the same contract across windows. Use a single
+  transactional store for Dreaming settlements **and the affected memory
+  pointers and versions**, with existing reads and competing writes observing
+  that state. An ordinary localStorage update across independent keys or an
+  in-process lock cannot provide this guarantee. Prove commit acknowledgement
+  loss, restart and competing Training/restore writers before activation.
+- A Field Guide settlement verifies the expected active Field Guide even on
+  NO_CHANGE. Resolve Viewer Notes against that exact resulting version and
+  their own expected active version. A failed, preserved Field Guide may feed
+  Notes only under the explicit preserve-and-continue policy and with the
+  exact preserved version recorded. A successful Field Guide remains active
+  on Notes failure. STOP prevents any new stage. Resume reads the durable
+  settlement before running a provider operation and resumes the pending stage.
+  Lost acknowledgement after commit becomes an ordinary read of that result.
+- Add a migration after schema 040 and extend backup, restore, purge and export
+  with validated Dreaming provenance and owned references. Cover the existing
+  Field Guide activation-source constraint and immutable-version triggers.
+  Preserve historical Training provenance. Update the migration registry,
+  schema gate, whitelisted native operations and data lifecycle tests in
+  the same implementation stage.
+
+## Delivery order
+
+1. DREAM-1: records, fenced reservation and atomic settlement in both
+   repositories, migration and data lifecycle. Verify conflicts, rollback,
+   cross-window races, backup, restore, idempotency and isolation.
+2. DREAM-2: read-only selection and Dry Run, PL/EN choice, frozen Start
+   contract, navigation and help. Prepare performs no generation.
+3. DREAM-3: lexicon modes, bounded review and source coverage.
+4. DREAM-4: shared proposal execution and both document commits, including
+   NO_CHANGE, partial and conflict.
+5. DREAM-5: STOP, Resume, cancellation and history.
+6. DREAM-6: measure representative data, both lexicon modes and route fit,
+   run CI, native Windows and live-provider acceptance.
+
+The baseline source tests establish existing behavior. The proposed Dreaming
+behavior requires tests in its implementation stages.

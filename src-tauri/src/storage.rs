@@ -1351,6 +1351,17 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
     if migration_version >= 26 && !column_exists(&mut connection, "workspaces", "kind").await? {
         return Err("backup database is missing typed Workspace metadata".to_string());
     }
+    if migration_version >= 41 {
+        let objects = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name = 'dreaming_runs') OR (type = 'trigger' AND name IN ('dreaming_run_validate_sources','dreaming_run_keep_snapshot','dreaming_forget_deleted_viewer_event'))",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .map_err(|error| format!("backup database migration 041 schema check failed: {error}"))?;
+        if objects != 4 {
+            return Err("backup database is missing Dreaming run ledger objects".to_string());
+        }
+    }
     Ok(migration_version)
 }
 
@@ -1566,7 +1577,7 @@ mod tests {
         let database = directory.join(DATABASE_FILE_NAME);
         create_database_through(&database, MIGRATION_SPECS.len()).await;
 
-        assert_eq!(CURRENT_MIGRATION_VERSION, 40);
+        assert_eq!(CURRENT_MIGRATION_VERSION, 41);
         validate_current_database(&database)
             .await
             .expect("migration-028 database should pass live validation");

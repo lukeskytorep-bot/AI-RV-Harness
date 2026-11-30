@@ -1,3 +1,5 @@
+import { DREAMING_RUN_PREFIX } from "./dreamingRunStore";
+import type { DreamingRun } from "../../dreaming/run";
 import type { AiIdentity, ViewerNoteActivationEvent, ViewerNoteReflectionRun, ViewerNoteSettings, ViewerNoteVersion } from "../../aiCenter/types";
 import type { CreateJudgeRunInput, JudgeScoreRecord } from "../../judge/types";
 import type { MonitorInterventionRecord } from "../../monitor/types";
@@ -46,7 +48,7 @@ const K = {
   aiNoteActivationEvents: "rvh.dev.ai_note_activation_events",
 } as const;
 
-type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem"> & Partial<Pick<Storage, "length" | "key">>;
 type IdRecord = { id: string };
 type SessionSnapshotRecord = { sessionId: string; snapshot: unknown; hash: string };
 type RevealRecord = { sessionId: string; reveal: unknown; acceptedAt: string };
@@ -406,5 +408,16 @@ export function purgeBrowserPermanentDelete(storage: StorageLike, kind: PurgeEnt
     browserChatMessageProviderStateFreshKey(threadId),
   ]);
   const evaluationKeys=Object.keys(storage).filter(key=>[...scope.researchIds].some(id=>key.startsWith(`rvh.research.evaluation.v1:${id}:`)));
-  atomicWrite(storage, changes, [...providerStateResetArtifacts,...evaluationKeys]);
+  const dreamingKeys: string[] = [];
+  for (let index = 0; index < (storage.length ?? 0); index++) {
+    const key = storage.key?.(index);
+    if (!key?.startsWith(DREAMING_RUN_PREFIX)) continue;
+    const raw = storage.getItem(key);
+    if (raw === null) continue;
+    // Refuse rather than leave an unreadable copy of a purged session's text.
+    const run = JSON.parse(raw) as DreamingRun;
+    if (scope.profileIds.has(run.scope.profileId)
+      || run.snapshot.sources.some(source => scope.sessionIds.has(source.sessionId))) dreamingKeys.push(key);
+  }
+  atomicWrite(storage, changes, [...providerStateResetArtifacts, ...evaluationKeys, ...dreamingKeys]);
 }

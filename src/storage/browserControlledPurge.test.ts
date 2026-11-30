@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { previewBrowserPermanentDelete, purgeBrowserPermanentDelete } from "./browser/controlledPurge";
+import { DREAMING_RUN_PREFIX } from "./browser/dreamingRunStore";
 import { browserChatMessageProviderStateFreshKey, browserChatMessageProviderStateResetKey } from "./providerContinuationState";
 
 class MemoryStorage implements Storage {
@@ -33,6 +34,11 @@ describe("Browser controlled purge", () => {
     set(storage, "rvh.dev.ai_note_reflection_runs", [{ id: "r1", aiIdentityId: "ai2", sourceSessionId: "s1", sourceWorkspaceId: "w1", sourceSnapshot: { workspaceId: "w1", sessionId: "s1" } }]);
     set(storage, "rvh.dev.ai_note_activation_events", [{ id: "a1", aiIdentityId: "ai2", toVersionId: "v1", sourceSessionId: "s1", workspaceId: "w1" }]);
 
+    const purgedDream = `${DREAMING_RUN_PREFIX}d1`;
+    const retainedDream = `${DREAMING_RUN_PREFIX}d2`;
+    set(storage, purgedDream, { scope: { profileId: "p1" }, snapshot: { sources: [{ sessionId: "s1" }] } });
+    set(storage, retainedDream, { scope: { profileId: "p2" }, snapshot: { sources: [{ sessionId: "s2" }] } });
+
     const preview = previewBrowserPermanentDelete(storage, "workspace", "w1");
     expect(preview.viewerNotesPreserved).toBe(1);
     expect(preview.counts.rvSessions).toBe(1);
@@ -45,6 +51,8 @@ describe("Browser controlled purge", () => {
     expect(storage.getItem(browserChatMessageProviderStateFreshKey("c1"))).toBeNull();
     expect(get<unknown[]>(storage, "rvh.dev.rv_sessions")).toEqual([]);
     expect(get<unknown[]>(storage, "rvh.dev.session_events")).toEqual([]);
+    expect(storage.getItem(purgedDream)).toBeNull();
+    expect(storage.getItem(retainedDream)).not.toBeNull();
     expect(get<unknown[]>(storage, "rvh.dev.session_event_provider_state")).toEqual([]);
     const version = get<Array<Record<string, unknown>>>(storage, "rvh.dev.ai_note_versions")[0];
     expect(version.sourceSessionId).toBeUndefined();

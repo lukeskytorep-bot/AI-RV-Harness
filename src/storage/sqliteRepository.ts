@@ -1,3 +1,5 @@
+import { SqliteDreamingRunStore } from "./sqlite/dreamingRunStore";
+import { DreamingRuns } from "./dreamingRuns";
 import { SqliteNativeConnectionsRepository } from "./sqlite/nativeConnectionsRepository";
 import { planTrainingArchive } from "../application/trainingArchive";
 import { SqliteWorkspaceSourcesRepository } from "./sqlite/workspaceSourcesRepository";
@@ -31,6 +33,13 @@ import { SqliteExportRepository } from "./sqlite/exportRepository";
 import { SqliteControlledPurge } from "./sqlite/controlledPurge";
 
 export class SqliteRepository implements AppRepository {
+  get dreaming() {
+    return new DreamingRuns(new SqliteDreamingRunStore({
+      select: selectDatabaseReadonly,
+      write: (query, values) => this.executeWrite(query, values),
+    }));
+  }
+
   get nativeConnections() { return new SqliteNativeConnectionsRepository({select:(q,v)=>selectDatabaseReadonly(q,v??[]),executeTransaction:s=>this.executeTransaction(s)}); }
 
   async listResearchEvaluations(projectId: string): Promise<ResearchEvaluation[]> {
