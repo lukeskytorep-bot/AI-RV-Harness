@@ -1,8 +1,8 @@
 import { sha256Text } from "../application/sha256";
 import {
-  assertDreamingAttemptKey, assertDreamingSnapshot, assertDreamingText, sameDreamingTurn,
+  assertDreamingAttemptKey, assertDreamingOutcome, assertDreamingSnapshot, mayRetryDreamingAttempt, sameDreamingTurn,
   type DreamingAttemptKey, type DreamingAttemptOutcome, type DreamingLease, type DreamingRun,
-  type DreamingScope, type DreamingSnapshot,
+  type DreamingScope, type DreamingSnapshot, type DreamingResponseReceipt, type DreamingResponseValidation,
 } from "../dreaming/run";
 import type { DreamingRunStore } from "./contracts/dreamingRepository";
 
@@ -32,16 +32,25 @@ export class DreamingRuns {
       || !Array.isArray(run.attempts) || run.attempts.length > 12) {
       throw new Error("Invalid Dreaming progress.");
     }
-    const keys = new Set<string>();
+    const preceding = new Map<string, DreamingAttemptOutcome | null>();
     for (const attempt of run.attempts) {
       assertDreamingAttemptKey(attempt);
+      assertDreamingOutcome(attempt.outcome);
       const key = `${attempt.operation}:${attempt.turn}:${attempt.slot}`;
-      if (keys.has(key) || !Number.isSafeInteger(attempt.ownerEpoch) || attempt.ownerEpoch < 1
-        || attempt.ownerEpoch > run.ownerEpoch || (attempt.outcome !== null
-          && !["finished", "failed", "dispatch_unknown", "resolved_unknown"].includes(attempt.outcome?.kind))) {
+      const previous = preceding.get(`${attempt.operation}:${attempt.turn}:0`);
+      if (preceding.has(key) || !Number.isSafeInteger(attempt.ownerEpoch) || attempt.ownerEpoch < 1
+        || attempt.ownerEpoch > run.ownerEpoch
+        || (attempt.contractSha256 !== undefined && !/^[a-f0-9]{64}$/.test(attempt.contractSha256))
+        || (attempt.outcome?.kind === "response_received" && attempt.outcome.receipt.contractSha256 !== attempt.contractSha256)
+        || (attempt.slot === 1 && (previous === undefined || !mayRetryDreamingAttempt(previous)))) {
         throw new Error("Invalid Dreaming attempt ledger.");
       }
-      keys.add(key);
+      preceding.set(key, attempt.outcome);
+    }
+    if (run.attempts.slice(0, -1).some(attempt => !attempt.outcome
+      || attempt.outcome.kind === "dispatch_unknown"
+      || (attempt.outcome.kind === "response_received" && !attempt.outcome.validation))) {
+      throw new Error("Unresolved Dreaming attempt precedes another reservation.");
     }
     if (await sha256Text(JSON.stringify(run.snapshot)) !== run.snapshotSha256) {
       throw new Error("Dreaming snapshot integrity check failed.");
@@ -122,29 +131,28 @@ export class DreamingRuns {
     });
   }
 
-  async reserve(scope: DreamingScope, id: string, lease: DreamingLease, key: DreamingAttemptKey): Promise<void> {
+  async reserve(scope: DreamingScope, id: string, lease: DreamingLease, key: DreamingAttemptKey, contractSha256: string): Promise<void> {
     assertDreamingAttemptKey(key);
+    if (typeof contractSha256 !== "string" || !/^[a-f0-9]{64}$/.test(contractSha256)) throw new Error("Invalid Dreaming request contract hash.");
     await this.owned(scope, id, lease, run => {
-      if (run.attempts.some(attempt => !attempt.outcome || attempt.outcome.kind === "dispatch_unknown")) {
+      if (run.attempts.some(attempt => !attempt.outcome || attempt.outcome.kind === "dispatch_unknown"
+        || (attempt.outcome.kind === "response_received" && !attempt.outcome.validation))) {
         throw new Error("Resolve the uncertain Dreaming attempt before dispatch.");
       }
       const attempts = run.attempts.filter(attempt => sameDreamingTurn(attempt, key));
-      if (key.slot !== attempts.length || attempts.some(attempt => attempt.slot === key.slot || attempt.outcome?.kind === "finished")) {
+      if (key.slot !== attempts.length || attempts.some(attempt => !mayRetryDreamingAttempt(attempt.outcome))) {
         throw new Error("Dreaming attempt was already reserved or is out of order.");
       }
-      run.attempts.push({ operation: key.operation, turn: key.turn, slot: key.slot, ownerEpoch: lease.epoch, outcome: null });
+      run.attempts.push({ operation: key.operation, turn: key.turn, slot: key.slot, ownerEpoch: lease.epoch, contractSha256, outcome: null });
     });
   }
 
   async record(scope: DreamingScope, id: string, lease: DreamingLease, key: DreamingAttemptKey,
-    outcome: Exclude<DreamingAttemptOutcome, { kind: "resolved_unknown" }>): Promise<void> {
+    outcome: Exclude<DreamingAttemptOutcome, { kind: "resolved_unknown" | "response_received" | "finished" }>): Promise<void> {
     await this.owned(scope, id, lease, run => {
       const attempt = run.attempts.find(attempt => sameDreamingTurn(attempt, key) && attempt.slot === key.slot);
       if (!attempt || attempt.outcome || attempt.ownerEpoch !== lease.epoch) throw new Error("Dreaming result does not match an active reservation.");
-      if (outcome.kind === "finished") {
-        assertDreamingText(outcome.text);
-        attempt.outcome = { kind: outcome.kind, text: outcome.text };
-      } else if (outcome.kind === "failed" && ["output_limit", "invalid_output", "provider_failure"].includes(outcome.reason)) {
+      if (outcome.kind === "failed" && ["output_limit", "invalid_output", "provider_failure"].includes(outcome.reason)) {
         attempt.outcome = { kind: outcome.kind, reason: outcome.reason };
       } else if (outcome.kind === "dispatch_unknown") {
         attempt.outcome = { kind: outcome.kind };
@@ -154,13 +162,45 @@ export class DreamingRuns {
     });
   }
 
-  async resolveUnknown(scope: DreamingScope, id: string, lease: DreamingLease, key: DreamingAttemptKey): Promise<void> {
+  async recordResponse(scope: DreamingScope, id: string, lease: DreamingLease, key: DreamingAttemptKey,
+    response: DreamingResponseReceipt): Promise<void> {
     await this.owned(scope, id, lease, run => {
+      const attempt = run.attempts.find(attempt => sameDreamingTurn(attempt, key) && attempt.slot === key.slot);
+      if (!attempt || attempt.outcome || attempt.ownerEpoch !== lease.epoch) {
+        throw new Error("Dreaming response does not match an active reservation.");
+      }
+      const { text, contractSha256, responseId, inputTokens, outputTokens } = response;
+      if (contractSha256 !== attempt.contractSha256) throw new Error("Dreaming response contract does not match the reservation.");
+      const outcome = { kind: "response_received" as const, receipt: { text, contractSha256, responseId, inputTokens, outputTokens } };
+      assertDreamingOutcome(outcome);
+      attempt.outcome = outcome;
+    });
+  }
+
+  async validateResponse(scope: DreamingScope, id: string, lease: DreamingLease, key: DreamingAttemptKey,
+    decision: DreamingResponseValidation): Promise<void> {
+    await this.owned(scope, id, lease, run => {
+      const attempt = run.attempts.find(attempt => sameDreamingTurn(attempt, key) && attempt.slot === key.slot);
+      if (attempt?.outcome?.kind !== "response_received" || attempt.outcome.validation) {
+        throw new Error("No Dreaming response awaits validation.");
+      }
+      const validation = decision.kind === "rejected"
+        ? { kind: decision.kind, reason: decision.reason } : { kind: decision.kind };
+      const outcome = { ...attempt.outcome, validation };
+      assertDreamingOutcome(outcome);
+      attempt.outcome = outcome;
+    });
+  }
+
+  async resolveUnknown(scope: DreamingScope, id: string, lease: DreamingLease, key: DreamingAttemptKey, reason: string): Promise<void> {
+    await this.owned(scope, id, lease, (run, now) => {
       const attempt = run.attempts.find(attempt => sameDreamingTurn(attempt, key) && attempt.slot === key.slot);
       if (!attempt || (attempt.outcome ? attempt.outcome.kind !== "dispatch_unknown" : attempt.ownerEpoch === lease.epoch)) {
         throw new Error("Dreaming attempt is not awaiting resolution.");
       }
-      attempt.outcome = { kind: "resolved_unknown" };
+      const outcome = { kind: "resolved_unknown" as const, decision: { reason, at: new Date(now).toISOString(), epoch: lease.epoch, prior: attempt.outcome ? "dispatch_unknown" as const : "reserved" as const } };
+      assertDreamingOutcome(outcome);
+      attempt.outcome = outcome;
     });
   }
 }

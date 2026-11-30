@@ -46,17 +46,23 @@ function write<T>(key: string, value: T): void {
 
 export class BrowserRepository implements AppRepository {
   get dreaming() {
-    return new DreamingRuns(new BrowserDreamingRunStore(localStorage, (run, checkSources) => this.authorizeDreamingRun(run, checkSources)));
+    return new DreamingRuns(new BrowserDreamingRunStore(
+      localStorage, run => this.checkDreamingSources(run), globalThis.navigator?.locks,
+      run => this.canExecuteDreaming(run),
+    ));
   }
 
-  private async authorizeDreamingRun(run: DreamingRun, checkSources: boolean): Promise<boolean> {
+  private canExecuteDreaming(run: DreamingRun): boolean {
     const { profileId, viewerId } = run.scope;
-    const profile = (await this.listProfiles()).find(profile => profile.id === profileId && !profile.archivedAt);
-    const viewer = (await this.listAiIdentities(profileId)).find(identity =>
-      identity.id === viewerId && identity.role === "viewer" && identity.modelRoute === run.snapshot.modelRoute);
-    if (!profile || !viewer) return false;
-    if (!checkSources) return true;
+    const profiles = read<Profile[]>(PROFILES_KEY, []);
+    const identities = read<Awaited<ReturnType<AppRepository["listAiIdentities"]>>>("rvh.dev.ai_identities", []);
+    return profiles.some(profile => profile.id === profileId && !profile.archivedAt)
+      && identities.some(identity => identity.id === viewerId && identity.profileId === profileId
+        && identity.role === "viewer" && identity.modelRoute === run.snapshot.modelRoute);
+  }
 
+  private async checkDreamingSources(run: DreamingRun): Promise<boolean> {
+    const { profileId, viewerId } = run.scope;
     const sources = new Map<string, DreamingRun["snapshot"]["sources"]>();
     for (const source of run.snapshot.sources) {
       const sessionSources = sources.get(source.sessionId) ?? [];
@@ -184,7 +190,7 @@ export class BrowserRepository implements AppRepository {
     },
   });
 
-  ensureAiIdentity: AppRepository["ensureAiIdentity"] = (input) => this.aiCenterRepository.ensureAiIdentity(input);
+  ensureAiIdentity: AppRepository["ensureAiIdentity"] = (input) => withBrowserDreamingWrites(() => this.aiCenterRepository.ensureAiIdentity(input));
   listAiIdentities: AppRepository["listAiIdentities"] = (profileId) => this.aiCenterRepository.listAiIdentities(profileId);
   getViewerNoteBundle: AppRepository["getViewerNoteBundle"] = (aiIdentityId) => this.aiCenterRepository.getViewerNoteBundle(aiIdentityId);
   getExistingViewerNoteBundle: AppRepository["getExistingViewerNoteBundle"] = (aiIdentityId) => this.aiCenterRepository.getExistingViewerNoteBundle(aiIdentityId);
@@ -265,20 +271,24 @@ export class BrowserRepository implements AppRepository {
   }
 
   async archiveProfile(id: string): Promise<void> {
-    const priorWorkspaceArchives = read<Workspace[]>(WORKSPACES_KEY, []).filter((workspace) => workspace.profileId === id && workspace.archivedAt).map((workspace) => Date.parse(workspace.archivedAt!)).filter(Number.isFinite);
-    const timestamp = new Date(Math.max(Date.now(), (priorWorkspaceArchives.length ? Math.max(...priorWorkspaceArchives) : 0) + 1)).toISOString();
-    write(PROFILES_KEY, read<Profile[]>(PROFILES_KEY, []).map((profile) => profile.id === id ? { ...profile, archivedAt: timestamp, updatedAt: timestamp } : profile));
-    write(WORKSPACES_KEY, read<Workspace[]>(WORKSPACES_KEY, []).map((workspace) => workspace.profileId === id ? { ...workspace, archivedAt: timestamp, updatedAt: timestamp } : workspace));
+    await withBrowserDreamingWrites(() => {
+      const priorWorkspaceArchives = read<Workspace[]>(WORKSPACES_KEY, []).filter((workspace) => workspace.profileId === id && workspace.archivedAt).map((workspace) => Date.parse(workspace.archivedAt!)).filter(Number.isFinite);
+      const timestamp = new Date(Math.max(Date.now(), (priorWorkspaceArchives.length ? Math.max(...priorWorkspaceArchives) : 0) + 1)).toISOString();
+      write(PROFILES_KEY, read<Profile[]>(PROFILES_KEY, []).map((profile) => profile.id === id ? { ...profile, archivedAt: timestamp, updatedAt: timestamp } : profile));
+      write(WORKSPACES_KEY, read<Workspace[]>(WORKSPACES_KEY, []).map((workspace) => workspace.profileId === id ? { ...workspace, archivedAt: timestamp, updatedAt: timestamp } : workspace));
+    });
   }
 
   async restoreProfile(id: string): Promise<void> {
-    const profiles = read<Profile[]>(PROFILES_KEY, []);
-    const profile = profiles.find((item) => item.id === id && item.archivedAt);
-    if (!profile) throw new Error("Archived Profile not found.");
-    const archivedAt = profile.archivedAt;
-    const timestamp = nowIso();
-    write(PROFILES_KEY, profiles.map((item) => item.id === id ? { ...item, archivedAt: undefined, updatedAt: timestamp } : item));
-    write(WORKSPACES_KEY, read<Workspace[]>(WORKSPACES_KEY, []).map((workspace) => workspace.profileId === id && workspace.archivedAt === archivedAt ? { ...workspace, archivedAt: undefined, updatedAt: timestamp } : workspace));
+    await withBrowserDreamingWrites(() => {
+      const profiles = read<Profile[]>(PROFILES_KEY, []);
+      const profile = profiles.find((item) => item.id === id && item.archivedAt);
+      if (!profile) throw new Error("Archived Profile not found.");
+      const archivedAt = profile.archivedAt;
+      const timestamp = nowIso();
+      write(PROFILES_KEY, profiles.map((item) => item.id === id ? { ...item, archivedAt: undefined, updatedAt: timestamp } : item));
+      write(WORKSPACES_KEY, read<Workspace[]>(WORKSPACES_KEY, []).map((workspace) => workspace.profileId === id && workspace.archivedAt === archivedAt ? { ...workspace, archivedAt: undefined, updatedAt: timestamp } : workspace));
+    });
   }
 
   async setProfileAiConfiguration(profileId: string, input: ProfileAiConfigurationInput): Promise<void> {

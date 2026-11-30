@@ -1,4 +1,5 @@
-import type { DreamingRun, DreamingScope } from "../../dreaming/run";
+import { sha256Text } from "../../application/sha256";
+import { assertDreamingAttemptTransition, type DreamingRun, type DreamingScope } from "../../dreaming/run";
 import type { DreamingRunStore } from "../contracts/dreamingRepository";
 
 export const DREAMING_RUN_PREFIX = "rvh.dev.dreaming_run:";
@@ -20,8 +21,9 @@ function storageKey(id: string) {
 export class BrowserDreamingRunStore implements DreamingRunStore {
   constructor(
     private readonly storage: Pick<Storage, "getItem" | "setItem" | "length" | "key">,
-    private readonly authorize: (run: DreamingRun, checkSources: boolean) => Promise<boolean>,
+    private readonly checkSources: (run: DreamingRun) => Promise<boolean>,
     private readonly locks: LockManager | undefined = globalThis.navigator?.locks,
+    private readonly canExecute: (run: DreamingRun) => boolean,
   ) {}
 
   async listIds(scope: DreamingScope): Promise<string[]> {
@@ -37,12 +39,26 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
     return matches.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)).map(run => run.id);
   }
 
-  async get(scope: DreamingScope, id: string): Promise<DreamingRun | null> {
+  private async read(scope: DreamingScope, id: string) {
     const data = this.storage.getItem(storageKey(id));
     if (data === null) return null;
-    const run = JSON.parse(data) as DreamingRun;
+    const { integrity, ...run } = JSON.parse(data) as DreamingRun & { integrity?: string };
     if (run.scope.profileId !== scope.profileId || run.scope.viewerId !== scope.viewerId) return null;
-    return await this.authorize(run, false) ? run : null;
+    if (run.id !== id || (integrity !== undefined && await sha256Text(JSON.stringify(run)) !== integrity)) {
+      throw new Error("Dreaming run integrity check failed.");
+    }
+    return { run, integrity };
+  }
+
+  async get(scope: DreamingScope, id: string): Promise<DreamingRun | null> {
+    return (await this.read(scope, id))?.run ?? null;
+  }
+
+  private async save(run: DreamingRun): Promise<boolean> {
+    const integrity = await sha256Text(JSON.stringify(run));
+    if (!this.canExecute(run)) return false;
+    this.storage.setItem(storageKey(run.id), JSON.stringify({ ...run, integrity }));
+    return true;
   }
 
   private exclusive(callback: () => Promise<boolean>): Promise<boolean> {
@@ -52,19 +68,20 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
 
   async insert(run: DreamingRun): Promise<boolean> {
     return this.exclusive(async () => {
-      if (this.storage.getItem(storageKey(run.id)) !== null || !await this.authorize(run, true)) return false;
-      this.storage.setItem(storageKey(run.id), JSON.stringify(run));
-      return true;
+      if (this.storage.getItem(storageKey(run.id)) !== null || !await this.checkSources(run)) return false;
+      return this.save(run);
     });
   }
 
   async replace(run: DreamingRun, expectedRevision: number): Promise<boolean> {
     return this.exclusive(async () => {
-      const current = await this.get(run.scope, run.id);
-      if (!current || current.revision !== expectedRevision || run.revision !== expectedRevision + 1
+      const stored = await this.read(run.scope, run.id);
+      if (!stored?.integrity) return false;
+      const current = stored.run;
+      if (current.revision !== expectedRevision || run.revision !== expectedRevision + 1
         || current.snapshotSha256 !== run.snapshotSha256) return false;
-      this.storage.setItem(storageKey(run.id), JSON.stringify({ ...run, snapshot: current.snapshot, createdAt: current.createdAt }));
-      return true;
+      assertDreamingAttemptTransition(current.attempts, run.attempts);
+      return this.save({ ...run, snapshot: current.snapshot, createdAt: current.createdAt });
     });
   }
 }

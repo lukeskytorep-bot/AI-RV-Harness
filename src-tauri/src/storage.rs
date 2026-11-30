@@ -1362,6 +1362,17 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
             return Err("backup database is missing Dreaming run ledger objects".to_string());
         }
     }
+    if migration_version >= 42 {
+        let triggers = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('dreaming_run_authorize_progress','dreaming_run_preserve_attempts')",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .map_err(|error| format!("backup database migration 042 schema check failed: {error}"))?;
+        if triggers != 2 {
+            return Err("backup database is missing Dreaming attempt ledger guards".to_string());
+        }
+    }
     Ok(migration_version)
 }
 
@@ -1577,7 +1588,7 @@ mod tests {
         let database = directory.join(DATABASE_FILE_NAME);
         create_database_through(&database, MIGRATION_SPECS.len()).await;
 
-        assert_eq!(CURRENT_MIGRATION_VERSION, 41);
+        assert_eq!(CURRENT_MIGRATION_VERSION, 42);
         validate_current_database(&database)
             .await
             .expect("migration-028 database should pass live validation");

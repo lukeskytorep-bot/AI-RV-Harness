@@ -26,14 +26,28 @@ export interface DreamingAttemptKey {
   slot: 0 | 1;
 }
 
+export interface DreamingResponseReceipt {
+  text: string;
+  contractSha256: string;
+  responseId?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
+export type DreamingResponseValidation =
+  | { kind: "accepted" }
+  | { kind: "rejected"; reason: "capacity" | "invalid_json" | "invalid_schema" };
+
 export type DreamingAttemptOutcome =
   | { kind: "finished"; text: string }
+  | { kind: "response_received"; receipt: DreamingResponseReceipt; validation?: DreamingResponseValidation }
   | { kind: "failed"; reason: "output_limit" | "invalid_output" | "provider_failure" }
   | { kind: "dispatch_unknown" }
-  | { kind: "resolved_unknown" };
+  | { kind: "resolved_unknown"; decision?: { reason: string; at: string; epoch: number; prior: "reserved" | "dispatch_unknown" } };
 
 export interface DreamingAttempt extends DreamingAttemptKey {
   ownerEpoch: number;
+  contractSha256?: string;
   outcome: DreamingAttemptOutcome | null;
 }
 
@@ -86,4 +100,64 @@ export function assertDreamingAttemptKey(key: DreamingAttemptKey) {
 
 export function sameDreamingTurn(left: DreamingAttemptKey, right: DreamingAttemptKey): boolean {
   return left.operation === right.operation && left.turn === right.turn;
+}
+
+export function mayRetryDreamingAttempt(outcome: DreamingAttemptOutcome | null): boolean {
+  return outcome?.kind === "failed" || outcome?.kind === "resolved_unknown"
+    || (outcome?.kind === "response_received" && outcome.validation?.kind === "rejected");
+}
+
+export function assertDreamingReceipt(receipt: DreamingResponseReceipt): void {
+  assertDreamingText(receipt.text);
+  if (!/^[a-f0-9]{64}$/.test(receipt.contractSha256)
+    || (receipt.responseId !== undefined && (typeof receipt.responseId !== "string" || receipt.responseId.length > 512))
+    || [receipt.inputTokens, receipt.outputTokens].some(tokens => tokens !== undefined && (!Number.isSafeInteger(tokens) || tokens < 0))) {
+    throw new Error("Invalid Dreaming response receipt.");
+  }
+}
+
+export function assertDreamingOutcome(outcome: DreamingAttemptOutcome | null): void {
+  if (outcome === null) return;
+  switch (outcome?.kind) {
+    case "finished":
+      assertDreamingText(outcome.text);
+      return;
+    case "response_received":
+      assertDreamingReceipt(outcome.receipt);
+      if (outcome.validation === undefined || outcome.validation?.kind === "accepted"
+        || (outcome.validation?.kind === "rejected" && ["capacity", "invalid_json", "invalid_schema"].includes(outcome.validation.reason))) return;
+      break;
+    case "failed":
+      if (["output_limit", "invalid_output", "provider_failure"].includes(outcome.reason)) return;
+      break;
+    case "dispatch_unknown":
+      return;
+    case "resolved_unknown":
+      if (outcome.decision === undefined || (typeof outcome.decision?.reason === "string" && outcome.decision.reason.trim()
+        && ["reserved", "dispatch_unknown"].includes(outcome.decision.prior)
+        && outcome.decision.reason.length <= 2048 && Number.isFinite(Date.parse(outcome.decision.at))
+        && Number.isSafeInteger(outcome.decision.epoch) && outcome.decision.epoch > 0)) return;
+  }
+  throw new Error("Invalid Dreaming attempt outcome.");
+}
+
+export function assertDreamingAttemptTransition(previous: DreamingAttempt[], next: DreamingAttempt[]): void {
+  if (next.length < previous.length || next.length > previous.length + 1
+    || (next.length > previous.length && next.at(-1)?.outcome !== null)) {
+    throw new Error("Dreaming reservations are append-only.");
+  }
+  for (const [index, before] of previous.entries()) {
+    const after = next[index];
+    if (!sameDreamingTurn(before, after) || before.slot !== after.slot || before.ownerEpoch !== after.ownerEpoch
+      || before.contractSha256 !== after.contractSha256) {
+      throw new Error("Dreaming attempt identity cannot change.");
+    }
+    if (JSON.stringify(before.outcome) === JSON.stringify(after.outcome)) continue;
+    if (before.outcome === null && after.outcome !== null) continue;
+    if (before.outcome?.kind === "dispatch_unknown" && after.outcome?.kind === "resolved_unknown") continue;
+    if (before.outcome?.kind === "response_received" && !before.outcome.validation
+      && after.outcome?.kind === "response_received" && after.outcome.validation
+      && JSON.stringify(before.outcome.receipt) === JSON.stringify(after.outcome.receipt)) continue;
+    throw new Error("Dreaming attempt outcome cannot be replaced.");
+  }
 }

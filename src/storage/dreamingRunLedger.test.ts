@@ -19,6 +19,7 @@ const snapshot: DreamingSnapshot = {
 const slot0 = { operation: "review", turn: 0, slot: 0 } as const;
 const slot1 = { ...slot0, slot: 1 } as const;
 const baseTime = Date.UTC(2026, 10, 30);
+const contractSha256 = "a".repeat(64);
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -68,7 +69,7 @@ function sqlite() {
     INSERT INTO session_snapshots(id,session_id,snapshot_json,snapshot_hash,created_at)
       VALUES('f','s','{"sessionId":"s","profileId":"p","workspaceId":"w","sessionLanguage":"pl","modelRoute":"provider:m","viewerNotes":{"aiIdentityId":"v"}}','hash','t');
   `);
-  source.exec(readFileSync(join(migrations, ledger), "utf8"));
+  for (const file of files.filter(file => file >= ledger)) source.exec(readFileSync(join(migrations, file), "utf8"));
   const reopen = () => {
     const db = new DatabaseSync(path);
     cleanup.push(() => db.close());
@@ -77,7 +78,7 @@ function sqlite() {
   return { source, reopen, path };
 }
 
-function browser(): { reopen: () => DreamingRunStore } {
+function browser() {
   const values = new Map<string, string>();
   let queue = Promise.resolve();
   const locks = {
@@ -93,7 +94,12 @@ function browser(): { reopen: () => DreamingRunStore } {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => { values.set(key, value); },
   };
-  return { reopen: () => new BrowserDreamingRunStore(storage, async () => true, locks) };
+  let allowed = true;
+  return {
+    reopen: () => new BrowserDreamingRunStore(storage, async () => true, locks, () => allowed),
+    values,
+    disable: () => { allowed = false; },
+  };
 }
 
 describe.each([["SQLite", sqlite], ["Browser store with serialized Web Locks", browser]] as const)("%s Dreaming ledger", (_name, setup) => {
@@ -102,28 +108,81 @@ describe.each([["SQLite", sqlite], ["Browser store with serialized Web Locks", b
     const first = new DreamingRuns(reopen(), () => baseTime);
     await first.create(scope, "run", snapshot);
     const lease = await first.claim(scope, "run", "a");
-    await first.reserve(scope, "run", lease, slot0);
+    await first.reserve(scope, "run", lease, slot0, contractSha256);
     await first.stop(scope, "run", lease);
 
     const second = new DreamingRuns(reopen(), () => baseTime);
     const resumed = await second.claim(scope, "run", "b");
     expect(resumed.epoch).toBeGreaterThan(lease.epoch);
-    await expect(second.reserve(scope, "run", resumed, slot1)).rejects.toThrow("uncertain");
-    await expect(first.record(scope, "run", lease, slot0, { kind: "finished", text: "late" })).rejects.toThrow("lease");
-    await second.resolveUnknown(scope, "run", resumed, slot0);
-    await second.reserve(scope, "run", resumed, slot1);
-    await second.record(scope, "run", resumed, slot1, { kind: "finished", text: "new" });
+    await expect(second.reserve(scope, "run", resumed, slot1, contractSha256)).rejects.toThrow("uncertain");
+    await expect(first.recordResponse(scope, "run", lease, slot0, { text: "late", contractSha256 })).rejects.toThrow("lease");
+    await second.resolveUnknown(scope, "run", resumed, slot0, "Confirmed prior attempt did not finish.");
+    await second.reserve(scope, "run", resumed, slot1, contractSha256);
+    await second.recordResponse(scope, "run", resumed, slot1, { text: "new", contractSha256 });
+    await second.validateResponse(scope, "run", resumed, slot1, { kind: "accepted" });
     await second.stop(scope, "run", resumed);
 
     const third = new DreamingRuns(reopen(), () => baseTime);
     expect((await third.get(scope, "run"))?.attempts.map(attempt => attempt.outcome)).toEqual([
-      { kind: "resolved_unknown" }, { kind: "finished", text: "new" },
+      { kind: "resolved_unknown", decision: { reason: "Confirmed prior attempt did not finish.", epoch: resumed.epoch, at: new Date(baseTime).toISOString(), prior: "reserved" } },
+      { kind: "response_received", receipt: { text: "new", contractSha256 }, validation: { kind: "accepted" } },
     ]);
     await third.cancel(scope, "run");
     await expect(third.claim(scope, "run", "c")).rejects.toThrow("unavailable");
     expect(await third.get({ ...scope, profileId: "elsewhere" }, "run")).toBeNull();
     expect((await third.list(scope)).map(run => run.id)).toEqual(["run"]);
     expect(await third.list({ ...scope, viewerId: "elsewhere" })).toEqual([]);
+  });
+
+  it("reopens the exact response before validation and consumes only the remaining repair slot", async () => {
+    const { reopen } = setup();
+    const first = new DreamingRuns(reopen(), () => baseTime);
+    await first.create(scope, "run", snapshot);
+    const lease = await first.claim(scope, "run", "a");
+    const receipt = { text: "full invalid JSON", contractSha256: "a".repeat(64), responseId: "provider-id", outputTokens: 23 };
+    await first.reserve(scope, "run", lease, slot0, receipt.contractSha256);
+    await expect(first.recordResponse(scope, "run", lease, slot0, { ...receipt, contractSha256: "b".repeat(64) }))
+      .rejects.toThrow("does not match");
+    await first.recordResponse(scope, "run", lease, slot0, receipt);
+    await first.stop(scope, "run", lease);
+
+    const second = new DreamingRuns(reopen(), () => baseTime);
+    const resumed = await second.claim(scope, "run", "b");
+    expect((await second.get(scope, "run"))?.attempts[0].outcome).toEqual({ kind: "response_received", receipt });
+    await expect(second.reserve(scope, "run", resumed, slot1, contractSha256)).rejects.toThrow("uncertain");
+    await second.validateResponse(scope, "run", resumed, slot0, { kind: "rejected", reason: "invalid_json" });
+    await second.reserve(scope, "run", resumed, slot1, receipt.contractSha256);
+    await second.recordResponse(scope, "run", resumed, slot1, { ...receipt, text: "oversized repaired proposal" });
+    await second.validateResponse(scope, "run", resumed, slot1, { kind: "rejected", reason: "capacity" });
+    await expect(second.validateResponse(scope, "run", resumed, slot0, { kind: "accepted" })).rejects.toThrow("awaits validation");
+    await expect(second.reserve(scope, "run", resumed, slot1, contractSha256)).rejects.toThrow("out of order");
+    expect((await second.get(scope, "run"))?.attempts[0].outcome).toEqual({
+      kind: "response_received", receipt, validation: { kind: "rejected", reason: "invalid_json" },
+    });
+  });
+
+  it("recovers a committed receipt after losing the write acknowledgement", async () => {
+    const { reopen } = setup();
+    const store = reopen();
+    const original = new DreamingRuns(store, () => baseTime);
+    await original.create(scope, "run", snapshot);
+    const lease = await original.claim(scope, "run", "a");
+    await original.reserve(scope, "run", lease, slot0, contractSha256);
+    const interrupted = new DreamingRuns({
+      get: store.get.bind(store), listIds: store.listIds.bind(store), insert: store.insert.bind(store),
+      replace: async (run, revision) => {
+        expect(await store.replace(run, revision)).toBe(true);
+        throw new Error("Acknowledgement lost");
+      },
+    }, () => baseTime);
+    await expect(interrupted.recordResponse(scope, "run", lease, slot0, { text: "result", contractSha256 }))
+      .rejects.toThrow("Acknowledgement lost");
+
+    const resumed = new DreamingRuns(reopen(), () => baseTime + 31_000);
+    const nextLease = await resumed.claim(scope, "run", "b");
+    await expect(resumed.reserve(scope, "run", nextLease, slot0, contractSha256)).rejects.toThrow("uncertain");
+    await resumed.validateResponse(scope, "run", nextLease, slot0, { kind: "accepted" });
+    expect((await resumed.get(scope, "run"))?.attempts).toHaveLength(1);
   });
 
   it("allows one competing lease claim and refuses timed-out writers", async () => {
@@ -135,13 +194,14 @@ describe.each([["SQLite", sqlite], ["Browser store with serialized Web Locks", b
     const granted = claims.filter(result => result.status === "fulfilled");
     expect(granted).toHaveLength(1);
     now += 30_001;
-    await expect(a.reserve(scope, "run", granted[0].value, slot0)).rejects.toThrow("lease");
+    await expect(a.reserve(scope, "run", granted[0].value, slot0, contractSha256)).rejects.toThrow("lease");
     const fresh = await b.claim(scope, "run", "c");
-    await b.reserve(scope, "run", fresh, slot0);
-    await b.record(scope, "run", fresh, slot0, { kind: "finished", text: "result" });
-    await expect(b.reserve(scope, "run", fresh, slot1)).rejects.toThrow("out of order");
+    await b.reserve(scope, "run", fresh, slot0, contractSha256);
+    await b.recordResponse(scope, "run", fresh, slot0, { text: "result", contractSha256 });
+    await b.validateResponse(scope, "run", fresh, slot0, { kind: "accepted" });
+    await expect(b.reserve(scope, "run", fresh, slot1, contractSha256)).rejects.toThrow("out of order");
     const invalid: DreamingAttemptKey = { ...slot0, turn: 4 };
-    await expect(b.reserve(scope, "run", fresh, invalid)).rejects.toThrow("allowance");
+    await expect(b.reserve(scope, "run", fresh, invalid, contractSha256)).rejects.toThrow("allowance");
   });
 });
 
@@ -162,7 +222,7 @@ it("restores a SQLite backup with its pending attempt and original evidence", as
   const runs = new DreamingRuns(reopen(), () => baseTime);
   await runs.create(scope, "run", snapshot);
   const lease = await runs.claim(scope, "run", "original");
-  await runs.reserve(scope, "run", lease, slot0);
+  await runs.reserve(scope, "run", lease, slot0, contractSha256);
   const restoredPath = `${path}.backup`;
   await backup(source, restoredPath);
   const restored = new DatabaseSync(restoredPath);
@@ -170,5 +230,66 @@ it("restores a SQLite backup with its pending attempt and original evidence", as
   const recovered = new DreamingRuns(attachSqlite(restored), () => baseTime + 31_000);
   const recoveredLease = await recovered.claim(scope, "run", "restored");
   expect((await recovered.get(scope, "run"))?.snapshot).toEqual(snapshot);
-  await expect(recovered.reserve(scope, "run", recoveredLease, slot1)).rejects.toThrow("uncertain");
+  await expect(recovered.reserve(scope, "run", recoveredLease, slot1, contractSha256)).rejects.toThrow("uncertain");
+});
+
+it.each([
+  "UPDATE ai_identities SET model_route='different' WHERE id='v'",
+  "UPDATE ai_identities SET role='judge' WHERE id='v'",
+  "UPDATE profiles SET archived_at='now' WHERE id='p'",
+  "INSERT INTO profiles(id,display_name,created_at,updated_at) VALUES('other','Other','t','t'); UPDATE ai_identities SET profile_id='other' WHERE id='v'",
+])("preserves scoped SQLite history while denying stale execution: %s", async (change) => {
+  const { source, reopen } = sqlite();
+  const runs = new DreamingRuns(reopen(), () => baseTime);
+  await runs.create(scope, "run", snapshot);
+  const lease = await runs.claim(scope, "run", "a");
+  source.exec(change);
+  expect(await runs.get(scope, "run")).toMatchObject({ id: "run" });
+  await expect(runs.renew(scope, "run", lease)).rejects.toThrow();
+  await expect(runs.reserve(scope, "run", lease, slot0, contractSha256)).rejects.toThrow();
+  expect((await runs.get(scope, "run"))?.attempts).toEqual([]);
+});
+
+it("protects persisted SQLite reservations and final outcomes from replacement", async () => {
+  const { source, reopen } = sqlite();
+  const runs = new DreamingRuns(reopen(), () => baseTime);
+  await runs.create(scope, "run", snapshot);
+  const lease = await runs.claim(scope, "run", "a");
+  await runs.reserve(scope, "run", lease, slot0, contractSha256);
+  expect(() => source.exec("UPDATE dreaming_runs SET revision = revision + 1, progress_json = json_set(progress_json, '$.attempts', json('[]'))"))
+    .toThrow("append-only");
+  await runs.recordResponse(scope, "run", lease, slot0, { text: "original", contractSha256 });
+  await runs.validateResponse(scope, "run", lease, slot0, { kind: "accepted" });
+  expect(() => source.exec("UPDATE dreaming_runs SET revision = revision + 1, progress_json = json_set(progress_json, '$.attempts[0].outcome.receipt.text', 'replacement')"))
+    .toThrow("cannot be replaced");
+});
+
+it("retains Browser history when execution is no longer authorized and rejects corrupted reservations", async () => {
+  const { reopen, disable, values } = browser();
+  const runs = new DreamingRuns(reopen(), () => baseTime);
+  await runs.create(scope, "run", snapshot);
+  const lease = await runs.claim(scope, "run", "a");
+  await runs.reserve(scope, "run", lease, slot0, contractSha256);
+  disable();
+  expect(await runs.get(scope, "run")).toMatchObject({ id: "run" });
+  await expect(runs.renew(scope, "run", lease)).rejects.toThrow();
+  const [key, raw] = [...values][0];
+  values.set(key, JSON.stringify({ ...JSON.parse(raw), attempts: [] }));
+  await expect(runs.get(scope, "run")).rejects.toThrow("integrity");
+});
+
+it.each([
+  { slot: 1, outcome: { kind: "failed", reason: "output_limit" } },
+  { slot: 0, outcome: { kind: "finished", text: "" } },
+  { slot: 0, outcome: { kind: "failed", reason: "invented" } },
+])("rejects malformed or incomplete historical attempts", async (malformed) => {
+  const { reopen, values } = browser();
+  const runs = new DreamingRuns(reopen(), () => baseTime);
+  await runs.create(scope, "run", snapshot);
+  const [key, raw] = [...values][0];
+  const { integrity: _integrity, ...legacy } = JSON.parse(raw);
+  values.set(key, JSON.stringify({
+    ...legacy, ownerEpoch: 1, attempts: [{ ...slot0, ownerEpoch: 1, ...malformed }],
+  }));
+  await expect(runs.get(scope, "run")).rejects.toThrow();
 });
