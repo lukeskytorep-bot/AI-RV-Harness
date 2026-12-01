@@ -17,7 +17,8 @@ interface Dependencies {
 }
 
 function progressJson(run: DreamingRun): string {
-  return JSON.stringify({ owner: run.owner, ownerEpoch: run.ownerEpoch, expiresAt: run.expiresAt, phase: run.phase, attempts: run.attempts });
+  return JSON.stringify({ owner: run.owner, ownerEpoch: run.ownerEpoch, expiresAt: run.expiresAt, phase: run.phase,
+    attempts: run.attempts, memoryConflict: run.memoryConflict });
 }
 
 export class SqliteDreamingRunStore implements DreamingRunStore {
@@ -61,7 +62,7 @@ export class SqliteDreamingRunStore implements DreamingRunStore {
 
   async replace(run: DreamingRun, expectedRevision: number): Promise<boolean> {
     const result = await this.io.write(
-      "UPDATE dreaming_runs SET revision = revision + 1, progress_json = $1 WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5 AND EXISTS (SELECT 1 FROM profiles WHERE id = $3 AND archived_at IS NULL)",
+      "UPDATE dreaming_runs SET revision = revision + 1, progress_json = $1 WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5 AND EXISTS (SELECT 1 FROM profiles WHERE id = $3 AND archived_at IS NULL) AND (json_type(progress_json, '$.memoryConflict') IS NULL OR (json_extract(progress_json, '$.memoryConflict') IS json_extract($1, '$.memoryConflict') AND json_array_length(progress_json, '$.attempts') = json_array_length($1, '$.attempts')))",
       [progressJson(run), run.id, run.scope.profileId, run.scope.viewerId, expectedRevision],
     );
     return result.rowsAffected === 1;

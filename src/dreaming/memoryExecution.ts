@@ -4,7 +4,7 @@ import { dreamingGuideLanguage, type DreamingMemoryStage } from "../storage/drea
 import { dispatchDreamingAttempt, loadDreamingRun, withDreamingLease, type DreamingExecutionInput } from "./attemptExecution";
 import { buildDreamingMemoryMessages, validateDreamingMemoryReply, type SettledGuideInput } from "./memoryProposals";
 import { assertDreamingReviewPlan, dreamingReviewProgress } from "./review";
-import { mayRetryDreamingAttempt, type DreamingSettlementResult } from "./run";
+import { mayRetryDreamingAttempt, type DreamingMemoryConflict, type DreamingRun, type DreamingSettlementResult } from "./run";
 
 type MemoryResults = Partial<Record<DreamingMemoryStage, DreamingSettlementResult>>;
 
@@ -12,6 +12,7 @@ export interface DreamingMemoryProgress {
   state: "pending" | "uncertain" | "conflict" | "complete" | "partial" | "failed";
   stage?: DreamingMemoryStage;
   results: MemoryResults;
+  conflict?: DreamingMemoryConflict;
 }
 
 function status(results: MemoryResults): DreamingMemoryProgress {
@@ -24,16 +25,16 @@ function status(results: MemoryResults): DreamingMemoryProgress {
   return { state: preserved === 2 ? "failed" : preserved === 1 ? "partial" : "complete", results };
 }
 
-export async function dreamingMemoryProgress(input: DreamingExecutionInput): Promise<DreamingMemoryProgress> {
+export async function dreamingMemoryProgress(input: DreamingExecutionInput, saved?: DreamingRun): Promise<DreamingMemoryProgress> {
   const { repository, scope, runId } = input;
   const store = repository.dreaming;
-  const [fieldGuide, notes] = await Promise.all([
-    store.getMemorySettlement(scope, runId, "field_guide"), store.getMemorySettlement(scope, runId, "viewer_notes"),
+  const [fieldGuide, notes, run] = await Promise.all([
+    store.getMemorySettlement(scope, runId, "field_guide"), store.getMemorySettlement(scope, runId, "viewer_notes"), saved ?? loadDreamingRun(input),
   ]);
   const results: MemoryResults = { ...(fieldGuide ? { field_guide: fieldGuide } : {}), ...(notes ? { viewer_notes: notes } : {}) };
+  if (run.memoryConflict) return { state: "conflict", stage: run.memoryConflict.stage, results, conflict: run.memoryConflict };
   const progress = status(results);
   if (progress.state === "pending") {
-    const run = await loadDreamingRun(input);
     const attempt = run.attempts.filter(item => item.operation === progress.stage).at(-1);
     if (attempt && (!attempt.outcome || attempt.outcome.kind === "dispatch_unknown"
       || (attempt.slot === 1 && attempt.outcome.kind === "resolved_unknown"))) {
@@ -80,7 +81,6 @@ export async function executeDreamingMemory(input: DreamingExecutionInput & {
       if (progress.state !== "pending") return progress;
       const stage = progress.stage!;
       const run = await loadDreamingRun(input);
-      const frozen = assertDreamingReviewPlan(run).memory;
       const attempts = run.attempts.filter(item => item.operation === stage);
       const last = attempts.at(-1);
       const outcome = last?.outcome;
@@ -99,19 +99,13 @@ export async function executeDreamingMemory(input: DreamingExecutionInput & {
         continue;
       }
       if (last && !mayRetryDreamingAttempt(outcome ?? null)) throw new Error("Dreaming memory attempt cannot be retried.");
+      const checkBases = () => store.checkMemoryBeforeDispatch(scope, runId, lease, stage);
+      if (!await checkBases()) continue;
       const guide = stage === "viewer_notes" && progress.results.field_guide
         ? await exactSettledGuide(input, progress.results.field_guide) : undefined;
-      const matchesBases = async () => {
-        const bases = await store.getMemoryBases(scope, runId);
-        return stage === "field_guide"
-          ? bases.guideId === frozen.fieldGuide.versionId && bases.guideCapacity === frozen.fieldGuide.capacityTokens
-          : Boolean(guide && bases.guideId === guide.versionId && bases.notesId === frozen.viewerNotes.versionId
-            && bases.notesCapacity === frozen.viewerNotes.capacityTokens);
-      };
-      if (!await matchesBases()) return { ...progress, state: "conflict" };
       await dispatchDreamingAttempt(input, lease, run, { operation: stage, turn: 0, slot },
         buildDreamingMemoryMessages(run, stage, review, guide, outcome),
-        async () => { if (!await matchesBases()) throw new Error("Dreaming memory base changed before dispatch."); });
+        checkBases);
     }
   });
 }

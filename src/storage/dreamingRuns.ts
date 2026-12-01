@@ -4,9 +4,10 @@ import { dreamingReviewProgress } from "../dreaming/review";
 import { planDreamingSettlement, type DreamingMemoryStage, type DreamingMemoryStore, type DreamingSettlementMode } from "./dreamingSettlement";
 import { sha256Text } from "../application/sha256";
 import {
-  assertDreamingAttemptKey, assertDreamingReceipt, assertDreamingOutcome, assertDreamingSnapshot, mayRetryDreamingAttempt, sameDreamingTurn,
+  assertDreamingAttemptKey, assertDreamingMemoryConflict, assertDreamingReceipt, assertDreamingOutcome, assertDreamingSnapshot, mayRetryDreamingAttempt, sameDreamingTurn,
   type DreamingAttemptKey, type DreamingAttemptOutcome, type DreamingLease, type DreamingRun,
   type DreamingScope, type DreamingSnapshot, type DreamingResponseReceipt, type DreamingResponseValidation,
+  type DreamingMemoryConflict,
 } from "../dreaming/run";
 import type { DreamingRunStore } from "./contracts/dreamingRepository";
 
@@ -62,6 +63,7 @@ export class DreamingRuns {
       || (attempt.outcome.kind === "response_received" && !attempt.outcome.validation))) {
       throw new Error("Unresolved Dreaming attempt precedes another reservation.");
     }
+    if (run.memoryConflict !== undefined) assertDreamingMemoryConflict(run.memoryConflict);
     if (await sha256Text(JSON.stringify(run.snapshot)) !== run.snapshotSha256) {
       throw new Error("Dreaming snapshot integrity check failed.");
     }
@@ -127,7 +129,7 @@ export class DreamingRuns {
   async claim(scope: DreamingScope, id: string, owner: string): Promise<DreamingLease> {
     if (!owner) throw new Error("Dreaming owner is required.");
     const run = await this.change(scope, id, (run, now) => {
-      if (run.phase === "cancelled" || run.expiresAt > now) throw new Error("Dreaming run is unavailable.");
+      if (run.phase === "cancelled" || run.memoryConflict || run.expiresAt > now) throw new Error("Dreaming run is unavailable.");
       run.owner = owner;
       run.ownerEpoch++;
       run.phase = "running";
@@ -144,16 +146,39 @@ export class DreamingRuns {
     });
   }
 
-  async getMemoryBases(scope: DreamingScope, id: string) {
-    if (!this.memory) throw new Error("Dreaming memory settlement is unavailable.");
-    const run = await this.get(scope, id);
-    if (!run) throw new Error("Dreaming run not found.");
-    return this.memory.bases(run);
-  }
-
   async getMemorySettlement(scope: DreamingScope, id: string, stage: DreamingMemoryStage) {
     if (!this.memory) throw new Error("Dreaming memory settlement is unavailable.");
     return this.memory.result(scope, id, stage);
+  }
+
+  async checkMemoryBeforeDispatch(scope: DreamingScope, id: string, lease: DreamingLease, stage: DreamingMemoryStage): Promise<boolean> {
+    if (!this.memory) throw new Error("Dreaming memory settlement is unavailable.");
+    const run = await this.get(scope, id);
+    if (!run?.snapshot.preparation || dreamingReviewProgress(run).state !== "done") {
+      throw new Error("Dreaming memory needs an accepted review.");
+    }
+    if (run.memoryConflict) return false;
+    const guide = stage === "viewer_notes" ? await this.memory.result(scope, id, "field_guide") : null;
+    if (stage === "viewer_notes" && (!guide || guide.status === "conflict")) {
+      throw new Error("Viewer Notes require the settled Field Guide.");
+    }
+    const frozen = run.snapshot.preparation.memory;
+    const expected = {
+      guideId: guide ? guide.versionId : frozen.fieldGuide.versionId,
+      guideCapacity: frozen.fieldGuide.capacityTokens,
+      notesId: frozen.viewerNotes.versionId,
+      notesCapacity: frozen.viewerNotes.capacityTokens,
+    };
+    const observed = await this.memory.bases(run);
+    const keys = stage === "field_guide" ? ["guideId", "guideCapacity"] as const : ["guideId", "notesId", "notesCapacity"] as const;
+    const changes: DreamingMemoryConflict["changes"] = keys.filter(field => expected[field] !== observed[field])
+      .map(field => ({ field, expected: expected[field], observed: observed[field] }));
+    if (!changes.length) return true;
+    await this.owned(scope, id, lease, (current, now) => {
+      if (current.revision !== run.revision) throw new Error("Dreaming run changed. Reload its persisted state.");
+      current.memoryConflict ??= { stage, detectedAt: new Date(now).toISOString(), changes };
+    });
+    return false;
   }
 
   async settleMemory(scope: DreamingScope, id: string, lease: DreamingLease, stage: DreamingMemoryStage, mode: DreamingSettlementMode = "apply") {
@@ -165,6 +190,7 @@ export class DreamingRuns {
       || run.ownerEpoch !== lease.epoch || run.expiresAt <= this.clock()) {
       throw new Error("Dreaming lease was lost.");
     }
+    if (run.memoryConflict) throw new Error("Dreaming memory dispatch was blocked by a conflict.");
     const plan = await planDreamingSettlement(this.memory, run, stage, mode);
     try {
       return await this.memory.settle(run, plan);
@@ -188,8 +214,9 @@ export class DreamingRuns {
     });
   }
 
-  async cancel(scope: DreamingScope, id: string): Promise<void> {
+  async cancel(scope: DreamingScope, id: string, expectedRevision?: number): Promise<void> {
     await this.change(scope, id, (run, now) => {
+      if (expectedRevision !== undefined && run.revision !== expectedRevision) throw new Error("Dreaming run changed. Reload its persisted state.");
       if (run.expiresAt > now) throw new Error("Stop the Dreaming run before cancelling.");
       run.owner = null;
       run.expiresAt = 0;
@@ -208,6 +235,7 @@ export class DreamingRuns {
       throw new Error("Viewer Notes require the settled Field Guide.");
     }
     await this.owned(scope, id, lease, run => {
+      if (run.memoryConflict) throw new Error("Dreaming memory dispatch was blocked by a conflict.");
       if (run.attempts.some(attempt => !attempt.outcome || attempt.outcome.kind === "dispatch_unknown"
         || (attempt.outcome.kind === "response_received" && !attempt.outcome.validation))) {
         throw new Error("Resolve the uncertain Dreaming attempt before dispatch.");

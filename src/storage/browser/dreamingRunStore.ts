@@ -137,6 +137,8 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
       if (!current) return false;
       if (current.revision !== expectedRevision || run.revision !== expectedRevision + 1
         || current.snapshotSha256 !== run.snapshotSha256
+        || (current.memoryConflict && (JSON.stringify(current.memoryConflict) !== JSON.stringify(run.memoryConflict)
+          || current.attempts.length !== run.attempts.length))
         || JSON.stringify(current.memorySettlements) !== JSON.stringify(run.memorySettlements)) return false;
       assertDreamingAttemptTransition(current.attempts, run.attempts);
       return this.save({ ...run, snapshot: current.snapshot, createdAt: current.createdAt });

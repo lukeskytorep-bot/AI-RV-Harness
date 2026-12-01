@@ -2,6 +2,8 @@ import { sha256Text } from "../application/sha256";
 import { fieldPerceptionLexicon } from "../aiCenter/fieldLexicon";
 import { executeDreamingMemory } from "../dreaming/memoryExecution";
 import { executeDreamingReview } from "../dreaming/reviewExecution";
+import { inspectDreamingRun } from "../dreaming/history";
+import { dreamingExport } from "../exports/dreaming";
 import type { DreamingPreparation } from "../dreaming/preparationContract";
 import { resolveGenerationSettings } from "../providers/capabilities";
 import { learningObjectOutputAllowance } from "../providers/operationResourceProfiles";
@@ -49,6 +51,14 @@ it("keeps the JavaScript settlement SQL and fixed native write operation equival
   expect(native).toBeDefined();
   expect(normalizeWriteSql(native!)).toBe(normalizeWriteSql(DREAMING_SETTLEMENT_SQL));
   expect(operationForWriteQuery(DREAMING_SETTLEMENT_SQL)).toBe("dreaming_settle_memory");
+});
+
+it("keeps the SQLite progress update aligned with the named native write", () => {
+  const native = readFileSync("src-tauri/src/database.rs", "utf8").match(/Self::DreamingUpdateRun => "([^"]+)",/)?.[1];
+  const statement = readFileSync("src/storage/sqlite/dreamingRunStore.ts", "utf8").match(/"(UPDATE dreaming_runs SET revision[^"]+)"/)?.[1];
+  expect(native).toBeDefined();
+  expect(native).toBe(statement);
+  expect(operationForWriteQuery(native!)).toBe("dreaming_update_run");
 });
 
 function sqliteIo(database: DatabaseSync) {
@@ -361,13 +371,16 @@ function sqliteMemory() {
     const io = sqliteIo(db);
     return new DreamingRuns(new SqliteDreamingRunStore(io), Date.now, new SqliteDreamingMemoryStore(io));
   };
-  return { source, open, insertUnselectedGuide: async (content: string, hash: string) => {
-    source.exec("INSERT INTO field_guide_settings (ai_identity_id, language, updated_at) VALUES ('v', 'pl', 't')");
+  return { source, open, insertUnselectedGuide: async (content: string, hash: string, language = "pl") => {
+    const id = `${language}-training-guide`;
+    source.prepare("INSERT OR IGNORE INTO field_guide_settings (ai_identity_id, language, updated_at) VALUES ('v', ?, 't')").run(language);
     source.prepare(`INSERT INTO field_guide_versions (id, ai_identity_id, language, version_number, content, content_sha256,
-      estimated_tokens, estimator_version, capacity_tokens_at_creation, source_snapshot_json, created_at)
-      VALUES ('pl-guide', 'v', 'pl', 1, ?, ?, 1, 'conservative-char-v1', 2048, '{}', 't')`).run(content, hash);
-    source.exec("UPDATE field_guide_settings SET active_version_id = 'pl-guide' WHERE language = 'pl'");
-    return "pl-guide";
+      estimated_tokens, estimator_version, capacity_tokens_at_creation, source_snapshot_json, created_at, previous_version_id)
+      VALUES (?, 'v', ?, (SELECT COALESCE(MAX(version_number), 0) + 1 FROM field_guide_versions WHERE ai_identity_id = 'v' AND language = ?),
+        ?, ?, 1, 'conservative-char-v1', 2048, '{}', 't',
+        (SELECT active_version_id FROM field_guide_settings WHERE ai_identity_id = 'v' AND language = ?))`).run(id, language, language, content, hash, language);
+    source.prepare("UPDATE field_guide_settings SET active_version_id = ? WHERE language = ?").run(id, language);
+    return id;
   }, increaseNotesCapacity: async () => {
     source.exec("INSERT INTO ai_note_settings (ai_identity_id, capacity_tokens, updated_at) VALUES ('v', 2048, 't') ON CONFLICT(ai_identity_id) DO UPDATE SET capacity_tokens = 2048");
   } };
@@ -384,8 +397,8 @@ function browserMemory() {
   };
   return {
     ...fixture, open,
-    insertUnselectedGuide: async (content: string, hash: string) => (await new BrowserFieldGuideRepository({ storage: atomic.storage })
-      .createFieldGuideVersion({ aiIdentityId: "v", language: "pl", content, contentSha256: hash, estimatedTokens: 1,
+    insertUnselectedGuide: async (content: string, hash: string, language: "pl" | "en" = "pl") => (await new BrowserFieldGuideRepository({ storage: atomic.storage })
+      .createFieldGuideVersion({ aiIdentityId: "v", language, content, contentSha256: hash, estimatedTokens: 1,
         activationSource: "initial_version", sourceSnapshot: { schemaVersion: 1, sourceKind: "factory-baseline", profileId: "p", capturedAt: "t" } })).id,
     increaseNotesCapacity: async () => {
       const repository = new BrowserAiCenterRepository({ storage: atomic.storage });
@@ -416,8 +429,9 @@ async function preparedSnapshot(): Promise<DreamingSnapshot> {
 }
 
 describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("%s Dreaming memory", (_name, setup) => {
-  it("uses the last repair slot, hands the exact Guide to Notes and keeps partial results across reopening", async () => {
+  it.each(["partial", "guide conflict", "notes conflict", "notes preflight conflict"] as const)("reopens execution with %s", async scenario => {
     const fixture = setup();
+    let changeDuringPreflight = false;
     const modelRoute = "provider:m";
     const provider = "custom_openai";
     const capabilities: ModelCapabilities = {
@@ -434,7 +448,13 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     const repository = (store: DreamingRuns) => ({
       dreaming: store,
       listProfiles: async () => [{ id: "p" }],
-      listProviderConfigs: async () => [config],
+      listProviderConfigs: async () => {
+        if (changeDuringPreflight) {
+          changeDuringPreflight = false;
+          await fixture.increaseNotesCapacity();
+        }
+        return [config];
+      },
       listProviderModels: async () => [model],
       listAiIdentities: async () => [identity],
       listFieldGuideVersions: async (id: string, language: "pl" | "en") => {
@@ -485,6 +505,36 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     await expect(executeDreamingMemory(input)).rejects.toThrow("accepted review");
     expect(attempt).not.toHaveBeenCalled();
     expect((await executeDreamingReview(input)).state).toBe("done");
+    const checkConflict = async (stage: "field_guide" | "viewer_notes", changes: unknown[], calls: number) => {
+      const result = await executeDreamingMemory(input);
+      expect(result).toMatchObject({ state: "conflict", stage, conflict: { stage, changes } });
+      expect(attempt).toHaveBeenCalledTimes(calls);
+      const storeAfterRestart = fixture.open();
+      const run = (await storeAfterRestart.get(scope, runId))!;
+      expect(run.attempts).toHaveLength(calls);
+      const resumed = { ...input, repository: repository(storeAfterRestart) };
+      expect(await inspectDreamingRun(resumed, run)).toMatchObject({ state: "conflict", canCancel: true });
+      expect(await executeDreamingMemory(resumed)).toEqual(result);
+      expect(attempt).toHaveBeenCalledTimes(calls);
+      await expect(storeAfterRestart.claim(scope, runId, "another-window")).rejects.toThrow("unavailable");
+      const exported = JSON.parse((await dreamingExport(resumed)).content);
+      expect(exported.memory).toEqual(result);
+      expect(exported.snapshot.preparation.route).not.toHaveProperty("credentialId");
+      expect(exported.snapshot.preparation.route).not.toHaveProperty("credentialFingerprint");
+      expect(exported.snapshot.preparation.route).not.toHaveProperty("providerConfigId");
+      expect(exported).not.toHaveProperty("owner");
+      await storeAfterRestart.cancel(scope, runId, run.revision);
+      expect(await fixture.open().get(scope, runId)).toMatchObject({ phase: "cancelled", memoryConflict: result.conflict });
+      return result;
+    };
+    if (scenario === "guide conflict") {
+      const text = "Guide changed by Training.";
+      const observed = await fixture.insertUnselectedGuide(text, await sha256Text(text), "en");
+      const result = await checkConflict("field_guide", [{ field: "guideId", expected: null, observed }], 1);
+      expect(result.results).toEqual({});
+      expect(await store.getMemorySettlement(scope, runId, "field_guide")).toBeNull();
+      return;
+    }
     const controller = new AbortController();
     await expect(executeDreamingMemory({
       ...input, signal: controller.signal, onMemoryProgress: progress => {
@@ -492,6 +542,21 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
       },
     })).rejects.toMatchObject({ name: "AbortError" });
     expect(attempt).toHaveBeenCalledTimes(3);
+    const settledGuide = await store.getMemorySettlement(scope, runId, "field_guide");
+    if (scenario === "notes conflict") {
+      const text = "Guide replaced after settlement.";
+      const observed = await fixture.insertUnselectedGuide(text, await sha256Text(text), "en");
+      const result = await checkConflict("viewer_notes", [{ field: "guideId", expected: settledGuide!.versionId, observed }], 3);
+      expect(result.results.field_guide).toEqual(settledGuide);
+      expect(await store.getMemorySettlement(scope, runId, "viewer_notes")).toBeNull();
+      return;
+    }
+    if (scenario === "notes preflight conflict") {
+      changeDuringPreflight = true;
+      const result = await checkConflict("viewer_notes", [{ field: "notesCapacity", expected: 1024, observed: 2048 }], 3);
+      expect(result.results.field_guide).toEqual(settledGuide);
+      return;
+    }
     const reopened = repository(fixture.open());
     const result = await executeDreamingMemory({ ...input, repository: reopened });
     expect(result).toMatchObject({ state: "partial", results: {

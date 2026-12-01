@@ -130,16 +130,18 @@ export async function withDreamingLease<T>(input: DreamingExecutionInput, execut
 
 export async function dispatchDreamingAttempt(
   input: DreamingExecutionInput, lease: DreamingLease, run: DreamingRun, key: DreamingAttemptKey, messages: ProviderMessage[],
-  beforeReserve?: () => Promise<void>,
+  beforeReserve?: () => Promise<boolean>,
 ) {
   const { repository, scope, runId } = input;
   const store = repository.dreaming;
+  input.signal?.throwIfAborted();
   if (!input.attempt && !isTauriRuntime()) {
     throw new Error(run.snapshot.language === "pl" ? "Przegląd Dreaming wymaga aplikacji desktopowej." : "Dreaming review requires the desktop app.");
   }
   const dispatch = await preflightAttempt(repository, run, key, messages);
   const hash = await sha256Text(JSON.stringify({ run: run.snapshotSha256, key, messages, settings: dispatch.settings, routing: dispatch.routing }));
   let reserved = false;
+  let blocked = false;
   const heartbeatAbort = new AbortController();
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let renewal = Promise.resolve();
@@ -163,7 +165,11 @@ export async function dispatchDreamingAttempt(
             || JSON.stringify(current.model.capabilities) !== JSON.stringify(dispatch.capabilities)) {
             throw new Error("Dreaming provider configuration changed during preflight.");
           }
-          await beforeReserve?.();
+          guardSignal.throwIfAborted();
+          if (beforeReserve && !await beforeReserve()) {
+            blocked = true;
+            throw new Error("Dreaming memory dispatch was blocked by a conflict.");
+          }
           guardSignal.throwIfAborted();
           await store.reserve(scope, runId, lease, key, hash);
           reserved = true;
@@ -178,6 +184,7 @@ export async function dispatchDreamingAttempt(
   } catch (error) {
     if (heartbeat) clearInterval(heartbeat);
     await renewal;
+    if (blocked && !reserved) return;
     if (!reserved || heartbeatAbort.signal.aborted) throw error;
     const outcome = classifyProviderFailure(error);
     const evidence = outcome === "response_finished"

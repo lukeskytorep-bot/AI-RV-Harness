@@ -64,6 +64,16 @@ export interface DreamingSettlementResult {
   versionId: string | null;
 }
 
+export interface DreamingMemoryConflict {
+  stage: "field_guide" | "viewer_notes";
+  detectedAt: string;
+  changes: Array<{
+    field: "guideId" | "notesId" | "guideCapacity" | "notesCapacity";
+    expected: string | number | null;
+    observed: string | number | null;
+  }>;
+}
+
 export interface DreamingRun {
   id: string;
   scope: DreamingScope;
@@ -76,7 +86,22 @@ export interface DreamingRun {
   expiresAt: number;
   phase: "running" | "paused" | "cancelled";
   attempts: DreamingAttempt[];
+  memoryConflict?: DreamingMemoryConflict;
   memorySettlements?: Partial<Record<"field_guide" | "viewer_notes", DreamingSettlementResult>>;
+}
+
+export function assertDreamingMemoryConflict(conflict: DreamingMemoryConflict): void {
+  const allowed = conflict?.stage === "field_guide" ? ["guideId", "guideCapacity"]
+    : conflict?.stage === "viewer_notes" ? ["guideId", "notesId", "notesCapacity"] : [];
+  if (!allowed.length || !Number.isFinite(Date.parse(conflict.detectedAt))
+    || !Array.isArray(conflict.changes) || !conflict.changes.length
+    || new Set(conflict.changes.map(change => change?.field)).size !== conflict.changes.length
+    || conflict.changes.some(change => !allowed.includes(change?.field) || change.expected === change.observed
+      || [change.expected, change.observed].some(value => change.field.endsWith("Id")
+        ? value !== null && (typeof value !== "string" || !value)
+        : typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0))) {
+    throw new Error("Invalid Dreaming memory conflict.");
+  }
 }
 
 export interface DreamingLease {

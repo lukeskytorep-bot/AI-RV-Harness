@@ -4,6 +4,9 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { AiIdentity } from "../../aiCenter/types";
 import { prepareDreaming, startPreparedDreaming } from "../../dreaming/prepare";
+import * as dreamingHistory from "../../dreaming/history";
+import * as reviewExecution from "../../dreaming/reviewExecution";
+import type { DreamingRun } from "../../dreaming/run";
 import type { AppRepository } from "../../storage/repository";
 import { DreamingPanel } from "./DreamingPanel";
 
@@ -78,5 +81,51 @@ it("requires a fresh PL/EN confirmation after a conflicting Start", async () => 
     await act(async () => root.unmount());
     environment.IS_REACT_ACT_ENVIRONMENT = previous;
     vi.resetAllMocks();
+  }
+});
+
+it("opens a saved conflict without dispatch, and cancels while retaining the conflict", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = environment.IS_REACT_ACT_ENVIRONMENT;
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const conflict = { stage: "viewer_notes", detectedAt: "2026-12-01T22:00:00Z", changes: [
+    { field: "guideId", expected: "original guide", observed: "new guide" },
+  ] } as const;
+  const run: DreamingRun = {
+    id: "run", revision: 1, createdAt: "2026-12-01T22:00:00Z", scope: { profileId: "p", viewerId: "viewer" },
+    phase: "paused", attempts: [], snapshotSha256: "a".repeat(64), owner: null, ownerEpoch: 1, expiresAt: 0,
+    snapshot: { version: 1, language: "en", modelRoute: "provider/model", sources: [], fieldGuideVersionId: null, viewerNotesVersionId: null },
+  };
+  const inspect = vi.spyOn(dreamingHistory, "inspectDreamingRun").mockImplementation(async (_input, run) => ({
+    run, state: run.phase === "cancelled" ? "cancelled" : "conflict", canCancel: run.phase !== "cancelled", retry: undefined, review: undefined,
+    memory: { state: "conflict", stage: "viewer_notes", results: {}, conflict: { ...conflict, changes: [...conflict.changes] } },
+  }));
+  const execute = vi.spyOn(reviewExecution, "executeDreamingReview");
+  const cancel = vi.fn(async () => { run.phase = "cancelled"; });
+  const repository = { dreaming: { list: async () => [run], get: async () => run, cancel } } as unknown as AppRepository;
+  const button = (label: string) => [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === label);
+  try {
+    await act(async () => root.render(<DreamingPanel
+      repository={repository} profile={{ id: "p", name: "Profile", createdAt: "t", updatedAt: "t" }}
+      viewers={[{ id: "viewer", modelDisplayName: "Viewer" } as AiIdentity]}
+      sessionLanguage="en" interfaceLanguage="en" timeoutMs={120_000}
+    />));
+    await act(async () => button("Open")!.click());
+    expect(host.textContent).toContain("original guide → new guide");
+    expect(button("Resume")).toBeUndefined();
+    expect(execute).not.toHaveBeenCalled();
+    await act(async () => button("Cancel run")!.click());
+    expect(cancel).toHaveBeenCalledWith(run.scope, "run", 1);
+    expect(host.textContent).toContain("Cancelled");
+    expect(host.textContent).toContain("original guide → new guide");
+    expect(button("Cancel run")).toBeUndefined();
+    expect(execute).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    inspect.mockRestore();
+    execute.mockRestore();
+    environment.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });

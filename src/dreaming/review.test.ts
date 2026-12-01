@@ -13,6 +13,7 @@ import type { AppRepository } from "../storage/repository";
 import { indexDreamingLexicon, readDreamingLexicon } from "./lexicon";
 import { buildDreamingReviewMessages, dreamingReviewProgress } from "./review";
 import { executeDreamingReview } from "./reviewExecution";
+import { approveDreamingRetry, inspectDreamingRun } from "./history";
 import type { DreamingRun, DreamingSnapshot } from "./run";
 import { classifyDreamingSourceHistory } from "./sourceHistory";
 
@@ -241,6 +242,29 @@ describe("DREAM-3 review", () => {
     expect(dreamingReviewProgress(reopened).state).toBe("uncertain");
     await expect(harness.review(chat)).resolves.toMatchObject({ state: "uncertain" });
     expect(chat).toHaveBeenCalledTimes(1);
+  });
+
+  it("durably authorizes only the remaining slot by explicit action and does not dispatch until Resume", async () => {
+    const harness = await fixture();
+    const unknown = vi.fn<ProviderChatAttempt>().mockRejectedValue(new Error("Connection closed"));
+    await expect(harness.review(unknown)).resolves.toMatchObject({ state: "uncertain" });
+    const input = { repository: harness.repository, scope, runId: "run" };
+    const before = await inspectDreamingRun(input, await harness.load());
+    expect(before).toMatchObject({ state: "uncertain", retry: { operation: "review", turn: 0, slot: 0 } });
+    await approveDreamingRetry(input, before.retry!, "Verified provider history");
+    const approved = await harness.load();
+    expect(approved.attempts).toHaveLength(1);
+    expect(approved.attempts[0].outcome).toMatchObject({
+      kind: "resolved_unknown", decision: { prior: "dispatch_unknown", reason: "Verified provider history" },
+    });
+    expect(unknown).toHaveBeenCalledTimes(1);
+    await expect(approveDreamingRetry(input, before.retry!, "Duplicate approval")).rejects.toThrow("attempt changed");
+    await expect(harness.review(unknown)).resolves.toMatchObject({ state: "uncertain" });
+    const exhausted = await inspectDreamingRun(input, await harness.load());
+    expect(exhausted.state).toBe("uncertain");
+    expect(exhausted.retry).toBeUndefined();
+    await expect(harness.review(unknown)).resolves.toMatchObject({ state: "uncertain" });
+    expect(unknown).toHaveBeenCalledTimes(2);
   });
 
   it("requires DONE on the final turn and stops after four attempts to progress", async () => {

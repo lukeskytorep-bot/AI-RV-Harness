@@ -284,3 +284,32 @@ The selected and unselected guide IDs and hashes are frozen. Exact texts used
 for this check are also compared atomically with the database records at
 creation. The unselected full text is transient and is absent from the Dreaming
 snapshot. Existing preparations retain their historical insertion contract.
+
+## DREAM-5 run history and recovery
+
+AI Center → Dreaming lists runs for the selected Viewer and Profile. Opening
+history or exporting a run reads only saved records. A live lease blocks
+actions from another window. STOP releases local execution and the UI reloads
+the saved state. Cancel is available for unfinished and blocked runs and
+retains receipts, outcomes, and any document already committed.
+
+An unknown first dispatch can use the second slot after the operator records
+a reason and explicitly approves the risk of another billable request. That
+action saves the decision and does not make a provider request. Resume starts
+the authorized slot. If the second dispatch is uncertain, the run can still
+be inspected, exported or cancelled. No additional slot is created.
+
+If the active memory differs before reservation, the run stores the affected
+stage, timestamp, and the expected and observed versions or capacities.
+The checkpoint uses the run's existing lease and revision. It is not a
+provider receipt and does not reserve a slot. The history blocks Resume for
+this conflict. A request accepted before a concurrent memory change still
+uses the existing atomic settlement checks. A previously settled Field Guide
+remains committed in either case. A fresh Dry Run prepares an independent
+run; the conflicted run keeps its original snapshot and ledger.
+
+The standalone JSON export includes the source packet, frozen memory and
+resource contract, lexicon reads, review result, attempt evidence and
+document outcomes. The original snapshot hash identifies the stored
+snapshot. Connection IDs, endpoint, credential fingerprint and ownership
+token are omitted from the export projection. Unreported usage is absent.

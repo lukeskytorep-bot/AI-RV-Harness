@@ -3,8 +3,10 @@ import { sameDreamingGuidePair } from "../../dreaming/commonGuide";
 import type { AiIdentity } from "../../aiCenter/types";
 import { prepareDreaming, startPreparedDreaming, type DreamingPreparationInput } from "../../dreaming/prepare";
 import { dreamingReviewProgress, type DreamingReviewProgress } from "../../dreaming/review";
-import { dreamingMemoryProgress, executeDreamingMemory, type DreamingMemoryProgress } from "../../dreaming/memoryExecution";
+import { executeDreamingMemory, type DreamingMemoryProgress } from "../../dreaming/memoryExecution";
 import { executeDreamingReview } from "../../dreaming/reviewExecution";
+import { approveDreamingRetry, inspectDreamingRun } from "../../dreaming/history";
+import { saveDreamingExport } from "../../exports/dreaming";
 import type { DreamingRun } from "../../dreaming/run";
 import type { DreamingSourceCount } from "../../dreaming/sources";
 import type { AppRepository } from "../../storage/repository";
@@ -19,6 +21,8 @@ interface Props {
   interfaceLanguage: "pl" | "en";
   timeoutMs: number;
 }
+
+type RunDetails = Awaited<ReturnType<typeof inspectDreamingRun>>;
 
 export function DreamingPanel({ repository, profile, viewers, initialViewerId, sessionLanguage, interfaceLanguage, timeoutMs }: Props) {
   const pl = interfaceLanguage === "pl";
@@ -35,15 +39,110 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
   const [review, setReview] = useState<DreamingReviewProgress>();
   const [memory, setMemory] = useState<DreamingMemoryProgress>();
   const [running, setRunning] = useState(false);
+  const [detail, setDetail] = useState<RunDetails>();
+  const [history, setHistory] = useState<RunDetails[]>([]);
+  const [historyError, setHistoryError] = useState(false);
+  const [historyRevision, refreshHistory] = useState(0);
+  const [retryReason, setRetryReason] = useState("");
   const reviewAbort = useRef<AbortController | null>(null);
 
   useEffect(() => () => reviewAbort.current?.abort(), []);
+  const selectedViewerId = selectedViewer?.id;
+  const openedRunId = reviewRun?.id;
+
+  useEffect(() => {
+    if (!selectedViewerId || !repository.dreaming) return;
+    const scope = { profileId: profile.id, viewerId: selectedViewerId };
+    const controller = new AbortController();
+    let request = 0;
+    let refresh: ReturnType<typeof setTimeout> | undefined;
+    const readHistory = async () => {
+      const current = ++request;
+      clearTimeout(refresh);
+      try {
+        const runs = await repository.dreaming.list(scope);
+        const rows = await Promise.all(runs.map(run => inspectDreamingRun({ repository, scope, runId: run.id }, run)));
+        if (controller.signal.aborted || current !== request) return;
+        setHistory(rows);
+        setHistoryError(false);
+        const opened = rows.find(row => row.run.id === openedRunId);
+        if (opened && !reviewAbort.current) {
+          setDetail(opened);
+          setReview(opened.review);
+          setMemory(opened.memory);
+        }
+        if (rows.some(row => row.state === "running")) refresh = setTimeout(() => void readHistory(), 3_000);
+      } catch {
+        if (!controller.signal.aborted && current === request) setHistoryError(true);
+      }
+    };
+    const onFocus = () => void readHistory();
+    void readHistory();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      controller.abort();
+      clearTimeout(refresh);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [repository, profile.id, selectedViewerId, openedRunId, historyRevision]);
+
+  function showRun(row?: RunDetails) {
+    setDetail(row);
+    setReview(row?.review);
+    setMemory(row?.memory);
+    setReviewRun(row?.run);
+    setRetryReason("");
+  }
+
+  async function loadRun(run: DreamingRun) {
+    const fresh = await repository.dreaming.get(run.scope, run.id);
+    if (!fresh) throw new Error(pl ? "Nie znaleziono przebiegu Dreaming." : "Dreaming run not found.");
+    return inspectDreamingRun({ repository, scope: fresh.scope, runId: fresh.id }, fresh);
+  }
+
+  async function savedAction(action: "open" | "cancel" | "approve" | "export", run: DreamingRun) {
+    if (busy || reviewAbort.current) return;
+    setBusy(true);
+    setError("");
+    try {
+      const execution = { repository, scope: run.scope, runId: run.id };
+      if (action === "export") {
+        await saveDreamingExport(execution, pl ? "Wybierz folder eksportu Dreaming" : "Choose Dreaming export folder");
+        return;
+      }
+      const current = await loadRun(run);
+      if (action === "approve") {
+        if (!current.retry || !detail?.retry
+          || current.run.revision !== detail.run.revision) {
+          showRun(current);
+          throw new Error(pl ? "Stan próby się zmienił. Sprawdź zapis przebiegu." : "The attempt changed. Review the saved run.");
+        }
+        await approveDreamingRetry(execution, current.retry, retryReason);
+      } else if (action === "cancel") {
+        if (!current.canCancel) {
+          showRun(current);
+          return;
+        }
+        await repository.dreaming.cancel(run.scope, run.id, current.run.revision);
+      }
+      setPreview(undefined);
+      setSaved("");
+      showRun(action === "open" ? current : await loadRun(run));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+      refreshHistory(value => value + 1);
+    }
+  }
 
   async function runReview(run: DreamingRun) {
     if (reviewAbort.current) return;
     const controller = new AbortController();
     reviewAbort.current = controller;
     setReviewRun(run);
+    setDetail(undefined);
+    setMemory(undefined);
     setRunning(true);
     setError("");
     try {
@@ -56,19 +155,15 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
       }
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
-      try {
-        const savedRun = await repository.dreaming.get(run.scope, run.id);
-        if (savedRun) {
-          const progress = dreamingReviewProgress(savedRun);
-          setReview(progress);
-          if (progress.state === "done") setMemory(await dreamingMemoryProgress({ repository, scope: run.scope, runId: run.id }));
-        }
-      } catch {
-        setError(pl ? "Nie udało się odczytać zapisanego postępu przeglądu." : "Could not reload the saved review progress.");
-      }
     } finally {
+      try {
+        showRun(await loadRun(run));
+      } catch {
+        setError(pl ? "Nie udało się odczytać zapisanego postępu." : "Could not reload the saved progress.");
+      }
       reviewAbort.current = null;
       setRunning(false);
+      refreshHistory(value => value + 1);
     }
   }
 
@@ -77,9 +172,8 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
     setPreview(undefined);
     setError("");
     setSaved("");
-    setReview(undefined);
-    setMemory(undefined);
-    setReviewRun(undefined);
+    showRun();
+    setHistory([]);
   }
 
   async function prepare(start: boolean, chosenGuide?: "pl" | "en") {
@@ -129,6 +223,21 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
     missing_review: pl ? "Brak wypowiedzi Viewera po Revealu" : "Missing post-Reveal Viewer response",
     inconsistent_review: pl ? "Niezgodny zapis wypowiedzi Viewera" : "Inconsistent Viewer review records",
   };
+  const statusLabels = {
+    running: pl ? "W toku" : "Running", paused: pl ? "Wstrzymany" : "Paused",
+    conflict: pl ? "Konflikt pamięci" : "Memory conflict", uncertain: pl ? "Niepewne wywołanie" : "Uncertain dispatch",
+    complete: pl ? "Ukończony" : "Complete", partial: pl ? "Częściowy" : "Partial",
+    failed: pl ? "Nieudany" : "Failed", cancelled: pl ? "Anulowany" : "Cancelled",
+    legacy: pl ? "Starszy przebieg" : "Legacy run", done: pl ? "Przegląd gotowy" : "Review complete",
+  };
+  const attemptLabels = {
+    finished: pl ? "Zakończona" : "Finished",
+    response_received: pl ? "Odpowiedź zapisana" : "Response saved",
+    failed: pl ? "Nieudana" : "Failed",
+    dispatch_unknown: pl ? "Niepewne wywołanie" : "Uncertain dispatch",
+    resolved_unknown: pl ? "Zatwierdzono ponowienie" : "Retry approved",
+  };
+  const visibleHistory = history.filter(row => row.run.scope.profileId === profile.id && row.run.scope.viewerId === selectedViewerId);
 
   return <section className="panel training-config dreaming-panel">
     <details>
@@ -137,8 +246,8 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
         ? "Viewer korzysta z własnych wypowiedzi po Revealu z maksymalnie 10, 20 lub 30 ukończonych sesji RV i klasycznego Training w wybranym języku. Tryb słownika określa, czy późniejszy przegląd dostanie całą treść, czy odczyty pojęć. Po przeglądzie kolejność to Field Guide i Viewer Notes. Każdy dokument może pozostać bez zmian."
         : "The Viewer uses its own post-Reveal responses from up to 10, 20 or 30 completed RV and classic Training sessions in the chosen language. Lexicon mode selects the full reference or concept reads for review. Review precedes Field Guide and Viewer Notes, and either document can stay unchanged."}</p>
       <p>{pl
-        ? "Próba na sucho sprawdza sesje, wersje pamięci i pojemność trasy. Gdy oba języki mają różne rozwinięte przewodniki, wybierz jeden. Start zapisuje przygotowany przebieg oraz wybór wspólnego przewodnika. Start uruchamia przegląd i aktualizację pamięci po poprawnym wyniku. STOP blokuje kolejne wywołania."
-        : "Dry run checks sources, memory versions and route capacity. If both languages have distinct developed guides, choose one. Start saves the prepared run and shared guide choice. Start runs the review and updates memory after a valid result. STOP prevents further calls."}</p>
+        ? "Próba na sucho sprawdza sesje, wersje pamięci i pojemność trasy. Gdy oba języki mają różne rozwinięte przewodniki, wybierz jeden. Start zapisuje wybór i uruchamia przegląd. STOP wstrzymuje pracę. W historii możesz otworzyć przebieg, wznowić go od zapisanego kroku, anulować lub wyeksportować. Anulowanie zachowuje dotychczasowe zapisy."
+        : "Dry run checks sources, memory versions and route capacity. If both languages have distinct developed guides, choose one. Start saves the choice and runs the review. STOP pauses work. In history you can open a run, resume from its saved step, cancel it or export it. Cancellation retains existing records."}</p>
     </details>
     <div className="training-grid">
       <label>Viewer<select value={selectedViewer?.id ?? ""} disabled={busy || running} onChange={event => change(() => setViewerId(event.target.value))}>
@@ -154,12 +263,58 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
       {running
         ? <button className="stop-button" onClick={() => reviewAbort.current?.abort()}>STOP</button>
         : <button className="primary-button" disabled={!preview || preview.blockers.length > 0 || busy} onClick={() => void prepare(true)}>Start</button>}
-      {!running && reviewRun && (review?.state === "ready" || memory?.state === "pending") && <button className="secondary-button" disabled={busy}
+      {!running && reviewRun && detail?.state === "paused" && <button className="secondary-button" disabled={busy}
         onClick={() => void runReview(reviewRun)}>{pl ? "Wznów" : "Resume"}</button>}
+      {!running && reviewRun && detail?.canCancel && <button className="secondary-button" disabled={busy}
+        onClick={() => void savedAction("cancel", reviewRun)}>{pl ? "Anuluj przebieg" : "Cancel run"}</button>}
     </div>
     {busy && !running && <p role="status">{pl ? "Sprawdzanie danych…" : "Checking inputs…"}</p>}
     {error && <p role="alert" className="provider-error">{error}</p>}
     {saved && <p role="status">{pl ? "Zapisano przygotowany przebieg" : "Prepared run saved"} {saved}</p>}
+    {detail && !running && <p role="status">{statusLabels[detail.state]}</p>}
+    {detail && !running && detail.run.attempts.length > 0 && <details>
+      <summary>{pl ? "Zapisane próby i zużycie" : "Recorded attempts and usage"} ({detail.run.attempts.length})</summary>
+      <ul>{detail.run.attempts.map(attempt => {
+        const outcome = attempt.outcome;
+        const receipt = outcome?.kind === "response_received" ? outcome.receipt : undefined;
+        const evidence = outcome?.kind === "failed" ? outcome.evidence : receipt?.evidence;
+        const decision = outcome?.kind === "resolved_unknown" ? outcome.decision : undefined;
+        return <li key={`${attempt.operation}:${attempt.turn}:${attempt.slot}`}>
+          {attempt.operation === "review" ? (pl ? "Przegląd" : "Review") : attempt.operation === "field_guide" ? "Field Guide" : "Viewer Notes"}
+          {" · "}{attempt.turn + 1}/{attempt.slot + 1} · {outcome ? attemptLabels[outcome.kind] : (pl ? "Zarezerwowana" : "Reserved")}
+          {" · "}{pl ? "Wejście / wyjście" : "Input / output"} {evidence?.usage?.inputTokens ?? receipt?.inputTokens ?? "—"} / {evidence?.usage?.outputTokens ?? receipt?.outputTokens ?? "—"}
+          {decision && <small> · {decision.reason}</small>}
+        </li>;
+      })}</ul>
+    </details>}
+    {detail?.retry && !running && <div>
+      <p>{pl ? "Provider mógł wykonać poprzednie żądanie. Po zatwierdzeniu Wznów może wysłać jedno dodatkowe płatne wywołanie." : "The provider may have processed the previous request. After approval, Resume may make one additional billable call."}</p>
+      <label>{pl ? "Powód zatwierdzenia" : "Reason for approval"}
+        <input value={retryReason} maxLength={2048} onChange={event => setRetryReason(event.target.value)} />
+      </label>
+      <button className="secondary-button" disabled={busy || !retryReason.trim()}
+        onClick={() => void savedAction("approve", detail.run)}>{pl ? "Zatwierdź jedną dodatkową próbę" : "Approve one additional attempt"}</button>
+    </div>}
+    {detail?.memory?.conflict && <ul aria-label={pl ? "Zmiany od przygotowania" : "Changes since preparation"}>
+      {detail.memory.conflict.changes.map(change => <li key={change.field}>
+        {{ guideId: "Field Guide", notesId: "Viewer Notes", guideCapacity: pl ? "Pojemność Field Guide" : "Field Guide capacity",
+          notesCapacity: pl ? "Pojemność Viewer Notes" : "Viewer Notes capacity" }[change.field]} · {change.expected ?? "—"} → {change.observed ?? "—"}
+      </li>)}
+    </ul>}
+    <details>
+      <summary>{pl ? "Historia Dreaming" : "Dreaming history"}</summary>
+      {historyError && <p role="alert">{pl ? "Nie udało się odczytać historii." : "Could not load Dreaming history."}</p>}
+      {!visibleHistory.length && !historyError && <p>{pl ? "Brak zapisanych przebiegów." : "No saved runs."}</p>}
+      {visibleHistory.length > 0 && <ul>{visibleHistory.map(row => <li key={row.run.id}>
+        <span>{new Date(row.run.createdAt).toLocaleString(interfaceLanguage)} · {row.run.snapshot.language.toUpperCase()} · {statusLabels[row.state]}</span>{" "}
+        <button className="secondary-button" disabled={busy || running} onClick={() => void savedAction("open", row.run)}>
+          {pl ? "Otwórz" : "Open"}
+        </button>{" "}
+        <button className="secondary-button" disabled={busy || running} onClick={() => void savedAction("export", row.run)}>
+          {pl ? "Eksportuj" : "Export"}
+        </button>
+      </li>)}</ul>}
+    </details>
     {review && <section aria-label={pl ? "Postęp przeglądu" : "Review progress"}>
       <p role="status">{pl ? "Przegląd" : "Review"} · {review.turn}/4 · {
         review.state === "done" ? (pl ? "Gotowy" : "Complete")
