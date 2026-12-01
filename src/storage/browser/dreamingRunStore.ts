@@ -1,3 +1,4 @@
+import type { DreamingGuideEvidence } from "../../dreaming/preparationContract";
 import { BrowserFieldGuideRepository } from "./fieldGuideRepository";
 import { BrowserAiCenterRepository } from "./aiCenterRepository";
 import type { AtomicDreamingMemoryStorage } from "./dreamingMemoryStorage";
@@ -83,7 +84,7 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
     return withBrowserDreamingWrites(callback, this.locks);
   }
 
-  async insert(run: DreamingRun): Promise<boolean> {
+  async insert(run: DreamingRun, evidence?: DreamingGuideEvidence): Promise<boolean> {
     return this.exclusive(async () => {
       if (this.storage.getItem(dreamingRunStorageKey(run.id)) !== null || !await this.checkSources(run)) return false;
       const prepared = run.snapshot.preparation;
@@ -103,6 +104,15 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
         const activeGuide = language === "pl" ? pl : en;
         const guideVersion = activeGuide?.activeVersion;
         const notesVersion = notes?.activeVersion;
+        if (prepared.memory.guideHashes) {
+          const pair = { pl: pl?.activeVersion, en: en?.activeVersion };
+          for (const language of ["pl", "en"] as const) {
+            if (!evidence || (pair[language]?.contentSha256 ?? null) !== prepared.memory.guideHashes[language]
+              || pair[language]?.content !== evidence[language]?.content) {
+              throw new Error("Dreaming Field Guide pair changed. Refresh Dry Run.");
+            }
+          }
+        }
         if ((pl?.settings.activeVersionId ?? null) !== prepared.memory.guideBases.pl
           || (en?.settings.activeVersionId ?? null) !== prepared.memory.guideBases.en
           || (activeGuide?.settings.capacityTokens ?? 2048) !== prepared.memory.fieldGuide.capacityTokens

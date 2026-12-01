@@ -352,7 +352,14 @@ function sqliteMemory() {
     const io = sqliteIo(db);
     return new DreamingRuns(new SqliteDreamingRunStore(io), Date.now, new SqliteDreamingMemoryStore(io));
   };
-  return { source, open, increaseNotesCapacity: async () => {
+  return { source, open, insertUnselectedGuide: async (content: string, hash: string) => {
+    source.exec("INSERT INTO field_guide_settings (ai_identity_id, language, updated_at) VALUES ('v', 'pl', 't')");
+    source.prepare(`INSERT INTO field_guide_versions (id, ai_identity_id, language, version_number, content, content_sha256,
+      estimated_tokens, estimator_version, capacity_tokens_at_creation, source_snapshot_json, created_at)
+      VALUES ('pl-guide', 'v', 'pl', 1, ?, ?, 1, 'conservative-char-v1', 2048, '{}', 't')`).run(content, hash);
+    source.exec("UPDATE field_guide_settings SET active_version_id = 'pl-guide' WHERE language = 'pl'");
+    return "pl-guide";
+  }, increaseNotesCapacity: async () => {
     source.exec("INSERT INTO ai_note_settings (ai_identity_id, capacity_tokens, updated_at) VALUES ('v', 2048, 't') ON CONFLICT(ai_identity_id) DO UPDATE SET capacity_tokens = 2048");
   } };
 }
@@ -368,6 +375,9 @@ function browserMemory() {
   };
   return {
     ...fixture, open,
+    insertUnselectedGuide: async (content: string, hash: string) => (await new BrowserFieldGuideRepository({ storage: atomic.storage })
+      .createFieldGuideVersion({ aiIdentityId: "v", language: "pl", content, contentSha256: hash, estimatedTokens: 1,
+        activationSource: "initial_version", sourceSnapshot: { schemaVersion: 1, sourceKind: "factory-baseline", profileId: "p", capturedAt: "t" } })).id,
     increaseNotesCapacity: async () => {
       const repository = new BrowserAiCenterRepository({ storage: atomic.storage });
       await repository.getViewerNoteBundle("v");
@@ -412,6 +422,26 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     expect(await open().commonGuideLanguage({ ...scope, profileId: "other" })).toBeNull();
     await expect(open().create(scope, "competing", { ...snapshot, fieldGuideLanguage: "pl" })).rejects.toThrow();
     expect(await open().get(scope, "competing")).toBeNull();
+  });
+
+  it.each([false, true])("checks actual unselected Guide text at insert (different hash: %s)", async differentHash => {
+    const { open, insertUnselectedGuide } = setup();
+    const actualText = "text at commit";
+    const preflightText = "text inspected by operator";
+    const preflightHash = await sha256Text(preflightText);
+    const actualHash = await sha256Text(actualText);
+    const versionId = await insertUnselectedGuide(actualText, differentHash ? actualHash : preflightHash);
+    const snapshot = await preparedSnapshot();
+    snapshot.preparation!.memory.guideBases.pl = versionId;
+    snapshot.preparation!.memory.guideHashes = { pl: preflightHash, en: null };
+    await expect(open().create(scope, "stale", snapshot, { pl: { id: versionId, content: preflightText }, en: null }))
+      .rejects.toThrow();
+    expect(await open().get(scope, "stale")).toBeNull();
+    expect(await open().commonGuideLanguage(scope)).toBeNull();
+    if (differentHash) {
+      snapshot.preparation!.memory.guideHashes.pl = actualHash;
+      expect((await open().create(scope, "fresh", snapshot, { pl: { id: versionId, content: actualText }, en: null })).id).toBe("fresh");
+    }
   });
 
   it("records a conflict when capacity changes after the prepared run was saved", async () => {

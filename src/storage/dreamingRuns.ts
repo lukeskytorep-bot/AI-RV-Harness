@@ -1,3 +1,5 @@
+import type { DreamingGuideEvidence } from "../dreaming/preparationContract";
+import { dreamingReviewProgress } from "../dreaming/review";
 import { planDreamingSettlement, type DreamingMemoryStage, type DreamingMemoryStore, type DreamingSettlementMode } from "./dreamingSettlement";
 import { sha256Text } from "../application/sha256";
 import {
@@ -65,7 +67,7 @@ export class DreamingRuns {
     return run;
   }
 
-  async create(scope: DreamingScope, id: string, snapshot: DreamingSnapshot): Promise<DreamingRun> {
+  async create(scope: DreamingScope, id: string, snapshot: DreamingSnapshot, guideEvidence?: DreamingGuideEvidence): Promise<DreamingRun> {
     if (!id || !scope.profileId || !scope.viewerId) throw new Error("Dreaming run and Viewer IDs are required.");
     scope = { profileId: scope.profileId, viewerId: scope.viewerId };
     // Project fields explicitly so runtime extras cannot become part of the frozen input.
@@ -85,6 +87,15 @@ export class DreamingRuns {
       const frozen = snapshot.preparation;
       const documents = [frozen.memory.fieldGuide, frozen.memory.viewerNotes, frozen.lexicon];
       const hashed = [...documents.map(document => ({ text: document.content, sha256: document.sha256 })), ...snapshot.sources];
+      if (frozen.memory.guideHashes) {
+        for (const language of ["pl", "en"] as const) {
+          const proof = guideEvidence?.[language];
+          if (!guideEvidence || (proof?.id ?? null) !== frozen.memory.guideBases[language]
+            || (proof ? await sha256Text(proof.content) : null) !== frozen.memory.guideHashes[language]) {
+            throw new Error("Dreaming Field Guide pair failed its integrity check.");
+          }
+        }
+      }
       if (frozen.route.credentialFingerprint.length === 0
         || frozen.memory.fieldGuide.versionId !== snapshot.fieldGuideVersionId
         || frozen.memory.viewerNotes.versionId !== snapshot.viewerNotesVersionId
@@ -98,7 +109,7 @@ export class DreamingRuns {
       createdAt: new Date(this.clock()).toISOString(), revision: 0, ownerEpoch: 0,
       owner: null, expiresAt: 0, phase: "paused", attempts: [],
     };
-    if (!await this.store.insert(run)) throw new Error("Dreaming run already exists or its sources are unavailable.");
+    if (!await this.store.insert(run, guideEvidence)) throw new Error("Dreaming run already exists or its sources are unavailable.");
     return run;
   }
 
@@ -195,6 +206,13 @@ export class DreamingRuns {
       }
       if (key.operation !== "review" && run.memorySettlements?.[key.operation]) {
         throw new Error("Dreaming memory stage is already settled.");
+      }
+      if (run.snapshot.preparation?.resources?.reviewProtocol === 1) {
+        const review = dreamingReviewProgress(run);
+        if (key.operation === "review" ? review.state !== "ready" || review.unvalidated
+          || key.turn !== review.turn || key.slot !== review.slot : review.state !== "done") {
+          throw new Error("Dreaming reservation is outside the frozen review sequence.");
+        }
       }
       const attempts = run.attempts.filter(attempt => sameDreamingTurn(attempt, key));
       if (key.slot !== attempts.length || attempts.some(attempt => !mayRetryDreamingAttempt(attempt.outcome))) {

@@ -1,0 +1,239 @@
+import { describe, expect, it, vi } from "vitest";
+import { fieldPerceptionLexicon } from "../aiCenter/fieldLexicon";
+import type { AiIdentity } from "../aiCenter/types";
+import { sha256Text } from "../application/sha256";
+import { streamingTransportMode } from "../providers/capacityPreflight";
+import { discoverOpenRouterModelEndpoints } from "../providers/native";
+import { resolveGenerationSettings } from "../providers/capabilities";
+import { resolveProviderTimeoutPolicy } from "../providers/streamingPolicy";
+import type { ProviderChatAttempt } from "../providers/requestExecutor";
+import type { ProviderConfig, ProviderModel } from "../providers/types";
+import { DreamingRuns } from "../storage/dreamingRuns";
+import type { AppRepository } from "../storage/repository";
+import { indexDreamingLexicon, readDreamingLexicon } from "./lexicon";
+import { buildDreamingReviewMessages, dreamingReviewProgress } from "./review";
+import { executeDreamingReview } from "./reviewExecution";
+import type { DreamingRun, DreamingSnapshot } from "./run";
+import { classifyDreamingSourceHistory } from "./sourceHistory";
+
+const scope = { profileId: "profile", viewerId: "viewer" };
+const defaultConfig = {
+  id: "provider", provider: "openai", credentialId: "credential", credentialFingerprint: "fingerprint", enabled: true,
+} as ProviderConfig;
+const defaultIdentity = {
+  id: "viewer", profileId: "profile", role: "viewer", routeStatus: "available", provider: defaultConfig.provider,
+  providerConfigId: defaultConfig.id, credentialFingerprint: defaultConfig.credentialFingerprint, modelId: "model", modelRoute: "openai:model",
+} as AiIdentity;
+
+vi.mock("../providers/native", async importOriginal => ({
+  ...await importOriginal<typeof import("../providers/native")>(),
+  discoverOpenRouterModelEndpoints: vi.fn(),
+}));
+
+async function fixture({ mode = "concepts", batches = [["s1"]], provider = "openai" }: {
+  mode?: "full" | "concepts"; batches?: string[][]; provider?: "openai" | "openrouter";
+} = {}) {
+  const config = { ...defaultConfig, provider };
+  const identity = { ...defaultIdentity, provider, modelRoute: `${provider}:model` };
+  const capabilities: ProviderModel["capabilities"] = {
+    source: "provider", contextTokens: 200_000, maxOutputTokens: 60_000, inputModalities: ["text"],
+    outputModalities: ["text"], supportsVision: false, supportsStreaming: false,
+    reasoning: { supported: false, efforts: [], confidence: "unknown" }, temperature: { supported: false, confidence: "unknown" },
+    supportedParameters: ["max_tokens"], capturedAt: "t",
+  };
+  const model = { provider: config.provider, providerConfigId: config.id, modelId: identity.modelId, route: identity.modelRoute,
+    capabilities } as ProviderModel;
+  const guide = { versionId: null, content: "exact field guide", sha256: await sha256Text("exact field guide"), capacityTokens: 2048 } as const;
+  const notes = { versionId: null, content: "exact notes", sha256: await sha256Text("exact notes"), capacityTokens: 1024 } as const;
+  const snapshot: DreamingSnapshot = {
+    version: 1, language: "en", modelRoute: model.route, fieldGuideLanguage: "en", fieldGuideVersionId: null, viewerNotesVersionId: null,
+    sources: await Promise.all(batches.flat().map(async sessionId => ({ sessionId, eventId: `${sessionId}-event`, text: `review of ${sessionId}`,
+      sha256: await sha256Text(`review of ${sessionId}`) }))),
+    preparation: {
+      version: 1, route: { provider: config.provider, providerConfigId: config.id, modelId: model.modelId, credentialId: config.credentialId,
+        credentialFingerprint: "fingerprint", normalizedBaseUrl: null, capabilities: structuredClone(capabilities), streamingMode: streamingTransportMode(config),
+        customOutputTokenField: null },
+      memory: { fieldGuide: guide, viewerNotes: notes, guideBases: { pl: null, en: null } },
+      lexicon: { ...fieldPerceptionLexicon("en"), mode },
+      resources: { reviewProtocol: 1, lexiconIndexVersion: 1, timeoutMs: 120_000, fullSessionRead: false,
+        maxReviewTurns: 4, maxDispatches: 12, maxReviewResultTokens: 2048, slotsPerOperation: 2, sourceBatches: batches,
+        controllerInstruction: "Review → Field Guide → Viewer Notes. Review budgets 32768/49152.",
+        budgets: ([0, 1] as const).map(slot => {
+          const maxOutputTokens = slot === 0 ? 32768 : 49152;
+          return { operation: "review", slot, requestedOutputTokens: maxOutputTokens, effectiveOutputTokens: maxOutputTokens,
+            inputTokens: 100_000, requiredContext: 150_000, verified: true, settings: resolveGenerationSettings(capabilities, { maxOutputTokens }),
+            timeout: resolveProviderTimeoutPolicy("analytical", 120_000), ...(provider === "openrouter" ? { routing: { only: ["frozen"] } } : {}) };
+        }),
+      },
+    },
+  };
+  let saved: DreamingRun;
+  const store = new DreamingRuns({
+    get: async () => structuredClone(saved), listIds: async () => [saved.id],
+    insert: async run => { saved = structuredClone(run); return true; },
+    replace: async (run, revision) => {
+      if (saved.revision !== revision) return false;
+      saved = structuredClone(run);
+      return true;
+    },
+  });
+  const repository = {
+    dreaming: store,
+    listProfiles: async () => [{ id: scope.profileId }],
+    listProviderConfigs: async () => [config],
+    listProviderModels: async () => [model],
+    listAiIdentities: async () => [identity],
+  } as unknown as AppRepository;
+  await store.create(scope, "run", snapshot);
+  return { repository, store, model, snapshot, load: async () => (await store.get(scope, "run"))!,
+    review: (attempt: ProviderChatAttempt, signal?: AbortSignal) =>
+      executeDreamingReview({ repository, scope, runId: "run", attempt, signal }) };
+}
+
+const read = (...ids: string[]) => JSON.stringify({ version: 1, action: "READ", ids });
+const done = (...sourceIds: string[]) => JSON.stringify({ version: 1, action: "DONE", summary: "A cautious hypothesis.", sourceIds });
+const response = (content: string, finishReason = "stop") => ({
+  content, finishReason, usage: {}, responseEvidence: { version: 1 as const, transportOutcome: "response_finished" as const, boundary: "body_read" as const },
+});
+
+describe("DREAM-3 review", () => {
+  it.each(["en", "pl"] as const)("indexes exactly the canonical %s text and can read each fragment within one result", language => {
+    const resource = fieldPerceptionLexicon(language);
+    const index = indexDreamingLexicon({ ...resource, mode: "concepts" }, language);
+    expect(index.length).toBeGreaterThan(15);
+    expect(index.map(item => item.text).join("")).toBe(resource.content);
+    for (const fragment of index) {
+      expect(readDreamingLexicon(index, [fragment.id], new Set())).toEqual([{ id: fragment.id, status: "read" }]);
+    }
+    const known = new Set([index[0].id]);
+    expect(readDreamingLexicon(index, [index[0].id, "invalid"], known)).toEqual([
+      { id: index[0].id, status: "already_read" }, { id: "invalid", status: "unknown_id" },
+    ]);
+  });
+
+  it("uses a single full dictionary or only explicitly read concepts", async () => {
+    const full = await fixture({ mode: "full" });
+    const direct = vi.fn<ProviderChatAttempt>().mockResolvedValue(response(done("s1")));
+    expect((await full.review(direct)).state).toBe("done");
+    const payload = direct.mock.calls[0][0].messages[1].content;
+    const parsed = JSON.parse(payload.split("INPUT DATA (JSON):\n")[1]);
+    expect(parsed.lexicon).toBe(full.snapshot.preparation?.lexicon.content);
+    expect(parsed.lexiconCatalog).toBeUndefined();
+
+    const concepts = await fixture();
+    const chat = vi.fn<ProviderChatAttempt>().mockResolvedValueOnce(response(read("lex-1", "unknown")))
+      .mockResolvedValueOnce(response(read("lex-1"))).mockResolvedValueOnce(response(done("s1")));
+    const out = await concepts.review(chat);
+    expect(out).toMatchObject({ state: "done", turn: 3, reads: [{ noProgress: false }, { noProgress: true }] });
+    const inputData = (index: number) => JSON.parse(chat.mock.calls[index][0].messages[1].content.split("INPUT DATA (JSON):\n")[1]);
+    expect(inputData(0).lexiconFragments).toEqual([]);
+    expect(inputData(2).lexiconFragments).toHaveLength(1);
+    expect(inputData(2).readResults[0].results).toContainEqual({ id: "unknown", status: "unknown_id" });
+    expect(chat).toHaveBeenCalledTimes(3);
+    await concepts.review(chat);
+    expect(chat).toHaveBeenCalledTimes(3);
+  });
+
+  it("covers three distinct batches and synthesizes without resending the full sources", async () => {
+    const harness = await fixture({ batches: [["s1"], ["s2"], ["s3"]] });
+    const chat = vi.fn<ProviderChatAttempt>()
+      .mockResolvedValueOnce(response(done("s1"))).mockResolvedValueOnce(response(done("s2")))
+      .mockResolvedValueOnce(response(done("s3"))).mockResolvedValueOnce(response(done("s1", "s2", "s3")));
+    const out = await harness.review(chat);
+    expect(out).toMatchObject({ state: "done", turn: 4, result: { sourceIds: ["s1", "s2", "s3"] } });
+    const inputData = chat.mock.calls.map(([request]) => JSON.parse(request.messages[1].content.split("INPUT DATA (JSON):\n")[1]));
+    expect(inputData.map(data => data.postReveal.map((item: { sessionId: string }) => item.sessionId))).toEqual([["s1"], ["s2"], ["s3"], []]);
+    expect(inputData[3].batchResults).toHaveLength(3);
+    expect(chat.mock.calls[3][0].messages[1].content).toContain("DONE is required this turn");
+  });
+
+  it("rejects foreign citations and shares exactly two slots across JSON repair and output-limit failure", async () => {
+    const harness = await fixture();
+    const chat = vi.fn<ProviderChatAttempt>().mockResolvedValueOnce(response(done("different")))
+      .mockResolvedValueOnce(response(done("s1"), "length"));
+    expect((await harness.review(chat)).state).toBe("failed");
+    expect(chat.mock.calls.map(([request]) => request.settings.effective.maxOutputTokens)).toEqual([32768, 49152]);
+    expect((await harness.load()).attempts).toMatchObject([
+      { slot: 0, outcome: { kind: "response_received", validation: { kind: "rejected" } } },
+      { slot: 1, outcome: { kind: "failed", reason: "output_limit" } },
+    ]);
+  });
+
+  it("resumes a stored receipt with no second call and proves history through saved receipts", async () => {
+    const harness = await fixture();
+    const lease = await harness.store.claim(scope, "run", "original");
+    const key = { operation: "review", turn: 0, slot: 0 } as const;
+    await harness.store.reserve(scope, "run", lease, key, "a".repeat(64));
+    await harness.store.recordResponse(scope, "run", lease, key, { text: done("s1"), contractSha256: "a".repeat(64) });
+    await harness.store.stop(scope, "run", lease);
+    const chat = vi.fn<ProviderChatAttempt>();
+    expect((await harness.review(chat)).state).toBe("done");
+    expect(chat).not.toHaveBeenCalled();
+    const previous = await harness.load();
+    const [old] = previous.snapshot.sources;
+    await expect(classifyDreamingSourceHistory([old, { ...old, eventId: "different" }], [previous]))
+      .resolves.toEqual({ "s1-event": "repeated", different: "new" });
+    await expect(classifyDreamingSourceHistory([{ ...old, text: "new revision", sha256: await sha256Text("new revision") }], [previous]))
+      .resolves.toEqual({ "s1-event": "changed" });
+  });
+
+  it("blocks context drift and lease competition before spending a slot", async () => {
+    const harness = await fixture();
+    const chat = vi.fn<ProviderChatAttempt>();
+    harness.model.capabilities.contextTokens = 33_000;
+    await expect(harness.review(chat)).rejects.toThrow("no longer fits");
+    expect((await harness.load()).attempts).toHaveLength(0);
+    expect(chat).not.toHaveBeenCalled();
+    const lease = await harness.store.claim(scope, "run", "other-owner");
+    await expect(harness.review(chat)).rejects.toThrow("unavailable");
+    await harness.store.stop(scope, "run", lease);
+  });
+
+  it("does not reserve generation in Browser without a transport", async () => {
+    const harness = await fixture();
+    await expect(executeDreamingReview({ repository: harness.repository, scope, runId: "run" }))
+      .rejects.toThrow("requires the desktop app");
+    expect((await harness.load()).attempts).toHaveLength(0);
+  });
+
+  it("uses fresh OpenRouter data and never replaces an unavailable frozen route", async () => {
+    const harness = await fixture({ provider: "openrouter" });
+    const discovery = vi.mocked(discoverOpenRouterModelEndpoints);
+    const endpoint = (tag: string) => ({ tag, context_length: 210_000, max_completion_tokens: 65_536 });
+    discovery.mockResolvedValueOnce({ data: { endpoints: [endpoint("other")] } });
+    const transport = vi.fn<ProviderChatAttempt>().mockResolvedValue(response(done("s1")));
+    await expect(harness.review(transport)).rejects.toThrow("no longer fits");
+    expect((await harness.load()).attempts).toHaveLength(0);
+    expect(transport).not.toHaveBeenCalled();
+
+    discovery.mockResolvedValueOnce({ data: { endpoints: [endpoint("frozen"), endpoint("other")] } });
+    expect((await harness.review(transport)).state).toBe("done");
+    expect(transport.mock.calls[0][0].providerRouting?.only).toEqual(["frozen"]);
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it("STOP releases a run with uncertain dispatch without automatic repeat", async () => {
+    const harness = await fixture();
+    const controller = new AbortController();
+    const chat = vi.fn<ProviderChatAttempt>().mockImplementation(async () => {
+      controller.abort();
+      throw controller.signal.reason;
+    });
+    await expect(harness.review(chat, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    const reopened = await harness.load();
+    expect(reopened.phase).toBe("paused");
+    expect(dreamingReviewProgress(reopened).state).toBe("uncertain");
+    await expect(harness.review(chat)).resolves.toMatchObject({ state: "uncertain" });
+    expect(chat).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires DONE on the final turn and stops after four attempts to progress", async () => {
+    const harness = await fixture();
+    const chat = vi.fn<ProviderChatAttempt>().mockResolvedValue(response(read("lex-1")));
+    const progress = await harness.review(chat);
+    expect(progress.state).toBe("failed");
+    expect(progress.reads.map(item => item.noProgress)).toEqual([false, true, true]);
+    expect(chat).toHaveBeenCalledTimes(5);
+    expect(buildDreamingReviewMessages(await harness.load(), progress)[1].content).toContain("DONE is required");
+  });
+});

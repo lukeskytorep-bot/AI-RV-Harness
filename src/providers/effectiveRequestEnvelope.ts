@@ -244,6 +244,7 @@ export async function resolveEffectiveRequestEnvelope(input: {
   providerRouting?: OpenRouterProviderRouting;
   endpointDiscovery?: OpenRouterEndpointDiscovery;
   capacityProtectedRouting?: boolean;
+  requireVerifiedRouting?: boolean;
   streamWorkflowContext?: StreamWorkflowContext;
 }): Promise<EffectiveDispatchDecision> {
   const inputEstimate = estimateProviderInputTokens(input.messages);
@@ -293,6 +294,10 @@ export async function resolveEffectiveRequestEnvelope(input: {
     unknownProviderRoutes = reconciled.unknownProviderRoutes;
     certainty = reconciled.routeCertainty;
     localStopMessage = reconciled.localStopMessage;
+    if (input.requireVerifiedRouting && decision.endpoints.some(endpoint =>
+      endpoint.capacityState !== "PROVEN_FIT" && endpointAllowedByFinalRouting(endpoint, providerRouting))) {
+      localStopMessage = "Provider routing includes a route with unverified capacity.";
+    }
   }
 
   const streamPresentation = resolveStreamPresentation({

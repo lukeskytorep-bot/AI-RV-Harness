@@ -15,6 +15,8 @@ export async function preflightProviderCapacity(input: {
   credentialScope: string;
   endpointScope: string;
   discover?: OpenRouterEndpointDiscovery;
+  existingRouting?: OpenRouterProviderRouting;
+  requireFreshDiscovery?: boolean;
 }) {
   const { config, model, inputTokens, settings, requestedOutputTokens } = input;
   const envelope = createOpenRouterCapacityEnvelope({ estimatedInputTokens: inputTokens, settings });
@@ -30,12 +32,15 @@ export async function preflightProviderCapacity(input: {
     const result = await resolveOpenRouterRoutingDecision({
       providerConfigId: config.id, modelId: model.modelId, credentialScope: input.credentialScope,
       endpointScope: input.endpointScope, forceCapacityProtection: true, envelope, discover: input.discover,
+      existingRouting: input.existingRouting, requireFreshDiscovery: input.requireFreshDiscovery,
     });
     const selectors = result.mode === "normal"
-      ? result.endpoints.flatMap(endpoint => endpoint.routeTag ? [endpoint.routeTag] : [])
+      ? result.providerRouting?.only ?? result.endpoints.flatMap(endpoint => endpoint.routeTag ? [endpoint.routeTag] : [])
       : result.mode === "verified_fit" ? result.providerRouting?.only ?? [] : [];
-    const only = [...new Set(selectors)].filter(selector => result.endpoints.every(endpoint =>
-      !endpoint.routeTag || !openRouterProviderSlugMatches(selector, endpoint.routeTag) || endpoint.capacityState === "PROVEN_FIT"));
+    const only = [...new Set(selectors)].filter(selector => {
+      const covered = result.endpoints.filter(endpoint => endpoint.routeTag && openRouterProviderSlugMatches(selector, endpoint.routeTag));
+      return covered.length > 0 && covered.every(endpoint => endpoint.capacityState === "PROVEN_FIT");
+    });
     routing = { ...result.providerRouting, only, allowFallbacks: true };
     verified = only.length > 0;
   }

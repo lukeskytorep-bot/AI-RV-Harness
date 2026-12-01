@@ -222,3 +222,53 @@ actual assembled request before spending an attempt.
 The full standalone Dreaming export, native desktop backup/restore acceptance,
 and run execution remain open. The SQLite backup regression exercises the
 settled run, both memory versions, and removal of the source-linked records.
+
+## DREAM-2 audit follow-up
+
+When a newly prepared session uses a shared Field Guide in another language,
+its snapshot binds the session and document languages. Training uses the
+session language for the evidence and lexicon, instructs the model to write
+the replacement in the document language, and keeps version lookup and
+commit in that document's namespace. Resume uses that frozen binding.
+Same-language packets retain their original format and hash inputs.
+Research retains its existing read-only Field Guide selection and locks.
+
+The comparison stays in Dreaming. Both originals are visible together at
+desktop width, and stack at narrow widths. Start revalidates the IDs and
+content hashes for both versions. After a conflict, Dry Run presents a
+fresh comparison whenever the current pair still requires an explicit choice.
+
+## DREAM-3 review
+
+Start creates a run and executes the review on that run. Dry Run and opening
+the tab perform zero generation dispatches. Review progress is derived from
+durable receipts. A receipt awaiting validation is validated after reloading.
+An uncertain dispatch stops the review until the operator can resolve it.
+The active review view provides STOP and can continue a known resumable state.
+Full run history and the uncertainty resolution UI belong to DREAM-5.
+
+The review protocol is versioned. READ returns exact fragments of the frozen
+PL or EN lexicon, indexed by its ID, language, version and hash. One READ turn
+can request eight distinct IDs and return up to 4096 estimated tokens of new
+fragment text. The next request includes explicit outcomes and the cumulative
+distinct fragments. The full mode includes the exact lexicon once per request.
+The controller requires DONE on the final available turn, validates the
+required session IDs against the active batch, and reserves a synthesis turn
+when there are multiple batches. The final review result is ready for DREAM-4.
+
+Source history compares the current event ID and content hash with the most
+recent prior run containing a response receipt for the batch that supplied that
+event. An earlier preparation alone supplies no review evidence. Repeated and
+changed sources stay in the selected scope and are shown in Dry Run and the
+review payload. Before each dispatch, the controller revalidates the frozen
+Viewer binding and quoted payload capacity. OpenRouter uses fresh discovery and
+restricts selection to endpoints in the frozen, verified allowlist. The shared
+executor runs at most one physical generation per durable slot, with explicit
+output allowances of 32768 and 49152. A lost lease blocks future dispatches.
+Field Guide and Viewer Notes update execution remains the next stage.
+
+For new preparations, the SHA-256 of each active language guide is verified.
+The selected and unselected guide IDs and hashes are frozen. Exact texts used
+for this check are also compared atomically with the database records at
+creation. The unselected full text is transient and is absent from the Dreaming
+snapshot. Existing preparations retain their historical insertion contract.

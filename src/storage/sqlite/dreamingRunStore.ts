@@ -1,3 +1,4 @@
+import type { DreamingGuideEvidence } from "../../dreaming/preparationContract";
 import type { DreamingRun, DreamingScope } from "../../dreaming/run";
 import type { DreamingRunStore } from "../contracts/dreamingRepository";
 import type { DatabaseWriteResult } from "../databaseNative";
@@ -50,10 +51,10 @@ export class SqliteDreamingRunStore implements DreamingRunStore {
     };
   }
 
-  async insert(run: DreamingRun): Promise<boolean> {
+  async insert(run: DreamingRun, evidence?: DreamingGuideEvidence): Promise<boolean> {
     const result = await this.io.write(
-      "INSERT INTO dreaming_runs (id, profile_id, viewer_id, revision, snapshot_json, snapshot_sha256, created_at, progress_json) VALUES ($1,$2,$3,0,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING",
-      [run.id, run.scope.profileId, run.scope.viewerId, JSON.stringify(run.snapshot), run.snapshotSha256, run.createdAt, progressJson(run)],
+      "INSERT INTO dreaming_runs (id, profile_id, viewer_id, revision, snapshot_json, snapshot_sha256, created_at, progress_json) SELECT $1,$2,$3,0,$4,$5,$6,$7 WHERE json_type($4, '$.preparation.memory.guideHashes') IS NULL OR (json_type($8) = 'object' AND NOT EXISTS (SELECT 1 FROM json_each($4, '$.preparation.memory.guideHashes') proof LEFT JOIN field_guide_settings settings ON settings.ai_identity_id = $3 AND settings.language = proof.key LEFT JOIN field_guide_versions version ON version.id = settings.active_version_id WHERE settings.active_version_id IS NOT json_extract($8, '$.' || proof.key || '.id') OR version.content_sha256 IS NOT proof.value OR version.content IS NOT json_extract($8, '$.' || proof.key || '.content'))) ON CONFLICT(id) DO NOTHING",
+      [run.id, run.scope.profileId, run.scope.viewerId, JSON.stringify(run.snapshot), run.snapshotSha256, run.createdAt, progressJson(run), JSON.stringify(evidence ?? null)],
     );
     return result.rowsAffected === 1;
   }

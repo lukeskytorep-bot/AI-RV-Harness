@@ -1,6 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { sameDreamingGuidePair } from "../../dreaming/commonGuide";
 import type { AiIdentity } from "../../aiCenter/types";
 import { prepareDreaming, startPreparedDreaming, type DreamingPreparationInput } from "../../dreaming/prepare";
+import { dreamingReviewProgress, type DreamingReviewProgress } from "../../dreaming/review";
+import { executeDreamingReview } from "../../dreaming/reviewExecution";
+import type { DreamingRun } from "../../dreaming/run";
 import type { DreamingSourceCount } from "../../dreaming/sources";
 import type { AppRepository } from "../../storage/repository";
 import type { Profile } from "../../types";
@@ -22,22 +26,53 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
   const [language, setLanguage] = useState(sessionLanguage);
   const [count, setCount] = useState<DreamingSourceCount>(10);
   const [mode, setMode] = useState<"full" | "concepts">("full");
-  const [guide, setGuide] = useState<"pl" | "en">();
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof prepareDreaming>>>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
+  const [reviewRun, setReviewRun] = useState<DreamingRun>();
+  const [review, setReview] = useState<DreamingReviewProgress>();
+  const [running, setRunning] = useState(false);
+  const reviewAbort = useRef<AbortController | null>(null);
+
+  useEffect(() => () => reviewAbort.current?.abort(), []);
+
+  async function runReview(run: DreamingRun) {
+    if (reviewAbort.current) return;
+    const controller = new AbortController();
+    reviewAbort.current = controller;
+    setReviewRun(run);
+    setRunning(true);
+    setError("");
+    try {
+      setReview(await executeDreamingReview({
+        repository, scope: run.scope, runId: run.id, signal: controller.signal, onProgress: setReview,
+      }));
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
+      try {
+        const savedRun = await repository.dreaming.get(run.scope, run.id);
+        if (savedRun) setReview(dreamingReviewProgress(savedRun));
+      } catch {
+        setError(pl ? "Nie udało się odczytać zapisanego postępu przeglądu." : "Could not reload the saved review progress.");
+      }
+    } finally {
+      reviewAbort.current = null;
+      setRunning(false);
+    }
+  }
 
   function change(update: () => void) {
     update();
-    setGuide(undefined);
     setPreview(undefined);
     setError("");
     setSaved("");
+    setReview(undefined);
+    setReviewRun(undefined);
   }
 
-  async function prepare(start: boolean, chosenGuide = guide) {
-    if (!selectedViewer || busy) return;
+  async function prepare(start: boolean, chosenGuide?: "pl" | "en") {
+    if (!selectedViewer || busy || reviewAbort.current) return;
     setBusy(true);
     setError("");
     setSaved("");
@@ -47,15 +82,16 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
     };
     try {
       if (start && preview) {
-        const run = await startPreparedDreaming(input, preview);
+        const run = await startPreparedDreaming({ ...input, chosenGuide: preview.choice.language }, preview);
         setSaved(run.id);
         setPreview(undefined);
+        if (run.snapshot?.preparation?.resources?.reviewProtocol === 1) {
+          setReview(dreamingReviewProgress(run));
+          await runReview(run);
+        }
       } else {
         const next = await prepareDreaming(input);
-        if (chosenGuide && preview?.choice.needsChoice
-          && (["pl", "en"] as const).some(language =>
-            next.guides[language]?.id !== preview.guides[language]?.id)) {
-          setGuide(undefined);
+        if (chosenGuide && (!preview?.choice.needsChoice || !sameDreamingGuidePair(preview.guides, next.guides))) {
           setPreview(await prepareDreaming({ ...input, chosenGuide: undefined }));
           return;
         }
@@ -90,28 +126,56 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
         ? "Viewer korzysta z własnych wypowiedzi po Revealu z maksymalnie 10, 20 lub 30 ukończonych sesji RV i klasycznego Training w wybranym języku. Tryb słownika określa, czy późniejszy przegląd dostanie całą treść, czy odczyty pojęć. Po przeglądzie kolejność to Field Guide i Viewer Notes. Każdy dokument może pozostać bez zmian."
         : "The Viewer uses its own post-Reveal responses from up to 10, 20 or 30 completed RV and classic Training sessions in the chosen language. Lexicon mode selects the full reference or concept reads for review. Review precedes Field Guide and Viewer Notes, and either document can stay unchanged."}</p>
       <p>{pl
-        ? "Próba na sucho sprawdza sesje, wersje pamięci i pojemność trasy. Gdy oba języki mają różne rozwinięte przewodniki, wybierz jeden. Start zapisuje przygotowany przebieg oraz wybór wspólnego przewodnika. W tym etapie Start nie wywołuje modelu."
-        : "Dry run checks sources, memory versions and route capacity. If both languages have distinct developed guides, choose one. Start saves the prepared run and shared guide choice. At this stage Start makes zero generation calls."}</p>
+        ? "Próba na sucho sprawdza sesje, wersje pamięci i pojemność trasy. Gdy oba języki mają różne rozwinięte przewodniki, wybierz jeden. Start zapisuje przygotowany przebieg oraz wybór wspólnego przewodnika. Start uruchamia przegląd. STOP przerywa kolejne wywołania."
+        : "Dry run checks sources, memory versions and route capacity. If both languages have distinct developed guides, choose one. Start saves the prepared run and shared guide choice. Start runs the review. STOP prevents further calls."}</p>
     </details>
     <div className="training-grid">
-      <label>Viewer<select value={selectedViewer?.id ?? ""} disabled={busy} onChange={event => change(() => setViewerId(event.target.value))}>
+      <label>Viewer<select value={selectedViewer?.id ?? ""} disabled={busy || running} onChange={event => change(() => setViewerId(event.target.value))}>
         <option value="" disabled>{pl ? "Wybierz Viewera" : "Select Viewer"}</option>
         {viewers.map(viewer => <option key={viewer.id} value={viewer.id}>{viewer.modelDisplayName} · {viewer.credentialDisplay}</option>)}
       </select></label>
-      <label>{pl ? "Język sesji" : "Session language"}<select value={language} disabled={busy} onChange={event => change(() => setLanguage(event.target.value as "pl" | "en"))}><option value="pl">Polski</option><option value="en">English</option></select></label>
-      <label>{pl ? "Liczba sesji" : "Sessions"}<select value={count} disabled={busy} onChange={event => change(() => setCount(Number(event.target.value) as DreamingSourceCount))}>{[10, 20, 30].map(value => <option key={value}>{value}</option>)}</select></label>
-      <label>{pl ? "Słownik pola" : "Field lexicon"}<select value={mode} disabled={busy} onChange={event => change(() => setMode(event.target.value as "full" | "concepts"))}><option value="full">{pl ? "Pełny" : "Full"}</option><option value="concepts">{pl ? "Pojęcia" : "Concepts"}</option></select></label>
+      <label>{pl ? "Język sesji" : "Session language"}<select value={language} disabled={busy || running} onChange={event => change(() => setLanguage(event.target.value as "pl" | "en"))}><option value="pl">Polski</option><option value="en">English</option></select></label>
+      <label>{pl ? "Liczba sesji" : "Sessions"}<select value={count} disabled={busy || running} onChange={event => change(() => setCount(Number(event.target.value) as DreamingSourceCount))}>{[10, 20, 30].map(value => <option key={value}>{value}</option>)}</select></label>
+      <label>{pl ? "Słownik pola" : "Field lexicon"}<select value={mode} disabled={busy || running} onChange={event => change(() => setMode(event.target.value as "full" | "concepts"))}><option value="full">{pl ? "Pełny" : "Full"}</option><option value="concepts">{pl ? "Pojęcia" : "Concepts"}</option></select></label>
     </div>
     <div className="training-actions">
-      <button className="secondary-button" disabled={!selectedViewer || busy} onClick={() => void prepare(false)}>{pl ? "Próba na sucho" : "Dry run"}</button>
-      <button className="primary-button" disabled={!preview || preview.blockers.length > 0 || busy} onClick={() => void prepare(true)}>Start</button>
+      <button className="secondary-button" disabled={!selectedViewer || busy || running} onClick={() => void prepare(false)}>{pl ? "Próba na sucho" : "Dry run"}</button>
+      {running
+        ? <button className="stop-button" onClick={() => reviewAbort.current?.abort()}>STOP</button>
+        : <button className="primary-button" disabled={!preview || preview.blockers.length > 0 || busy} onClick={() => void prepare(true)}>Start</button>}
+      {!running && reviewRun && review?.state === "ready" && <button className="secondary-button" disabled={busy}
+        onClick={() => void runReview(reviewRun)}>{pl ? "Wznów przegląd" : "Resume review"}</button>}
     </div>
-    {busy && <p role="status">{pl ? "Sprawdzanie danych…" : "Checking inputs…"}</p>}
+    {busy && !running && <p role="status">{pl ? "Sprawdzanie danych…" : "Checking inputs…"}</p>}
     {error && <p role="alert" className="provider-error">{error}</p>}
     {saved && <p role="status">{pl ? "Zapisano przygotowany przebieg" : "Prepared run saved"} {saved}</p>}
+    {review && <section aria-label={pl ? "Postęp przeglądu" : "Review progress"}>
+      <p role="status">{pl ? "Przegląd" : "Review"} · {review.turn}/4 · {
+        review.state === "done" ? (pl ? "Gotowy" : "Complete")
+          : review.state === "failed" ? (pl ? "Brak poprawnego wyniku" : "No valid result")
+          : review.state === "uncertain" ? (pl ? "Niepewny wynik wywołania" : "Uncertain dispatch")
+          : running ? (pl ? "W toku" : "Running") : (pl ? "Wstrzymany" : "Paused")
+      } · {pl ? "Próba" : "Attempt"} {review.slot + 1}/2</p>
+      {review.reads.length > 0 && <ul>{review.reads.flatMap(read => read.results.map(item =>
+        <li key={`${read.turn}:${item.id}`}>{read.turn} · {item.id} · {{
+          read: pl ? "odczytano" : "read",
+          already_read: pl ? "wcześniej odczytano" : "already read",
+          unknown_id: pl ? "nieznane ID" : "unknown ID",
+          too_large: pl ? "przekroczony limit odczytu" : "read limit exceeded",
+        }[item.status]}</li>))}</ul>}
+      {review.result && <><p className="dreaming-guide-content">{review.result.summary}</p>
+        <p>{pl ? "Sesje" : "Sessions"} {review.result.sourceIds.join(", ")}</p></>}
+    </section>}
     {preview && <section>
       <h3>{pl ? "Wybrane sesje" : "Selected sessions"} ({preview.selection.selected.length}/{count})</h3>
-      <ul>{preview.selection.selected.map(id => <li key={id}>{id}</li>)}</ul>
+      <ul>{preview.selection.selected.map(id => <li key={id}>{id}
+        {preview.snapshot.sources?.filter(source => source.sessionId === id).map(source => {
+          const status = preview.preparation.resources.sourceHistory?.[source.eventId];
+          return status && <small key={source.eventId}> · {{
+            new: pl ? "nowe" : "new", repeated: pl ? "powtórzone" : "repeated", changed: pl ? "zmienione" : "changed",
+          }[status]}</small>;
+        })}
+      </li>)}</ul>
       {preview.selection.excluded.length > 0 && <details>
         <summary>{pl ? "Wykluczenia" : "Exclusions"} ({preview.selection.excluded.length})</summary>
         <ul>{preview.selection.excluded.map(({ sessionId, reason }) => <li key={sessionId}>{sessionId} · {exclusions[reason]}</li>)}</ul>
@@ -127,13 +191,15 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
         <p style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>{preview.preparation.resources.controllerInstruction}</p>
       </details>
       {preview.blockers.length > 0 && <ul>{preview.blockers.map(blocker => <li key={blocker}>{blockers[blocker]}</li>)}</ul>}
-      {preview.choice.needsChoice && (["pl", "en"] as const).map(item => <details key={item}>
-        <summary>Field Guide {item.toUpperCase()}</summary>
-        <div style={{ whiteSpace: "pre-wrap" }}>{preview.guides[item]?.content}</div>
-        <button className="secondary-button" disabled={busy} onClick={() => { setGuide(item); void prepare(false, item); }}>
-          {pl ? "Użyj przewodnika" : "Use guide"} {item.toUpperCase()}
-        </button>
-      </details>)}
+      {preview.choice.needsChoice && <div className="dreaming-guide-comparison" aria-label={pl ? "Porównanie przewodników PL i EN" : "Compare PL and EN guides"}>
+        {(["pl", "en"] as const).map(item => <section key={item}>
+          <h4>Field Guide {item.toUpperCase()}</h4>
+          <div className="dreaming-guide-content">{preview.guides[item]?.content}</div>
+          <button className="secondary-button" disabled={busy} onClick={() => void prepare(false, item)}>
+            {pl ? "Użyj przewodnika" : "Use guide"} {item.toUpperCase()}
+          </button>
+        </section>)}
+      </div>}
     </section>}
   </section>;
 }

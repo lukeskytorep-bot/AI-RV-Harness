@@ -14,9 +14,11 @@ import type { ProviderMessage } from "../providers/types";
 import { factoryViewerFieldGuide, isExactLegacyFactoryViewerEditable } from "../resources/systemPrompts";
 import { createId, type AppRepository } from "../storage/repository";
 import type { Profile } from "../types";
-import { commonGuideChoice } from "./commonGuide";
+import { commonGuideChoice, sameDreamingGuidePair } from "./commonGuide";
 import type { DreamingDocumentInput, DreamingPathBudget, DreamingPreparation } from "./preparationContract";
 import { assertDreamingSnapshot, DREAMING_MAX_REVIEW_TURNS, type DreamingOperation, type DreamingSnapshot } from "./run";
+import { DREAMING_LEXICON_INDEX_VERSION } from "./lexicon";
+import { classifyDreamingSourceHistory } from "./sourceHistory";
 import { selectDreamingSources, type DreamingSourceCount } from "./sources";
 
 const MAX_REVIEW_RESULT_TOKENS = 2048;
@@ -101,6 +103,12 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
     repository.dreaming.commonGuideLanguage(scope),
     repository.listFieldGuideLegacyBaselines(profile.id),
   ]);
+  const sourceHistory = await classifyDreamingSourceHistory(selection.sources, await repository.dreaming.list(scope));
+  for (const version of [pl?.activeVersion, en?.activeVersion]) {
+    if (version && await sha256Text(version.content) !== version.contentSha256) {
+      throw new Error("Dreaming Field Guide content hash mismatch.");
+    }
+  }
   const choice = commonGuideChoice({ pl, en }, language, pinned, input.chosenGuide);
   const guide = choice.language === "pl" ? pl : en;
   const [fieldGuide, viewerNotes] = await Promise.all([
@@ -111,7 +119,7 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
   const controllerInstruction = instruction(language, selection.selected, input.lexiconMode);
   const baselineTokens = estimate([controllerInstruction, fieldGuide.content, viewerNotes.content, lexicon.content]) + CONTROLLER_RESERVE_TOKENS;
   const sourceTokens = selection.selected.map(id => estimate([JSON.stringify(
-    selection.sources.filter(source => source.sessionId === id).map(({ eventId, text }) => ({ eventId, text })),
+    selection.sources.filter(source => source.sessionId === id).map(source => ({ ...source, previousUse: sourceHistory[source.eventId] })),
   )]));
   // The full untruncated candidate can return on slot 1. Reserve its first-slot output
   // ceiling, plus bounded review summaries and the full lexicon in either mode.
@@ -156,6 +164,7 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
   const memory = {
     fieldGuide, viewerNotes,
     guideBases: { pl: pl?.settings.activeVersionId ?? null, en: en?.settings.activeVersionId ?? null },
+    guideHashes: { pl: pl?.activeVersion?.contentSha256 ?? null, en: en?.activeVersion?.contentSha256 ?? null },
   };
   const renderedContract = [
     controllerInstruction,
@@ -180,6 +189,8 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
     memory,
     lexicon: { mode: input.lexiconMode, id: lexicon.id, version: lexicon.version, sha256: lexicon.sha256, content: lexicon.content },
     resources: {
+      reviewProtocol: 1, lexiconIndexVersion: DREAMING_LEXICON_INDEX_VERSION,
+      timeoutMs: input.timeoutMs, sourceHistory,
       fullSessionRead: false, maxReviewTurns: DREAMING_MAX_REVIEW_TURNS,
       maxDispatches: 2 * (DREAMING_MAX_REVIEW_TURNS + 2), maxReviewResultTokens: MAX_REVIEW_RESULT_TOKENS,
       slotsPerOperation: SLOT_COUNT, sourceBatches: batches, budgets, controllerInstruction: renderedContract,
@@ -202,9 +213,14 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
 
 export async function startPreparedDreaming(input: DreamingPreparationInput, preview: Awaited<ReturnType<typeof prepareDreaming>>) {
   const fresh = await prepareDreaming(input);
-  if (fresh.blockers.length || preview.scope.profileId !== fresh.scope.profileId || preview.scope.viewerId !== fresh.scope.viewerId
+  if (preview.blockers.length || fresh.blockers.length || !sameDreamingGuidePair(preview.guides, fresh.guides)
+    || preview.scope.profileId !== fresh.scope.profileId || preview.scope.viewerId !== fresh.scope.viewerId
     || JSON.stringify(preview.snapshot) !== JSON.stringify(fresh.snapshot)) {
     throw new Error(input.language === "pl" ? "Dane przebiegu zmieniły się. Wykonaj ponownie próbę na sucho." : "Run inputs changed. Run a new dry run.");
   }
-  return input.repository.dreaming.create(fresh.scope, createId("dreaming"), fresh.snapshot);
+  const { pl, en } = fresh.guides;
+  return input.repository.dreaming.create(fresh.scope, createId("dreaming"), fresh.snapshot, {
+    pl: pl ? { id: pl.id, content: pl.content } : null,
+    en: en ? { id: en.id, content: en.content } : null,
+  });
 }

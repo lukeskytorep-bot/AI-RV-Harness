@@ -397,7 +397,7 @@ impl DatabaseWriteOperation {
             Self::WorkspacesConversationsUpdateChatThreads06 => "UPDATE chat_threads SET updated_at = $1 WHERE id = $2",
             Self::ContinuationInsertChatMessageProviderState01 => "INSERT INTO chat_message_provider_state (message_id, format, format_version, transport, replay_fingerprint_json, payload_json, payload_sha256, payload_size_bytes, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             Self::ContinuationDeleteChatMessageProviderState01 => "DELETE FROM chat_message_provider_state WHERE message_id IN (SELECT id FROM chat_messages WHERE thread_id = $1)",
-            Self::DreamingInsertRun => "INSERT INTO dreaming_runs (id, profile_id, viewer_id, revision, snapshot_json, snapshot_sha256, created_at, progress_json) VALUES ($1,$2,$3,0,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING",
+            Self::DreamingInsertRun => "INSERT INTO dreaming_runs (id, profile_id, viewer_id, revision, snapshot_json, snapshot_sha256, created_at, progress_json) SELECT $1,$2,$3,0,$4,$5,$6,$7 WHERE json_type($4, '$.preparation.memory.guideHashes') IS NULL OR (json_type($8) = 'object' AND NOT EXISTS (SELECT 1 FROM json_each($4, '$.preparation.memory.guideHashes') proof LEFT JOIN field_guide_settings settings ON settings.ai_identity_id = $3 AND settings.language = proof.key LEFT JOIN field_guide_versions version ON version.id = settings.active_version_id WHERE settings.active_version_id IS NOT json_extract($8, '$.' || proof.key || '.id') OR version.content_sha256 IS NOT proof.value OR version.content IS NOT json_extract($8, '$.' || proof.key || '.content'))) ON CONFLICT(id) DO NOTHING",
             Self::DreamingSettleMemory => r#"INSERT INTO dreaming_memory_settlements (run_id, stage, status, version_id, plan_json, created_at)
                 SELECT b.run_id, $1,
                   CASE
@@ -569,7 +569,7 @@ impl DatabaseWriteOperation {
             Self::WorkspacesConversationsUpdateChatThreads06 => 2,
             Self::ContinuationInsertChatMessageProviderState01 => 9,
             Self::ContinuationDeleteChatMessageProviderState01 => 1,
-            Self::DreamingInsertRun => 7,
+            Self::DreamingInsertRun => 8,
             Self::DreamingSettleMemory => 7,
             Self::DreamingUpdateRun => 5,
             Self::ContinuationClearChatCaptureMarker01 => 1,

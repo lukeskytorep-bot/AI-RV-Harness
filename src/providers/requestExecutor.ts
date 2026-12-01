@@ -177,6 +177,7 @@ export async function executeProviderChat(input: {
   providerRouting?: OpenRouterProviderRouting;
   endpointDiscovery?: OpenRouterEndpointDiscovery;
   capacityProtectedRouting?: boolean;
+  requireVerifiedRouting?: boolean;
   streamWorkflowContext?: StreamWorkflowContext;
   onStreamEvent?: (event: ProviderStreamEvent) => void;
   internalOnStreamEvent?: (event: ProviderStreamEvent) => void;
@@ -209,12 +210,17 @@ export async function executeProviderChat(input: {
       ? input.endpointDiscovery ?? ((modelId) => discoverOpenRouterModelEndpoints(input.config, modelId))
       : undefined,
     capacityProtectedRouting: input.capacityProtectedRouting,
+    requireVerifiedRouting: input.requireVerifiedRouting,
     streamWorkflowContext: input.streamWorkflowContext,
   });
   const providerRouting = dispatch.providerRouting;
   const timeoutPolicy = dispatch.timeoutPolicy;
   const transportEnvelope = dispatch.envelope;
   const openRouterRoutingMode = dispatch.endpointRoutingMode;
+  if (input.requireVerifiedRouting && input.config.provider === "openrouter"
+    && (transportEnvelope.routeCertainty !== "verified_fit" || transportEnvelope.unknownProviderRoutes.length > 0 || !providerRouting?.only?.length)) {
+    throw new ProviderCallError({ code: "configuration", message: "Provider routing could not be verified.", phase: "before_dispatch" });
+  }
   if (dispatch.localStopMessage) {
     throw new ProviderCallError({
       code: "configuration",

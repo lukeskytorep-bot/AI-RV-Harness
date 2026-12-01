@@ -66,7 +66,7 @@ function fixtures(provider: ProviderConfig["provider"] = "openai") {
     getExistingFieldGuideBundle: async (_id: string, language: "pl" | "en") => guides[language] ?? null,
     getExistingViewerNoteBundle: async () => null,
     listFieldGuideLegacyBaselines: async () => [],
-    dreaming: { commonGuideLanguage: async () => null, create },
+    dreaming: { commonGuideLanguage: async () => null, list: async () => [], create },
   };
   const input = {
     repository: store as unknown as AppRepository, profile, viewerId: identity.id,
@@ -80,7 +80,7 @@ function fixtures(provider: ProviderConfig["provider"] = "openai") {
       },
     } as FieldGuideBundle;
   };
-  return { input, model, addSession, events, sessions, store, create, setGuide };
+  return { input, model, addSession, events, sessions, store, create, setGuide, guides };
 }
 
 describe("Dreaming preparation", () => {
@@ -108,7 +108,7 @@ describe("Dreaming preparation", () => {
     expect(preview.preparation.resources).toMatchObject({ maxReviewTurns: 4, maxDispatches: 12, fullSessionRead: false });
     expect(create).not.toHaveBeenCalled();
     await startPreparedDreaming(input, preview);
-    expect(create).toHaveBeenCalledExactlyOnceWith(preview.scope, expect.any(String), preview.snapshot);
+    expect(create).toHaveBeenCalledExactlyOnceWith(preview.scope, expect.any(String), preview.snapshot, { en: null, pl: null });
     addSession("newer", "2026-12-01");
     await expect(startPreparedDreaming(input, preview)).rejects.toThrow("Run inputs changed");
     expect(create).toHaveBeenCalledTimes(1);
@@ -169,6 +169,30 @@ describe("Dreaming preparation", () => {
     expect(preview.blockers).toEqual([]);
     expect(preview.snapshot).toMatchObject({ fieldGuideLanguage: "pl", language: "en", fieldGuideVersionId: "pl-guide" });
     expect(preview.preparation.memory.fieldGuide.content).toBe("Rozwinięty przewodnik");
+  });
+
+  it("rejects a changed nonselected guide hash at Start even when its ID stays the same", async () => {
+    const { input, addSession, setGuide, create } = fixtures();
+    addSession("first", "2026-11-25");
+    await setGuide("pl", "Rozwinięty przewodnik");
+    await setGuide("en", "Different developed guide");
+    const chosen = { ...input, chosenGuide: "pl" } as const;
+    const preview = await prepareDreaming(chosen);
+    await setGuide("en", "Changed English guide");
+    await expect(startPreparedDreaming(chosen, preview)).rejects.toThrow("Run inputs changed");
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("rejects text corruption of the nonselected guide with the old hash", async () => {
+    const { input, addSession, setGuide, create, guides } = fixtures();
+    addSession("first", "2026-11-25");
+    await setGuide("pl", "Rozwinięty przewodnik");
+    await setGuide("en", "Different developed guide");
+    const chosen = { ...input, chosenGuide: "pl" } as const;
+    const preview = await prepareDreaming(chosen);
+    guides.en!.activeVersion!.content = "Corrupt English guide";
+    await expect(startPreparedDreaming(chosen, preview)).rejects.toThrow("Field Guide content hash mismatch");
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("blocks unverified capacity and an empty source selection before persisting", async () => {

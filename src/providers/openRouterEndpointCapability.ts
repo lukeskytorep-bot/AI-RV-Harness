@@ -385,10 +385,11 @@ export async function resolveOpenRouterRoutingDecision(input: {
   discover: OpenRouterEndpointDiscovery;
   existingRouting?: OpenRouterProviderRouting;
   nowMs?: number;
+  requireFreshDiscovery?: boolean;
 }): Promise<OpenRouterRoutingDecision> {
   const now = input.nowMs ?? Date.now();
   const key = openRouterEndpointCacheKey(input.providerConfigId, input.modelId, input.credentialScope, input.endpointScope);
-  const cached = cache.get(key);
+  const cached = input.requireFreshDiscovery ? undefined : cache.get(key);
   const fresh = cached && now - cached.capturedAtMs <= OPENROUTER_ENDPOINT_CACHE_FRESH_MS ? cached : undefined;
   const capacitySensitiveByThreshold = input.envelope.effectiveRequiredContext >= OPENROUTER_CAPACITY_RISK_THRESHOLD_TOKENS;
   const capacitySensitiveByKnownExclusion = Boolean(fresh && hasKnownExclusion(fresh.endpoints, input.envelope));
