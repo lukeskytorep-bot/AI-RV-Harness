@@ -1,3 +1,5 @@
+import { AtomicDreamingMemoryStorage } from "./browser/dreamingMemoryStorage";
+import { BrowserDreamingMemoryStore } from "./browser/dreamingMemoryStore";
 import { BrowserDreamingRunStore, withBrowserDreamingWrites } from "./browser/dreamingRunStore";
 import { DreamingRuns } from "./dreamingRuns";
 import type { DreamingRun } from "../dreaming/run";
@@ -46,10 +48,11 @@ function write<T>(key: string, value: T): void {
 
 export class BrowserRepository implements AppRepository {
   get dreaming() {
-    return new DreamingRuns(new BrowserDreamingRunStore(
-      localStorage, run => this.checkDreamingSources(run), globalThis.navigator?.locks,
-      run => this.canExecuteDreaming(run),
-    ));
+    const canExecute = (run: DreamingRun) => this.canExecuteDreaming(run);
+    const runs = new BrowserDreamingRunStore(
+      this.atomicMemory.storage, run => this.checkDreamingSources(run), globalThis.navigator?.locks, canExecute,
+    );
+    return new DreamingRuns(runs, Date.now, new BrowserDreamingMemoryStore(this.atomicMemory, runs, canExecute));
   }
 
   private canExecuteDreaming(run: DreamingRun): boolean {
@@ -152,8 +155,9 @@ export class BrowserRepository implements AppRepository {
   });
   private readonly trainingRepository = new BrowserTrainingRepository();
   private readonly telepathicExchangeRepository = new BrowserTelepathicExchangeRepository();
-  private readonly aiCenterRepository = new BrowserAiCenterRepository();
-  private readonly fieldGuideRepository = new BrowserFieldGuideRepository();
+  private readonly atomicMemory = new AtomicDreamingMemoryStorage(localStorage);
+  private readonly aiCenterRepository = new BrowserAiCenterRepository({ storage: this.atomicMemory.storage });
+  private readonly fieldGuideRepository = new BrowserFieldGuideRepository({ storage: this.atomicMemory.storage });
   private readonly monitorRepository = new BrowserMonitorRepository({
     listRvSessions: (workspaceId) => this.sessionsRepository.listRvSessions(workspaceId),
   });
@@ -192,27 +196,27 @@ export class BrowserRepository implements AppRepository {
 
   ensureAiIdentity: AppRepository["ensureAiIdentity"] = (input) => withBrowserDreamingWrites(() => this.aiCenterRepository.ensureAiIdentity(input));
   listAiIdentities: AppRepository["listAiIdentities"] = (profileId) => this.aiCenterRepository.listAiIdentities(profileId);
-  getViewerNoteBundle: AppRepository["getViewerNoteBundle"] = (aiIdentityId) => this.aiCenterRepository.getViewerNoteBundle(aiIdentityId);
+  getViewerNoteBundle: AppRepository["getViewerNoteBundle"] = (aiIdentityId) => withBrowserDreamingWrites(() => this.aiCenterRepository.getViewerNoteBundle(aiIdentityId));
   getExistingViewerNoteBundle: AppRepository["getExistingViewerNoteBundle"] = (aiIdentityId) => this.aiCenterRepository.getExistingViewerNoteBundle(aiIdentityId);
   listViewerNoteVersions: AppRepository["listViewerNoteVersions"] = (aiIdentityId) => this.aiCenterRepository.listViewerNoteVersions(aiIdentityId);
   listViewerNoteActivationEvents: AppRepository["listViewerNoteActivationEvents"] = (aiIdentityId) => this.aiCenterRepository.listViewerNoteActivationEvents(aiIdentityId);
   listViewerNoteReflectionRuns: AppRepository["listViewerNoteReflectionRuns"] = (aiIdentityId) => this.aiCenterRepository.listViewerNoteReflectionRuns(aiIdentityId);
-  setViewerNoteCapacity: AppRepository["setViewerNoteCapacity"] = (aiIdentityId, capacityTokens) => this.aiCenterRepository.setViewerNoteCapacity(aiIdentityId, capacityTokens);
-  setViewerNotesDefaultEnabled: AppRepository["setViewerNotesDefaultEnabled"] = (aiIdentityId, enabled) => this.aiCenterRepository.setViewerNotesDefaultEnabled(aiIdentityId, enabled);
-  beginViewerNoteReflection: AppRepository["beginViewerNoteReflection"] = (input) => this.aiCenterRepository.beginViewerNoteReflection(input);
-  failViewerNoteReflection: AppRepository["failViewerNoteReflection"] = (runId, status, failureMessage, providerRequestId, rawFinalResponseSha256, attemptCount) => this.aiCenterRepository.failViewerNoteReflection(runId, status, failureMessage, providerRequestId, rawFinalResponseSha256, attemptCount);
-  commitViewerNoteReflection: AppRepository["commitViewerNoteReflection"] = (input) => this.aiCenterRepository.commitViewerNoteReflection(input);
-  restoreViewerNoteVersion: AppRepository["restoreViewerNoteVersion"] = (aiIdentityId, versionId, workspaceId) => this.aiCenterRepository.restoreViewerNoteVersion(aiIdentityId, versionId, workspaceId);
-  detachViewerNoteSourceReferences: AppRepository["detachViewerNoteSourceReferences"] = (input) => this.aiCenterRepository.detachViewerNoteSourceReferences(input);
-  getFieldGuideBundle: AppRepository["getFieldGuideBundle"] = (aiIdentityId, language) => this.fieldGuideRepository.getFieldGuideBundle(aiIdentityId, language);
+  setViewerNoteCapacity: AppRepository["setViewerNoteCapacity"] = (aiIdentityId, capacityTokens) => withBrowserDreamingWrites(() => this.aiCenterRepository.setViewerNoteCapacity(aiIdentityId, capacityTokens));
+  setViewerNotesDefaultEnabled: AppRepository["setViewerNotesDefaultEnabled"] = (aiIdentityId, enabled) => withBrowserDreamingWrites(() => this.aiCenterRepository.setViewerNotesDefaultEnabled(aiIdentityId, enabled));
+  beginViewerNoteReflection: AppRepository["beginViewerNoteReflection"] = (input) => withBrowserDreamingWrites(() => this.aiCenterRepository.beginViewerNoteReflection(input));
+  failViewerNoteReflection: AppRepository["failViewerNoteReflection"] = (runId, status, failureMessage, providerRequestId, rawFinalResponseSha256, attemptCount) => withBrowserDreamingWrites(() => this.aiCenterRepository.failViewerNoteReflection(runId, status, failureMessage, providerRequestId, rawFinalResponseSha256, attemptCount));
+  commitViewerNoteReflection: AppRepository["commitViewerNoteReflection"] = (input) => withBrowserDreamingWrites(() => this.aiCenterRepository.commitViewerNoteReflection(input));
+  restoreViewerNoteVersion: AppRepository["restoreViewerNoteVersion"] = (aiIdentityId, versionId, workspaceId) => withBrowserDreamingWrites(() => this.aiCenterRepository.restoreViewerNoteVersion(aiIdentityId, versionId, workspaceId));
+  detachViewerNoteSourceReferences: AppRepository["detachViewerNoteSourceReferences"] = (input) => withBrowserDreamingWrites(() => this.aiCenterRepository.detachViewerNoteSourceReferences(input));
+  getFieldGuideBundle: AppRepository["getFieldGuideBundle"] = (aiIdentityId, language) => withBrowserDreamingWrites(() => this.fieldGuideRepository.getFieldGuideBundle(aiIdentityId, language));
   getExistingFieldGuideBundle: AppRepository["getExistingFieldGuideBundle"] = (aiIdentityId, language) => this.fieldGuideRepository.getExistingFieldGuideBundle(aiIdentityId, language);
   listFieldGuideVersions: AppRepository["listFieldGuideVersions"] = (aiIdentityId, language) => this.fieldGuideRepository.listFieldGuideVersions(aiIdentityId, language);
   listFieldGuideActivationEvents: AppRepository["listFieldGuideActivationEvents"] = (aiIdentityId, language) => this.fieldGuideRepository.listFieldGuideActivationEvents(aiIdentityId, language);
   listFieldGuideLegacyBaselines: AppRepository["listFieldGuideLegacyBaselines"] = (profileId) => this.fieldGuideRepository.listFieldGuideLegacyBaselines(profileId);
-  createFieldGuideVersion: AppRepository["createFieldGuideVersion"] = (input) => this.fieldGuideRepository.createFieldGuideVersion(input);
-  resolveLegacyFieldGuideBaseline: AppRepository["resolveLegacyFieldGuideBaseline"] = (input) => this.fieldGuideRepository.resolveLegacyFieldGuideBaseline(input);
-  setFieldGuideCapacity: AppRepository["setFieldGuideCapacity"] = (aiIdentityId, language, capacityTokens) => this.fieldGuideRepository.setFieldGuideCapacity(aiIdentityId, language, capacityTokens);
-  restoreFieldGuideVersion: AppRepository["restoreFieldGuideVersion"] = (aiIdentityId, language, versionId) => this.fieldGuideRepository.restoreFieldGuideVersion(aiIdentityId, language, versionId);
+  createFieldGuideVersion: AppRepository["createFieldGuideVersion"] = (input) => withBrowserDreamingWrites(() => this.fieldGuideRepository.createFieldGuideVersion(input));
+  resolveLegacyFieldGuideBaseline: AppRepository["resolveLegacyFieldGuideBaseline"] = (input) => withBrowserDreamingWrites(() => this.fieldGuideRepository.resolveLegacyFieldGuideBaseline(input));
+  setFieldGuideCapacity: AppRepository["setFieldGuideCapacity"] = (aiIdentityId, language, capacityTokens) => withBrowserDreamingWrites(() => this.fieldGuideRepository.setFieldGuideCapacity(aiIdentityId, language, capacityTokens));
+  restoreFieldGuideVersion: AppRepository["restoreFieldGuideVersion"] = (aiIdentityId, language, versionId) => withBrowserDreamingWrites(() => this.fieldGuideRepository.restoreFieldGuideVersion(aiIdentityId, language, versionId));
 
   createTrainingRun: AppRepository["createTrainingRun"] = (input) => this.trainingRepository.createTrainingRun(input);
   updateTrainingRun: AppRepository["updateTrainingRun"] = (id, input) => this.trainingRepository.updateTrainingRun(id, input);
@@ -355,15 +359,15 @@ export class BrowserRepository implements AppRepository {
   updateTarget: AppRepository["updateTarget"] = (id, input) => this.targetsRepository.updateTarget(id, input);
   archiveTarget: AppRepository["archiveTarget"] = (id) => this.targetsRepository.archiveTarget(id);
   restoreTarget: AppRepository["restoreTarget"] = (id) => this.targetsRepository.restoreTarget(id);
-  previewPermanentDelete: AppRepository["previewPermanentDelete"] = async (kind, id) => kind === "telepathic_series" ? previewBrowserTelepathicDelete(localStorage,id) : previewBrowserPermanentDelete(localStorage, kind, id);
-  purgeProfile: AppRepository["purgeProfile"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(localStorage, "profile", id));
-  purgeWorkspace: AppRepository["purgeWorkspace"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(localStorage, "workspace", id));
-  purgeChatThread: AppRepository["purgeChatThread"] = async (id) => purgeBrowserPermanentDelete(localStorage, "conversation", id);
-  purgeRvSession: AppRepository["purgeRvSession"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(localStorage, "rv_session", id));
-  purgeTrainingRun: AppRepository["purgeTrainingRun"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(localStorage, "training", id));
-  purgeResearchProject: AppRepository["purgeResearchProject"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(localStorage, "research", id));
-  purgeTelepathicSeries: AppRepository["purgeTelepathicSeries"] = async (id,revision) => purgeBrowserPermanentDelete(localStorage,"telepathic_series",id,revision);
-  purgeTarget: AppRepository["purgeTarget"] = async (id) => purgeBrowserPermanentDelete(localStorage, "target", id);
+  previewPermanentDelete: AppRepository["previewPermanentDelete"] = async (kind, id) => kind === "telepathic_series" ? previewBrowserTelepathicDelete(this.atomicMemory.storage,id) : previewBrowserPermanentDelete(this.atomicMemory.storage, kind, id);
+  purgeProfile: AppRepository["purgeProfile"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(this.atomicMemory.storage, "profile", id));
+  purgeWorkspace: AppRepository["purgeWorkspace"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(this.atomicMemory.storage, "workspace", id));
+  purgeChatThread: AppRepository["purgeChatThread"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(this.atomicMemory.storage, "conversation", id));
+  purgeRvSession: AppRepository["purgeRvSession"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(this.atomicMemory.storage, "rv_session", id));
+  purgeTrainingRun: AppRepository["purgeTrainingRun"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(this.atomicMemory.storage, "training", id));
+  purgeResearchProject: AppRepository["purgeResearchProject"] = async (id) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(this.atomicMemory.storage, "research", id));
+  purgeTelepathicSeries: AppRepository["purgeTelepathicSeries"] = async (id,revision) => withBrowserDreamingWrites(() => purgeBrowserPermanentDelete(this.atomicMemory.storage,"telepathic_series",id,revision));
+  purgeTarget: AppRepository["purgeTarget"] = async (id) => purgeBrowserPermanentDelete(this.atomicMemory.storage, "target", id);
   recordTargetUsage: AppRepository["recordTargetUsage"] = (input) => this.targetsRepository.recordTargetUsage(input);
   listTargetUsage: AppRepository["listTargetUsage"] = () => this.targetsRepository.listTargetUsage();
 

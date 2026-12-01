@@ -9,6 +9,7 @@ export interface DreamingSnapshot {
   language: "pl" | "en";
   modelRoute: string;
   sources: DreamingSource[];
+  fieldGuideLanguage?: "pl" | "en";
   fieldGuideVersionId: string | null;
   viewerNotesVersionId: string | null;
 }
@@ -48,7 +49,13 @@ export type DreamingAttemptOutcome =
 export interface DreamingAttempt extends DreamingAttemptKey {
   ownerEpoch: number;
   contractSha256?: string;
+  guideDependency?: { versionId: string | null };
   outcome: DreamingAttemptOutcome | null;
+}
+
+export interface DreamingSettlementResult {
+  status: "updated" | "no_change" | "preserved" | "conflict";
+  versionId: string | null;
 }
 
 export interface DreamingRun {
@@ -63,6 +70,7 @@ export interface DreamingRun {
   expiresAt: number;
   phase: "running" | "paused" | "cancelled";
   attempts: DreamingAttempt[];
+  memorySettlements?: Partial<Record<"field_guide" | "viewer_notes", DreamingSettlementResult>>;
 }
 
 export interface DreamingLease {
@@ -81,6 +89,7 @@ export function assertDreamingText(value: string) {
 
 export function assertDreamingSnapshot(snapshot: DreamingSnapshot) {
   if (snapshot.version !== 1 || !["pl", "en"].includes(snapshot.language) || !snapshot.modelRoute
+    || (snapshot.fieldGuideLanguage !== undefined && !["pl", "en"].includes(snapshot.fieldGuideLanguage))
     || !Array.isArray(snapshot.sources) || snapshot.sources.length === 0 || !snapshot.sources.every(source => source.sessionId && source.eventId)
     || new Set(snapshot.sources.map(source => source.sessionId)).size > 30
     || new Set(snapshot.sources.map(source => source.eventId)).size !== snapshot.sources.length) {
@@ -149,7 +158,8 @@ export function assertDreamingAttemptTransition(previous: DreamingAttempt[], nex
   for (const [index, before] of previous.entries()) {
     const after = next[index];
     if (!sameDreamingTurn(before, after) || before.slot !== after.slot || before.ownerEpoch !== after.ownerEpoch
-      || before.contractSha256 !== after.contractSha256) {
+      || before.contractSha256 !== after.contractSha256
+      || JSON.stringify(before.guideDependency) !== JSON.stringify(after.guideDependency)) {
       throw new Error("Dreaming attempt identity cannot change.");
     }
     if (JSON.stringify(before.outcome) === JSON.stringify(after.outcome)) continue;

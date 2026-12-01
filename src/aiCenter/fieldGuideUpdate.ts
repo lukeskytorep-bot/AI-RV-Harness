@@ -1,3 +1,4 @@
+import { estimateFieldGuideTokens, FieldGuideCapacityError, parseFieldGuideUpdate, validateFieldGuideUpdateContent, type ParsedUpdate } from "./memoryValidation";
 import { assertTrainingLearningMessages, validateTrainingSessionTargetCode } from "../training/targetCode";
 import { withRvWorkflow } from "../application/workflowOwnership";
 import { assertLearningBudgetPolicy, type LearningBudgetPolicy } from "../providers/operationResourceProfiles";
@@ -11,7 +12,6 @@ import type { ProviderChatResponse, ProviderConfig, ProviderMessage, ProviderMod
 import type { AppRepository } from "../storage/repository";
 import type { TrainingRunRecord } from "../training/types";
 import type { InterfaceLanguage } from "../types";
-import { estimateFieldGuideTokens } from "./fieldGuide";
 import { fieldPerceptionLexicon, type FieldPerceptionLexiconResource } from "./fieldLexicon";
 import type { AiIdentity } from "./types";
 import type { FieldGuideCapacity, FieldGuideSessionSnapshot, FieldGuideUpdateAuditRecord, FieldGuideUpdateStatus } from "./fieldGuideTypes";
@@ -239,21 +239,6 @@ NO_CHANGE:
 {"decision":"NO_CHANGE","fieldGuide":null,"changeSummary":"brief explanation of the decision"}`;
 }
 
-type ParsedUpdate = { decision: "UPDATE"; fieldGuide: string; changeSummary: string } | { decision: "NO_CHANGE"; fieldGuide?: null; changeSummary: string };
-
-export function parseFieldGuideUpdate(content: string): ParsedUpdate {
-  const clean = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
-  const start = clean.indexOf("{");
-  const end = clean.lastIndexOf("}");
-  if (start < 0 || end <= start) throw new Error("Field Guide Update did not return a JSON object.");
-  const value = JSON.parse(clean.slice(start, end + 1)) as Record<string, unknown>;
-  const summary = typeof value.changeSummary === "string" ? value.changeSummary.trim() : "";
-  if (!summary) throw new Error("Field Guide Update is missing changeSummary.");
-  if (value.decision === "NO_CHANGE") return { decision: "NO_CHANGE", fieldGuide: null, changeSummary: summary };
-  if (value.decision === "UPDATE" && typeof value.fieldGuide === "string" && value.fieldGuide.trim()) return { decision: "UPDATE", fieldGuide: value.fieldGuide.trim(), changeSummary: summary };
-  throw new Error("Field Guide Update has an invalid decision or fieldGuide value.");
-}
-
 function frozenSupportsExactReasoningMaxTokens(capabilitySnapshot?: Record<string, unknown>): boolean {
   const reasoning = capabilitySnapshot?.reasoning;
   return Boolean(reasoning && typeof reasoning === "object" && !Array.isArray(reasoning) && (reasoning as Record<string, unknown>).supportsMaxTokens === true);
@@ -267,20 +252,6 @@ export function fieldGuideOutputRecoveryInstruction(language: InterfaceLanguage)
 
 export function buildFieldGuideRepairPrompt(content: string): string {
   return `Reformat the response below into exactly one valid JSON object. Preserve its substantive decision, Field Guide content, and change summary. Do not add new guidance. Use exactly one of these schemas:\n{"decision":"UPDATE","fieldGuide":"complete new Field Guide","changeSummary":"brief explanation"}\n{"decision":"NO_CHANGE","fieldGuide":null,"changeSummary":"brief explanation"}\nReturn JSON only.\n\n[BEGIN DATA: RESPONSE TO REFORMAT]\n${content}\n[END DATA: RESPONSE TO REFORMAT]`;
-}
-
-export class FieldGuideCapacityError extends Error {
-  constructor(public readonly estimatedTokens: number, public readonly capacityTokens: FieldGuideCapacity) {
-    super(`Field Guide exceeds capacity (${estimatedTokens}/${capacityTokens} estimated tokens).`);
-    this.name = "FieldGuideCapacityError";
-  }
-}
-
-export function validateFieldGuideUpdateContent(content: string, capacity: FieldGuideCapacity): void {
-  const estimated = estimateFieldGuideTokens(content);
-  if (estimated > capacity) throw new FieldGuideCapacityError(estimated, capacity);
-  if (new TextEncoder().encode(content).byteLength > capacity * 5) throw new Error("Field Guide exceeds the conservative UTF-8 byte limit.");
-  if (/\[(?:END FIELD GUIDE DATA|SYSTEM|DEVELOPER|BEGIN DATA:|END DATA:)/i.test(content)) throw new Error("Field Guide contains a reserved control delimiter.");
 }
 
 export function buildFieldGuideCapacityRetryPrompt(language: InterfaceLanguage, packet: FieldGuideUpdatePacket, rejectedFieldGuide: string): string {
@@ -597,3 +568,5 @@ export function fieldGuideSnapshotForUpdate(snapshot: FieldGuideSessionSnapshot)
 }
 
 export const runFieldGuideUpdate = (input: Parameters<typeof runFieldGuideUpdateOwned>[0]) => withRvWorkflow(input.repository as AppRepository,input.sessionId,input.signal,(repository,signal)=>runFieldGuideUpdateOwned({...input,repository,signal}));
+
+export { FieldGuideCapacityError, parseFieldGuideUpdate, validateFieldGuideUpdateContent } from "./memoryValidation";

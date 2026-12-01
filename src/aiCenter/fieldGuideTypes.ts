@@ -1,7 +1,7 @@
 export type FieldGuideLanguage = "pl" | "en";
 
 export type FieldGuideCapacity = 2048 | 4096 | 8192;
-export type FieldGuideSourceKind = "factory-baseline" | "clean-start" | "legacy-profile-baseline" | "human-restore" | "training-reflection";
+export type FieldGuideSourceKind = "factory-baseline" | "clean-start" | "legacy-profile-baseline" | "human-restore" | "training-reflection" | "dreaming";
 export type FieldGuideLegacyResolutionStatus = "unresolved" | "resolved" | "factory-equivalent";
 
 export interface FieldGuideSettings {
@@ -28,6 +28,10 @@ export interface FieldGuideSourceSnapshot {
   profileId: string;
   capturedAt: string;
   identitySnapshot?: FieldGuideIdentitySnapshot;
+  dreamingRunId?: string;
+  dreamingSnapshotSha256?: string;
+  dreamingRequestSha256?: string;
+  dreamingResponseSha256?: string;
   sourceTrainingRunId?: string;
   sourceSessionId?: string;
   sourceSessionCode?: string;
@@ -67,7 +71,7 @@ export interface FieldGuideActivationEvent {
   language: FieldGuideLanguage;
   fromVersionId?: string;
   toVersionId: string;
-  activationSource: "initial_version" | "legacy_profile_baseline" | "human_restore" | "training_reflection";
+  activationSource: "initial_version" | "legacy_profile_baseline" | "human_restore" | "training_reflection" | "dreaming";
   createdAt: string;
 }
 

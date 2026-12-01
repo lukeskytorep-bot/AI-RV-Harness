@@ -1,3 +1,4 @@
+import { estimateViewerNoteTokens, parseViewerNoteReflection, ViewerNoteCapacityError, validateViewerNoteContent, type ParsedReflection } from "./memoryValidation";
 import { assertTrainingLearningMessages, validateTrainingSessionTargetCode } from "../training/targetCode";
 import { withRvWorkflow } from "../application/workflowOwnership";
 import { assertLearningBudgetPolicy, type LearningBudgetPolicy } from "../providers/operationResourceProfiles";
@@ -28,10 +29,6 @@ import { requireExistingViewerIdentity } from "./viewerIdentitySelection";
 export const VIEWER_NOTES_ESTIMATOR_VERSION = "conservative-char-v1" as const;
 export const VIEWER_NOTES_CAPACITIES = [1024, 2048, 4096, 8192] as const;
 export const VIEWER_NOTES_DEFAULT_CAPACITY: ViewerNoteCapacity = 1024;
-
-export function estimateViewerNoteTokens(content: string): number {
-  return Math.ceil((content.length / 3.5) * 1.15);
-}
 
 export const normalizeBaseUrl = normalizedViewerBaseUrl;
 
@@ -274,30 +271,8 @@ NO_CHANGE JSON:
 Do not output any additional content outside the final JSON object.`;
 }
 
-type ParsedReflection = { decision: "UPDATE"; notes: string; changeSummary: string } | { decision: "NO_CHANGE"; notes: null; changeSummary: string };
-
-export function parseViewerNoteReflection(content: string): ParsedReflection {
-  const clean = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
-  const start = clean.indexOf("{");
-  const end = clean.lastIndexOf("}");
-  if (start < 0 || end <= start) throw new Error("Viewer Notes reflection did not return a JSON object.");
-  const value = JSON.parse(clean.slice(start, end + 1)) as Record<string, unknown>;
-  const summary = typeof value.changeSummary === "string" ? value.changeSummary.trim() : "";
-  if (!summary) throw new Error("Viewer Notes reflection is missing changeSummary.");
-  if (value.decision === "NO_CHANGE" && value.notes === null) return { decision: "NO_CHANGE", notes: null, changeSummary: summary };
-  if (value.decision === "UPDATE" && typeof value.notes === "string" && value.notes.trim()) return { decision: "UPDATE", notes: value.notes.trim(), changeSummary: summary };
-  throw new Error("Viewer Notes reflection has an invalid decision or notes value.");
-}
-
 export function buildReflectionRepairPrompt(content: string): string {
   return `Reformat the response below into exactly one valid JSON object. Preserve its substantive decision and notes; do not add new advice. Use exactly one of these schemas:\n{\"decision\":\"UPDATE\",\"notes\":\"complete notes\",\"changeSummary\":\"brief explanation\"}\n{\"decision\":\"NO_CHANGE\",\"notes\":null,\"changeSummary\":\"brief explanation\"}\nReturn JSON only.\n\nRESPONSE TO REFORMAT:\n${content}`;
-}
-
-export class ViewerNoteCapacityError extends Error {
-  constructor(public readonly estimatedTokens: number, public readonly capacityTokens: ViewerNoteCapacity) {
-    super(`Viewer Notes exceed capacity (${estimatedTokens}/${capacityTokens} estimated tokens).`);
-    this.name = "ViewerNoteCapacityError";
-  }
 }
 
 export function buildCapacityRetryPrompt(language: InterfaceLanguage, packet: ViewerNoteReflectionPacket, rejectedNotes: string): string {
@@ -357,14 +332,6 @@ export function viewerNotesOutputRecoveryInstruction(language: InterfaceLanguage
   return language === "pl"
     ? "To jest druga próba, ponieważ poprzednia odpowiedź zakończyła się po wykorzystaniu dostępnego limitu bez kompletnej odpowiedzi finalnej. Skup się wyłącznie na wymaganej refleksji Viewer Notes dla zakończonej sesji. Nie rozszerzaj zadania ani nie streszczaj ponownie całego materiału wejściowego. Jeżeli nie ma nowej użytecznej obserwacji proceduralnej, wybierz `NO_CHANGE`. Zwróć wyłącznie kompletny finalny obiekt JSON wymagany przez główne polecenie."
     : "This is the second attempt because the previous response exhausted the available output limit without producing a complete final answer. Focus only on the required Viewer Notes reflection for the completed session. Do not expand the task or summarize the entire input material again. If there is no new useful procedural observation, choose `NO_CHANGE`. Return only the complete final JSON object required by the main instruction.";
-}
-
-export function validateViewerNoteContent(content: string, capacity: ViewerNoteCapacity): void {
-  const estimated = estimateViewerNoteTokens(content);
-  if (estimated > capacity) throw new ViewerNoteCapacityError(estimated, capacity);
-  if (new TextEncoder().encode(content).byteLength > capacity * 5) throw new Error("Viewer Notes exceed the conservative UTF-8 byte limit.");
-  const dangerous = /\[(?:END VIEWER NOTES DATA|SYSTEM|DEVELOPER)\]/i;
-  if (dangerous.test(content)) throw new Error("Viewer Notes contain a reserved control delimiter.");
 }
 
 export function viewerNoteReflectionCompletesStage(status: string): boolean {
@@ -598,3 +565,5 @@ export async function aiIdentityMatchesRoute(identity: AiIdentity, config: Provi
 }
 
 export const runViewerNoteReflection = (input: Parameters<typeof runViewerNoteReflectionOwned>[0]) => withRvWorkflow(input.repository as AppRepository,input.sessionId,input.signal,(repository,signal)=>runViewerNoteReflectionOwned({...input,repository,signal}));
+
+export { estimateViewerNoteTokens, parseViewerNoteReflection, ViewerNoteCapacityError, validateViewerNoteContent } from "./memoryValidation";

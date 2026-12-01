@@ -1,8 +1,13 @@
+import { SqliteDreamingMemoryStore } from "./sqlite/dreamingMemoryStore";
+import { BrowserDreamingMemoryStore } from "./browser/dreamingMemoryStore";
+import { AtomicDreamingMemoryStorage } from "./browser/dreamingMemoryStorage";
+import { BrowserFieldGuideRepository } from "./browser/fieldGuideRepository";
+import { BrowserAiCenterRepository } from "./browser/aiCenterRepository";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { backup, DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DreamingAttemptKey, DreamingSnapshot } from "../dreaming/run";
 import type { DreamingRunStore } from "./contracts/dreamingRepository";
 import { BrowserDreamingRunStore } from "./browser/dreamingRunStore";
@@ -24,23 +29,28 @@ const contractSha256 = "a".repeat(64);
 const cleanup: Array<() => void> = [];
 afterEach(() => {
   for (const close of cleanup.splice(0).reverse()) close();
+  vi.unstubAllGlobals();
 });
 
-function attachSqlite(database: DatabaseSync) {
+function sqliteIo(database: DatabaseSync) {
   function bind(values: unknown[]) {
     return Object.fromEntries(values.map((value, index) => [`$${index + 1}`, value as SQLInputValue]));
   }
 
-  return new SqliteDreamingRunStore({
+  return {
     select: async <T>(query: string, values: unknown[]) => database.prepare(query).all(bind(values)) as T,
-    write: async (query, values) => {
-      expect(operationForWriteQuery(query)).toMatch(/^dreaming_(insert|update)_run$/);
+    write: async (query: string, values: unknown[]) => {
+      expect(operationForWriteQuery(query)).toMatch(/^dreaming_(?:(?:insert|update)_run|settle_memory)$/);
       return { rowsAffected: Number(database.prepare(query).run(bind(values)).changes) };
     },
-  });
+  };
 }
 
-function sqlite() {
+function attachSqlite(database: DatabaseSync) {
+  return new SqliteDreamingRunStore(sqliteIo(database));
+}
+
+function sqlite(beforeSettlement?: (database: DatabaseSync) => void) {
   const directory = mkdtempSync(join(tmpdir(), "rvh-dreaming-"));
   cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
   const path = join(directory, "app.sqlite");
@@ -69,7 +79,10 @@ function sqlite() {
     INSERT INTO session_snapshots(id,session_id,snapshot_json,snapshot_hash,created_at)
       VALUES('f','s','{"sessionId":"s","profileId":"p","workspaceId":"w","sessionLanguage":"pl","modelRoute":"provider:m","viewerNotes":{"aiIdentityId":"v"}}','hash','t');
   `);
-  for (const file of files.filter(file => file >= ledger)) source.exec(readFileSync(join(migrations, file), "utf8"));
+  for (const file of files.filter(file => file >= ledger)) {
+    if (file.startsWith("043_")) beforeSettlement?.(source);
+    source.exec(readFileSync(join(migrations, file), "utf8"));
+  }
   const reopen = () => {
     const db = new DatabaseSync(path);
     cleanup.push(() => db.close());
@@ -88,16 +101,29 @@ function browser() {
       return result;
     },
   } as unknown as LockManager;
-  const storage = {
+  let rejectWrite = false;
+  let rejectAcknowledgement = false;
+  const storage: Storage = {
     get length() { return values.size; },
     key: (index: number) => [...values.keys()][index] ?? null,
     getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => { values.set(key, value); },
+    setItem: (key: string, value: string) => {
+      if (rejectWrite) throw new Error("Quota exceeded");
+      values.set(key, value);
+      if (rejectAcknowledgement) {
+        rejectAcknowledgement = false;
+        throw new Error("Acknowledgement lost");
+      }
+    },
+    removeItem: key => { values.delete(key); },
+    clear: () => { values.clear(); },
   };
   let allowed = true;
   return {
     reopen: () => new BrowserDreamingRunStore(storage, async () => true, locks, () => allowed),
-    values,
+    values, storage, locks,
+    failWrite: (value: boolean) => { rejectWrite = value; },
+    loseAcknowledgement: () => { rejectAcknowledgement = true; },
     disable: () => { allowed = false; },
   };
 }
@@ -292,4 +318,178 @@ it.each([
     ...legacy, ownerEpoch: 1, attempts: [{ ...slot0, ownerEpoch: 1, ...malformed }],
   }));
   await expect(runs.get(scope, "run")).rejects.toThrow();
+});
+
+const guideAttempt = { operation: "field_guide", turn: 0, slot: 0 } as const;
+const notesAttempt = { operation: "viewer_notes", turn: 0, slot: 0 } as const;
+const settlementSnapshot = { ...snapshot, fieldGuideLanguage: "en" as const, fieldGuideVersionId: null };
+const updateGuide = JSON.stringify({ decision: "UPDATE", fieldGuide: "New guide", changeSummary: "learned" });
+const keepGuide = JSON.stringify({ decision: "NO_CHANGE", changeSummary: "keep guide" });
+const updateNotes = JSON.stringify({ decision: "UPDATE", notes: "New notes", changeSummary: "learned" });
+
+async function accepted(runs: DreamingRuns, id: string, lease: Awaited<ReturnType<DreamingRuns["claim"]>>,
+  key: typeof guideAttempt | typeof notesAttempt, text: string) {
+  await runs.reserve(scope, id, lease, key, contractSha256);
+  await runs.recordResponse(scope, id, lease, key, { text, contractSha256 });
+  await runs.validateResponse(scope, id, lease, key, { kind: "accepted" });
+}
+
+function sqliteMemory() {
+  const { source, path } = sqlite();
+  const open = () => {
+    const db = new DatabaseSync(path);
+    cleanup.push(() => db.close());
+    const io = sqliteIo(db);
+    return new DreamingRuns(new SqliteDreamingRunStore(io), Date.now, new SqliteDreamingMemoryStore(io));
+  };
+  return { source, open };
+}
+
+function browserMemory() {
+  const fixture = browser();
+  vi.stubGlobal("navigator", { locks: fixture.locks });
+  fixture.storage.setItem("rvh.dev.ai_identities", JSON.stringify([{ id: "v", profileId: "p", role: "viewer" }]));
+  const atomic = new AtomicDreamingMemoryStorage(fixture.storage);
+  const open = () => {
+    const store = new BrowserDreamingRunStore(atomic.storage, async () => true, fixture.locks, () => true);
+    return new DreamingRuns(store, Date.now, new BrowserDreamingMemoryStore(atomic, store, () => true));
+  };
+  return {
+    ...fixture, open,
+    fieldGuide: new BrowserFieldGuideRepository({ storage: atomic.storage }),
+    notes: new BrowserAiCenterRepository({ storage: atomic.storage }),
+  };
+}
+
+describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("%s Dreaming memory", (_name, setup) => {
+  it("publishes each stage once, preserves exact dependency and replays its committed result", async () => {
+    const { open } = setup();
+    const runs = open();
+    await runs.create(scope, "memory", settlementSnapshot);
+    const lease = await runs.claim(scope, "memory", "owner");
+    await accepted(runs, "memory", lease, guideAttempt, updateGuide);
+    const [guide, replayed] = await Promise.all([
+      runs.settleMemory(scope, "memory", lease, "field_guide"),
+      open().settleMemory(scope, "memory", lease, "field_guide"),
+    ]);
+    expect(guide).toEqual({ status: "updated", versionId: expect.any(String) });
+    expect(replayed).toEqual(guide);
+    await accepted(runs, "memory", lease, notesAttempt, updateNotes);
+    const notes = await runs.settleMemory(scope, "memory", lease, "viewer_notes");
+    expect(notes).toEqual({ status: "updated", versionId: expect.any(String) });
+    expect(await open().settleMemory(scope, "memory", lease, "viewer_notes")).toEqual(notes);
+  });
+
+  it("preserves the base after confirmed exhaustion and allows an explicit next stage", async () => {
+    const { open } = setup();
+    const runs = open();
+    await runs.create(scope, "memory", settlementSnapshot);
+    const lease = await runs.claim(scope, "memory", "owner");
+    await runs.reserve(scope, "memory", lease, guideAttempt, contractSha256);
+    await runs.record(scope, "memory", lease, guideAttempt, { kind: "failed", reason: "output_limit" });
+    await expect(runs.settleMemory(scope, "memory", lease, "field_guide", "preserve_exhausted"))
+      .rejects.toThrow("exhausted");
+    const repair = { ...guideAttempt, slot: 1 } as const;
+    await runs.reserve(scope, "memory", lease, repair, contractSha256);
+    await runs.recordResponse(scope, "memory", lease, repair, { text: "invalid final guide", contractSha256 });
+    await runs.validateResponse(scope, "memory", lease, repair, { kind: "rejected", reason: "capacity" });
+    expect(await runs.settleMemory(scope, "memory", lease, "field_guide", "preserve_exhausted"))
+      .toEqual({ status: "preserved", versionId: null });
+    await accepted(runs, "memory", lease, notesAttempt, JSON.stringify({ decision: "NO_CHANGE", notes: null, changeSummary: "keep notes" }));
+    expect(await runs.settleMemory(scope, "memory", lease, "viewer_notes"))
+      .toEqual({ status: "no_change", versionId: null });
+  });
+
+});
+
+it("rolls back SQLite version, activation and checkpoint on write failure", async () => {
+  const { source, open } = sqliteMemory();
+  const runs = open();
+  await runs.create(scope, "memory", settlementSnapshot);
+  const lease = await runs.claim(scope, "memory", "owner");
+  await accepted(runs, "memory", lease, guideAttempt, updateGuide);
+  const revision = (await runs.get(scope, "memory"))?.revision;
+  source.exec("CREATE TRIGGER test_activation_failure BEFORE INSERT ON field_guide_activation_events BEGIN SELECT RAISE(ABORT, 'activation failed'); END");
+  await expect(runs.settleMemory(scope, "memory", lease, "field_guide")).rejects.toThrow("activation failed");
+  expect(await open().getMemorySettlement(scope, "memory", "field_guide")).toBeNull();
+  expect((await open().get(scope, "memory"))?.revision).toBe(revision);
+  expect(source.prepare("SELECT id FROM field_guide_versions").all()).toEqual([]);
+  expect(source.prepare("SELECT active_version_id FROM field_guide_settings").all()).toEqual([]);
+  source.exec("DROP TRIGGER test_activation_failure");
+  const result = await runs.settleMemory(scope, "memory", lease, "field_guide");
+  expect(source.prepare("SELECT id, language, content FROM field_guide_versions").all())
+    .toEqual([{ id: result.versionId, language: "en", content: "New guide" }]);
+  source.exec("DELETE FROM session_events WHERE id='e'");
+  expect(await open().getMemorySettlement(scope, "memory", "field_guide")).toBeNull();
+  expect(source.prepare("SELECT id FROM field_guide_versions").all()).toHaveLength(1);
+});
+
+it("keeps Browser memory unchanged on failed commit and recovers after lost acknowledgement", async () => {
+  const { open, failWrite, loseAcknowledgement, fieldGuide } = browserMemory();
+  const runs = open();
+  await runs.create(scope, "memory", settlementSnapshot);
+  const lease = await runs.claim(scope, "memory", "owner");
+  await accepted(runs, "memory", lease, guideAttempt, updateGuide);
+  failWrite(true);
+  await expect(runs.settleMemory(scope, "memory", lease, "field_guide")).rejects.toThrow("Quota exceeded");
+  expect(await open().getMemorySettlement(scope, "memory", "field_guide")).toBeNull();
+  expect(await fieldGuide.getExistingFieldGuideBundle("v", "en")).toBeNull();
+  failWrite(false);
+  loseAcknowledgement();
+  const result = await runs.settleMemory(scope, "memory", lease, "field_guide");
+  const bundle = await fieldGuide.getExistingFieldGuideBundle("v", "en");
+  expect(bundle?.settings.activeVersionId).toBe(result.versionId);
+  expect(bundle?.versions).toHaveLength(1);
+  expect(bundle?.activationEvents).toHaveLength(1);
+});
+
+it("records SQLite conflict for stale NO_CHANGE and does not permit Notes", async () => {
+  const { source, open } = sqliteMemory();
+  const runs = open();
+  await runs.create(scope, "memory", settlementSnapshot);
+  const lease = await runs.claim(scope, "memory", "owner");
+  await accepted(runs, "memory", lease, guideAttempt, keepGuide);
+  source.exec(`
+    INSERT INTO field_guide_settings (ai_identity_id, language, updated_at) VALUES ('v', 'en', 't');
+    INSERT INTO field_guide_versions (id, ai_identity_id, language, version_number, content, content_sha256,
+      estimated_tokens, estimator_version, capacity_tokens_at_creation, source_snapshot_json, created_at)
+      VALUES ('training', 'v', 'en', 1, 'Training guide', 'hash', 20, 'conservative-char-v1', 2048, '{}', 't');
+    UPDATE field_guide_settings SET active_version_id = 'training';
+  `);
+  expect(await runs.settleMemory(scope, "memory", lease, "field_guide")).toEqual({ status: "conflict", versionId: null });
+  await expect(accepted(runs, "memory", lease, notesAttempt, updateNotes)).rejects.toThrow("settled Field Guide");
+  expect(source.prepare("SELECT active_version_id FROM field_guide_settings").get()).toEqual({ active_version_id: "training" });
+});
+
+it("records Browser Notes conflict when the exact settled Guide has been superseded", async () => {
+  const { open, fieldGuide, notes } = browserMemory();
+  const runs = open();
+  await runs.create(scope, "memory", settlementSnapshot);
+  const lease = await runs.claim(scope, "memory", "owner");
+  await accepted(runs, "memory", lease, guideAttempt, updateGuide);
+  const original = await runs.settleMemory(scope, "memory", lease, "field_guide");
+  await accepted(runs, "memory", lease, notesAttempt, updateNotes);
+  const restored = await fieldGuide.restoreFieldGuideVersion("v", "en", original.versionId!);
+  expect(await runs.settleMemory(scope, "memory", lease, "viewer_notes")).toEqual({ status: "conflict", versionId: null });
+  expect(await notes.listViewerNoteVersions("v")).toEqual([]);
+  expect((await fieldGuide.getExistingFieldGuideBundle("v", "en"))?.settings.activeVersionId).toBe(restored.id);
+  expect(await runs.getMemorySettlement(scope, "memory", "field_guide")).toEqual(original);
+});
+
+it("migrates existing Field Guide activations without changing their IDs, lineage or delete guard", () => {
+  const { source } = sqlite(db => db.exec(`
+    INSERT INTO field_guide_settings (ai_identity_id, language, updated_at) VALUES ('v', 'en', 't');
+    INSERT INTO field_guide_versions (id, ai_identity_id, language, version_number, content, content_sha256,
+      estimated_tokens, estimator_version, capacity_tokens_at_creation, source_snapshot_json, created_at)
+      VALUES ('old-guide', 'v', 'en', 1, 'Old guide', 'hash', 20, 'conservative-char-v1', 2048, '{}', 't');
+    INSERT INTO field_guide_activation_events
+      (id, ai_identity_id, language, to_version_id, activation_source, created_at)
+      VALUES ('old-activation', 'v', 'en', 'old-guide', 'training_reflection', 't');
+    UPDATE field_guide_settings SET active_version_id = 'old-guide';
+  `));
+  expect(source.prepare("SELECT id, to_version_id, activation_source FROM field_guide_activation_events").all()).toEqual([
+    { id: "old-activation", to_version_id: "old-guide", activation_source: "training_reflection" },
+  ]);
+  expect(source.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  expect(() => source.exec("DELETE FROM field_guide_activation_events")).toThrow("append-only");
 });

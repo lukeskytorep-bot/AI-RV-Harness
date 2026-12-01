@@ -121,6 +121,7 @@ export type DatabaseWriteOperation =
   | "continuation_insert_chat_message_provider_state_01"
   | "continuation_delete_chat_message_provider_state_01"
   | "dreaming_insert_run"
+  | "dreaming_settle_memory"
   | "dreaming_update_run"
   | "continuation_clear_chat_capture_marker_01"
   | "continuation_insert_session_event_provider_state_01"
@@ -254,6 +255,7 @@ const WRITE_OPERATIONS = new Map<string, DatabaseWriteOperation>([
   ["INSERT INTO chat_message_provider_state (message_id, format, format_version, transport, replay_fingerprint_json, payload_json, payload_sha256, payload_size_bytes, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)", "continuation_insert_chat_message_provider_state_01"],
   ["DELETE FROM chat_message_provider_state WHERE message_id IN (SELECT id FROM chat_messages WHERE thread_id = $1)", "continuation_delete_chat_message_provider_state_01"],
   ["INSERT INTO dreaming_runs (id, profile_id, viewer_id, revision, snapshot_json, snapshot_sha256, created_at, progress_json) VALUES ($1,$2,$3,0,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING", "dreaming_insert_run"],
+  ["INSERT INTO dreaming_memory_settlements (run_id, stage, status, version_id, plan_json, created_at) SELECT b.run_id, $1, CASE WHEN b.stale THEN 'conflict' WHEN json_extract($5, '$.mode') = 'preserve_exhausted' THEN 'preserved' WHEN $4 IS NULL THEN 'no_change' ELSE 'updated' END, CASE WHEN b.stale THEN NULL WHEN $4 IS NOT NULL THEN $4 WHEN $1 = 'field_guide' THEN b.guide_id ELSE b.notes_id END, $5, $6 FROM (SELECT m.*, (m.guide_id IS NOT json_extract($5, '$.expectedGuideId') OR ($1 = 'viewer_notes' AND m.notes_id IS NOT json_extract($5, '$.expectedNotesId')) OR (CASE WHEN $1 = 'field_guide' THEN m.guide_capacity ELSE m.notes_capacity END) != json_extract($5, '$.capacity')) AS stale FROM dreaming_memory_bases m WHERE m.run_id = $2 AND m.profile_id = $3 AND m.viewer_id = $7) b WHERE NOT EXISTS (SELECT 1 FROM dreaming_memory_settlements WHERE run_id = b.run_id AND stage = $1)", "dreaming_settle_memory"],
   ["UPDATE dreaming_runs SET revision = revision + 1, progress_json = $1 WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5 AND EXISTS (SELECT 1 FROM profiles WHERE id = $3 AND archived_at IS NULL)", "dreaming_update_run"],
   ["UPDATE chat_messages SET metadata_json = json_remove(metadata_json, '$.continuationCaptureInvalid') WHERE thread_id = $1 AND role = 'assistant' AND CASE WHEN json_valid(metadata_json) THEN json_type(metadata_json, '$.continuationCaptureInvalid') IS NOT NULL ELSE 0 END", "continuation_clear_chat_capture_marker_01"],
   ["INSERT INTO session_event_provider_state (session_event_id, format, format_version, transport, replay_fingerprint_json, payload_json, payload_sha256, payload_size_bytes, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)", "continuation_insert_session_event_provider_state_01"],

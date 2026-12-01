@@ -1373,6 +1373,17 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
             return Err("backup database is missing Dreaming attempt ledger guards".to_string());
         }
     }
+    if migration_version >= 43 {
+        let objects = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name = 'dreaming_memory_settlements') OR (type = 'view' AND name = 'dreaming_memory_bases') OR (type = 'trigger' AND name IN ('field_guide_versions_current_base','dreaming_memory_settlement_guard','dreaming_field_guide_activate','dreaming_viewer_notes_activate','dreaming_memory_settlement_checkpoint','dreaming_memory_settlement_immutable','dreaming_memory_settlement_independent_delete'))",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .map_err(|error| format!("backup database migration 043 schema check failed: {error}"))?;
+        if objects != 9 {
+            return Err("backup database is missing Dreaming memory settlement objects".to_string());
+        }
+    }
     Ok(migration_version)
 }
 
@@ -1588,7 +1599,7 @@ mod tests {
         let database = directory.join(DATABASE_FILE_NAME);
         create_database_through(&database, MIGRATION_SPECS.len()).await;
 
-        assert_eq!(CURRENT_MIGRATION_VERSION, 42);
+        assert_eq!(CURRENT_MIGRATION_VERSION, 43);
         validate_current_database(&database)
             .await
             .expect("migration-028 database should pass live validation");

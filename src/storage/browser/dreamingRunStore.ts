@@ -13,7 +13,7 @@ export function withBrowserDreamingWrites<T>(callback: () => T | Promise<T>, loc
   });
 }
 
-function storageKey(id: string) {
+export function dreamingRunStorageKey(id: string) {
   return `${DREAMING_RUN_PREFIX}${id}`;
 }
 
@@ -40,7 +40,7 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
   }
 
   private async read(scope: DreamingScope, id: string) {
-    const data = this.storage.getItem(storageKey(id));
+    const data = this.storage.getItem(dreamingRunStorageKey(id));
     if (data === null) return null;
     const { integrity, ...run } = JSON.parse(data) as DreamingRun & { integrity?: string };
     if (run.scope.profileId !== scope.profileId || run.scope.viewerId !== scope.viewerId) return null;
@@ -57,7 +57,7 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
   private async save(run: DreamingRun): Promise<boolean> {
     const integrity = await sha256Text(JSON.stringify(run));
     if (!this.canExecute(run)) return false;
-    this.storage.setItem(storageKey(run.id), JSON.stringify({ ...run, integrity }));
+    this.storage.setItem(dreamingRunStorageKey(run.id), JSON.stringify({ ...run, integrity }));
     return true;
   }
 
@@ -68,7 +68,7 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
 
   async insert(run: DreamingRun): Promise<boolean> {
     return this.exclusive(async () => {
-      if (this.storage.getItem(storageKey(run.id)) !== null || !await this.checkSources(run)) return false;
+      if (this.storage.getItem(dreamingRunStorageKey(run.id)) !== null || !await this.checkSources(run)) return false;
       return this.save(run);
     });
   }

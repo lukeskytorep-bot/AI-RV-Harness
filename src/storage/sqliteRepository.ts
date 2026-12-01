@@ -1,3 +1,4 @@
+import { SqliteDreamingMemoryStore } from "./sqlite/dreamingMemoryStore";
 import { SqliteDreamingRunStore } from "./sqlite/dreamingRunStore";
 import { DreamingRuns } from "./dreamingRuns";
 import { SqliteNativeConnectionsRepository } from "./sqlite/nativeConnectionsRepository";
@@ -34,10 +35,8 @@ import { SqliteControlledPurge } from "./sqlite/controlledPurge";
 
 export class SqliteRepository implements AppRepository {
   get dreaming() {
-    return new DreamingRuns(new SqliteDreamingRunStore({
-      select: selectDatabaseReadonly,
-      write: (query, values) => this.executeWrite(query, values),
-    }));
+    const io = { select: selectDatabaseReadonly, write: (query: string, values: unknown[]) => this.executeWrite(query, values) };
+    return new DreamingRuns(new SqliteDreamingRunStore(io), Date.now, new SqliteDreamingMemoryStore(io));
   }
 
   get nativeConnections() { return new SqliteNativeConnectionsRepository({select:(q,v)=>selectDatabaseReadonly(q,v??[]),executeTransaction:s=>this.executeTransaction(s)}); }

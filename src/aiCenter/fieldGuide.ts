@@ -1,3 +1,4 @@
+import { estimateFieldGuideTokens } from "./memoryValidation";
 import { sha256Text } from "../application/sha256";
 import type { ProviderConfig, ProviderModel } from "../providers/types";
 import {
@@ -29,10 +30,6 @@ export class FieldGuideLinkRequiredError extends Error {
     super("A preserved legacy Viewer prompt requires explicit Field Guide identity and language linking in Viewer Learning before this Viewer can start a new session.");
     this.name = "FieldGuideLinkRequiredError";
   }
-}
-
-export function estimateFieldGuideTokens(content: string): number {
-  return Math.ceil((content.length / 3.5) * 1.15);
 }
 
 async function ensureViewerIdentity(input: {
@@ -206,3 +203,5 @@ export async function viewerSystemPromptSnapshotFromFieldGuide(
     fieldGuide,
   };
 }
+
+export { estimateFieldGuideTokens } from "./memoryValidation";

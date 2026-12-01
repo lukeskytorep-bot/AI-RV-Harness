@@ -13,7 +13,7 @@ describe("AI Center repository boundary", () => {
   it("keeps AppRepository stable and delegates the complete AI identity/Viewer Notes surface", () => {
     expect(contract).toContain("ensureAiIdentity(input");
     expect(contract).toContain("restoreViewerNoteVersion(aiIdentityId");
-    expect(browserFacade).toContain("new BrowserAiCenterRepository()");
+    expect(browserFacade).toContain("new BrowserAiCenterRepository({ storage: this.atomicMemory.storage })");
     expect(sqliteFacade).toContain("new SqliteAiCenterRepository({");
     for (const method of methods) {
       expect(browserFacade).toContain(`${method}: AppRepository[\"${method}\"]`);

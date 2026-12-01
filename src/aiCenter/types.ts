@@ -62,6 +62,11 @@ export interface ViewerNoteSettings {
 
 export interface ViewerNoteSourceSnapshot {
   schemaVersion: 1;
+  sourceKind?: "dreaming";
+  dreamingRunId?: string;
+  dreamingSnapshotSha256?: string;
+  dreamingRequestSha256?: string;
+  dreamingResponseSha256?: string;
   sessionId: string;
   sessionCode: string;
   workspaceId: string;

@@ -1,3 +1,4 @@
+import { planDreamingSettlement, type DreamingMemoryStage, type DreamingMemoryStore, type DreamingSettlementMode } from "./dreamingSettlement";
 import { sha256Text } from "../application/sha256";
 import {
   assertDreamingAttemptKey, assertDreamingOutcome, assertDreamingSnapshot, mayRetryDreamingAttempt, sameDreamingTurn,
@@ -9,7 +10,7 @@ import type { DreamingRunStore } from "./contracts/dreamingRepository";
 const LEASE_MS = 30_000;
 
 export class DreamingRuns {
-  constructor(private readonly store: DreamingRunStore, private readonly clock = Date.now) {}
+  constructor(private readonly store: DreamingRunStore, private readonly clock = Date.now, private readonly memory?: DreamingMemoryStore) {}
 
   async list(scope: DreamingScope): Promise<DreamingRun[]> {
     const runs: DreamingRun[] = [];
@@ -42,6 +43,8 @@ export class DreamingRuns {
         || attempt.ownerEpoch > run.ownerEpoch
         || (attempt.contractSha256 !== undefined && !/^[a-f0-9]{64}$/.test(attempt.contractSha256))
         || (attempt.outcome?.kind === "response_received" && attempt.outcome.receipt.contractSha256 !== attempt.contractSha256)
+        || (attempt.guideDependency !== undefined && (attempt.operation !== "viewer_notes"
+          || !attempt.guideDependency || (attempt.guideDependency.versionId !== null && typeof attempt.guideDependency.versionId !== "string")))
         || (attempt.slot === 1 && (previous === undefined || !mayRetryDreamingAttempt(previous)))) {
         throw new Error("Invalid Dreaming attempt ledger.");
       }
@@ -67,6 +70,7 @@ export class DreamingRuns {
       language: snapshot.language,
       modelRoute: snapshot.modelRoute,
       sources: snapshot.sources.map(({ sessionId, eventId, text }) => ({ sessionId, eventId, text })),
+      ...(snapshot.fieldGuideLanguage ? { fieldGuideLanguage: snapshot.fieldGuideLanguage } : {}),
       fieldGuideVersionId: snapshot.fieldGuideVersionId,
       viewerNotesVersionId: snapshot.viewerNotesVersionId,
     };
@@ -110,6 +114,31 @@ export class DreamingRuns {
     });
   }
 
+  async getMemorySettlement(scope: DreamingScope, id: string, stage: DreamingMemoryStage) {
+    if (!this.memory) throw new Error("Dreaming memory settlement is unavailable.");
+    return this.memory.result(scope, id, stage);
+  }
+
+  async settleMemory(scope: DreamingScope, id: string, lease: DreamingLease, stage: DreamingMemoryStage, mode: DreamingSettlementMode = "apply") {
+    if (!this.memory) throw new Error("Dreaming memory settlement is unavailable.");
+    const existing = await this.memory.result(scope, id, stage);
+    if (existing) return existing;
+    const run = await this.get(scope, id);
+    if (!run || run.phase !== "running" || run.owner !== lease.owner
+      || run.ownerEpoch !== lease.epoch || run.expiresAt <= this.clock()) {
+      throw new Error("Dreaming lease was lost.");
+    }
+    const plan = await planDreamingSettlement(this.memory, run, stage, mode);
+    try {
+      return await this.memory.settle(run, plan);
+    } catch (error) {
+      // A transport error can be reported after commit.
+      const committed = await this.memory.result(scope, id, stage);
+      if (committed) return committed;
+      throw error;
+    }
+  }
+
   async renew(scope: DreamingScope, id: string, lease: DreamingLease): Promise<void> {
     await this.owned(scope, id, lease, (run, now) => { run.expiresAt = now + LEASE_MS; });
   }
@@ -134,16 +163,26 @@ export class DreamingRuns {
   async reserve(scope: DreamingScope, id: string, lease: DreamingLease, key: DreamingAttemptKey, contractSha256: string): Promise<void> {
     assertDreamingAttemptKey(key);
     if (typeof contractSha256 !== "string" || !/^[a-f0-9]{64}$/.test(contractSha256)) throw new Error("Invalid Dreaming request contract hash.");
+    if (key.operation !== "review" && this.memory && await this.memory.result(scope, id, key.operation)) {
+      throw new Error("Dreaming memory stage is already settled.");
+    }
+    const guide = key.operation === "viewer_notes" && this.memory ? await this.memory.result(scope, id, "field_guide") : null;
+    if (key.operation === "viewer_notes" && this.memory && (!guide || guide.status === "conflict")) {
+      throw new Error("Viewer Notes require the settled Field Guide.");
+    }
     await this.owned(scope, id, lease, run => {
       if (run.attempts.some(attempt => !attempt.outcome || attempt.outcome.kind === "dispatch_unknown"
         || (attempt.outcome.kind === "response_received" && !attempt.outcome.validation))) {
         throw new Error("Resolve the uncertain Dreaming attempt before dispatch.");
       }
+      if (key.operation !== "review" && run.memorySettlements?.[key.operation]) {
+        throw new Error("Dreaming memory stage is already settled.");
+      }
       const attempts = run.attempts.filter(attempt => sameDreamingTurn(attempt, key));
       if (key.slot !== attempts.length || attempts.some(attempt => !mayRetryDreamingAttempt(attempt.outcome))) {
         throw new Error("Dreaming attempt was already reserved or is out of order.");
       }
-      run.attempts.push({ operation: key.operation, turn: key.turn, slot: key.slot, ownerEpoch: lease.epoch, contractSha256, outcome: null });
+      run.attempts.push({ operation: key.operation, turn: key.turn, slot: key.slot, ownerEpoch: lease.epoch, contractSha256, ...(guide ? { guideDependency: { versionId: guide.versionId } } : {}), outcome: null });
     });
   }
 

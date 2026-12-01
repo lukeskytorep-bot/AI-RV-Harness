@@ -122,6 +122,9 @@ export class BrowserFieldGuideRepository implements FieldGuideRepository {
         throw new Error("Field Guide version lineage cannot cross Viewer identity or language.");
       }
     }
+    if (input.previousVersionId !== undefined && input.previousVersionId !== settings.activeVersionId) {
+      throw new Error("STALE_FIELD_GUIDE_BASE");
+    }
     const currentVersions = allVersions.filter((item) => item.aiIdentityId === input.aiIdentityId && item.language === input.language);
     const versionNumber = Math.max(0, ...currentVersions.map((item) => item.versionNumber)) + 1;
     const createdAt = this.now();
