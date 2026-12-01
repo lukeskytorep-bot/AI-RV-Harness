@@ -1,5 +1,14 @@
 import { sha256Text } from "../application/sha256";
+import { fieldPerceptionLexicon } from "../aiCenter/fieldLexicon";
+import { executeDreamingMemory } from "../dreaming/memoryExecution";
+import { executeDreamingReview } from "../dreaming/reviewExecution";
 import type { DreamingPreparation } from "../dreaming/preparationContract";
+import { resolveGenerationSettings } from "../providers/capabilities";
+import { learningObjectOutputAllowance } from "../providers/operationResourceProfiles";
+import type { ProviderChatAttempt } from "../providers/requestExecutor";
+import { resolveProviderTimeoutPolicy } from "../providers/streamingPolicy";
+import type { ModelCapabilities } from "../providers/types";
+import type { AppRepository } from "./repository";
 import { SqliteDreamingMemoryStore } from "./sqlite/dreamingMemoryStore";
 import { BrowserDreamingMemoryStore } from "./browser/dreamingMemoryStore";
 import { AtomicDreamingMemoryStorage } from "./browser/dreamingMemoryStorage";
@@ -407,6 +416,101 @@ async function preparedSnapshot(): Promise<DreamingSnapshot> {
 }
 
 describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("%s Dreaming memory", (_name, setup) => {
+  it("uses the last repair slot, hands the exact Guide to Notes and keeps partial results across reopening", async () => {
+    const fixture = setup();
+    const modelRoute = "provider:m";
+    const provider = "custom_openai";
+    const capabilities: ModelCapabilities = {
+      source: "provider", contextTokens: 200_000, maxOutputTokens: 60_000, inputModalities: ["text"],
+      outputModalities: ["text"], supportsVision: false, supportsStreaming: false,
+      reasoning: { supported: false, efforts: [], confidence: "unknown" }, temperature: { supported: false, confidence: "unknown" },
+      supportedParameters: ["max_tokens"], capturedAt: "t",
+    };
+    const config = { id: "pc", provider, credentialId: "credential", credentialFingerprint: "fp", enabled: true };
+    const model = { provider, providerConfigId: config.id, modelId: "m", route: modelRoute, capabilities };
+    const identity = { id: "v", profileId: "p", role: "viewer", routeStatus: "available", provider, providerConfigId: "pc",
+      credentialFingerprint: "fp", modelId: "m", modelRoute };
+    const prepared = await preparedSnapshot();
+    const repository = (store: DreamingRuns) => ({
+      dreaming: store,
+      listProfiles: async () => [{ id: "p" }],
+      listProviderConfigs: async () => [config],
+      listProviderModels: async () => [model],
+      listAiIdentities: async () => [identity],
+      listFieldGuideVersions: async (id: string, language: "pl" | "en") => {
+        if ("fieldGuide" in fixture) return fixture.fieldGuide.listFieldGuideVersions(id, language);
+        return fixture.source.prepare(`SELECT id, content, content_sha256, source_snapshot_json
+          FROM field_guide_versions WHERE ai_identity_id = ? AND language = ?`).all(id, language).map(row => ({
+          id: row.id, content: row.content, contentSha256: row.content_sha256,
+          sourceSnapshot: JSON.parse(String(row.source_snapshot_json)),
+        }));
+      },
+    } as unknown as AppRepository);
+    const operations = ["review", "field_guide", "viewer_notes"] as const;
+    const budgets = operations.flatMap(operation => ([0, 1] as const).map(slot => {
+      const maxOutputTokens = operation === "review" ? (slot === 0 ? 32768 : 49152)
+        : learningObjectOutputAllowance(operation === "field_guide" ? 2048 : 1024, slot, "training_reveal");
+      return { operation, slot, requestedOutputTokens: maxOutputTokens, effectiveOutputTokens: maxOutputTokens,
+        inputTokens: 50_000, requiredContext: 150_000, verified: true, settings: resolveGenerationSettings(capabilities, { maxOutputTokens }),
+        timeout: resolveProviderTimeoutPolicy("analytical", 120_000) };
+    }));
+    prepared.preparation = {
+      ...prepared.preparation!,
+      route: { ...prepared.preparation!.route, credentialId: config.credentialId, normalizedBaseUrl: null,
+        capabilities, streamingMode: "non_streaming", customOutputTokenField: null },
+      lexicon: { ...fieldPerceptionLexicon("pl"), mode: "concepts" },
+      resources: { reviewProtocol: 1, lexiconIndexVersion: 1, timeoutMs: 120_000, fullSessionRead: false,
+        maxReviewTurns: 4, maxDispatches: 12, maxReviewResultTokens: 2048, slotsPerOperation: 2,
+        sourceBatches: [["s"]], controllerInstruction: "Review → Field Guide → Viewer Notes", budgets },
+    };
+    const store = fixture.open();
+    const runId = "execution";
+    await store.create(scope, runId, prepared);
+    const oversize = "High and low contours. ".repeat(310);
+    const guide = "Exact learned Field Guide.\n";
+    const response = (content: string) => ({
+      content, finishReason: "stop", usage: {},
+      responseEvidence: { version: 1 as const, transportOutcome: "response_finished" as const, boundary: "body_read" as const },
+    });
+    const update = (fieldGuide: string) => response(JSON.stringify({
+      decision: "UPDATE", fieldGuide, changeSummary: "Hypothesis grounded in the review.", sourceIds: ["s"],
+    }));
+    const attempt = vi.fn<ProviderChatAttempt>()
+      .mockResolvedValueOnce(response(JSON.stringify({ version: 1, action: "DONE", summary: "Review hypothesis", sourceIds: ["s"] })))
+      .mockResolvedValueOnce(update(oversize))
+      .mockResolvedValueOnce(update(guide))
+      .mockResolvedValueOnce(response("{"))
+      .mockResolvedValueOnce(response("{"));
+    const input = { repository: repository(store), scope, runId, attempt };
+    await expect(executeDreamingMemory(input)).rejects.toThrow("accepted review");
+    expect(attempt).not.toHaveBeenCalled();
+    expect((await executeDreamingReview(input)).state).toBe("done");
+    const controller = new AbortController();
+    await expect(executeDreamingMemory({
+      ...input, signal: controller.signal, onMemoryProgress: progress => {
+        if (progress.stage === "viewer_notes") controller.abort();
+      },
+    })).rejects.toMatchObject({ name: "AbortError" });
+    expect(attempt).toHaveBeenCalledTimes(3);
+    const reopened = repository(fixture.open());
+    const result = await executeDreamingMemory({ ...input, repository: reopened });
+    expect(result).toMatchObject({ state: "partial", results: {
+      field_guide: { status: "updated" }, viewer_notes: { status: "preserved", versionId: null },
+    } });
+    expect(attempt.mock.calls.map(([request]) => request.settings.effective.maxOutputTokens))
+      .toEqual([32768, ...budgets.slice(2).map(budget => budget.requestedOutputTokens)]);
+    const prompt = (call: number) => attempt.mock.calls[call][0].messages[1].content;
+    expect(prompt(2)).toContain(oversize);
+    expect(prompt(2)).toContain("1843");
+    const notesData = JSON.parse(prompt(3).split("INPUT DATA (JSON):\n")[1]);
+    expect(notesData.settledFieldGuide).toMatchObject({
+      content: guide, sha256: await sha256Text(guide), versionId: result.results.field_guide?.versionId,
+    });
+    const noDispatch = vi.fn<ProviderChatAttempt>();
+    await expect(executeDreamingMemory({ ...input, repository: reopened, attempt: noDispatch })).resolves.toEqual(result);
+    expect(noDispatch).not.toHaveBeenCalled();
+  });
+
   it("atomically persists the selected common guide and rejects stale memory or a competing choice", async () => {
     const { open } = setup();
     const runs = open();

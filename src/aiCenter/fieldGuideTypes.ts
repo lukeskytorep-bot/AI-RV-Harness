@@ -85,7 +85,14 @@ export interface FieldGuideBundle {
   activationEvents: FieldGuideActivationEvent[];
 }
 
+export interface SharedFieldGuideBinding {
+  version: 1;
+  sessionLanguage: FieldGuideLanguage;
+  documentLanguage: FieldGuideLanguage;
+}
+
 export interface FieldGuideSessionSnapshot {
+  sharedGuideBinding?: SharedFieldGuideBinding;
   baseVocabularyEnabled?: false;
   aiIdentityId: string;
   language: FieldGuideLanguage;

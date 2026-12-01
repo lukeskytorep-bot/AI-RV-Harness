@@ -94,8 +94,10 @@ export function dreamingReviewProgress(run: DreamingRun): DreamingReviewProgress
     }
     const turn = nextDreamingReviewTurn(run, progress);
     const outcome = attempt.outcome;
-    if (outcome?.kind === "response_received") {
+    if (outcome?.kind === "response_received" || (outcome?.kind === "failed" && outcome.evidence)) {
       turn.activeSourceIds.forEach(id => progress.suppliedSessions.add(id));
+    }
+    if (outcome?.kind === "response_received") {
       if (!outcome.validation) {
         progress.unvalidated = attempt;
         continue;

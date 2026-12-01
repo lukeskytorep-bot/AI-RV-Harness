@@ -159,6 +159,22 @@ describe("DREAM-3 review", () => {
     ]);
   });
 
+  it("keeps failed response counters and delivery evidence even without a DONE", async () => {
+    const harness = await fixture();
+    const chat = vi.fn<ProviderChatAttempt>()
+      .mockResolvedValueOnce({ ...response("partial", "length"), providerRequestId: "first", usage: { inputTokens: 1234, outputTokens: 32768 } })
+      .mockResolvedValueOnce({ ...response("partial", "length"), providerRequestId: "second", usage: { outputTokens: 49152 } });
+    expect((await harness.review(chat)).state).toBe("failed");
+    const run = await harness.load();
+    expect(run.attempts[0].outcome).toMatchObject({
+      kind: "failed", reason: "output_limit", evidence: { providerRequestId: "first", usage: { inputTokens: 1234, outputTokens: 32768 } },
+    });
+    const second = run.attempts[1].outcome;
+    expect(second).toMatchObject({ kind: "failed", evidence: { providerRequestId: "second", usage: { outputTokens: 49152 } } });
+    if (second?.kind === "failed") expect(second.evidence?.usage?.inputTokens).toBeUndefined();
+    await expect(classifyDreamingSourceHistory(run.snapshot.sources, [run])).resolves.toEqual({ "s1-event": "repeated" });
+  });
+
   it("resumes a stored receipt with no second call and proves history through saved receipts", async () => {
     const harness = await fixture();
     const lease = await harness.store.claim(scope, "run", "original");

@@ -2,12 +2,28 @@ import { newRunGenerationSettings } from "../providers/customCompatibility";
 import { parseProviderFinalCandidate } from "../providers/finalCandidate";
 import { assertAbortOwnership } from "../application/abortOwnership";
 import { sha256Text } from "../application/sha256";
-import { callWithAnalyticalOutputRecovery, isOutputLimitFailure } from "../providers/outputRecovery";
+import { assertCompleteAnalyticalResponse, callWithAnalyticalOutputRecovery, isOutputLimitFailure } from "../providers/outputRecovery";
 import { executeProviderChat, ProviderExecutionError, type ProviderChatAttempt } from "../providers/requestExecutor";
 import { ProviderCallError } from "../providers/providerError";
 import { classifyProviderAttempt, parseProviderResponseEvidence } from "../providers/responseEvidence";
 import type { ProviderConfig, ProviderChatResponse, ProviderMessage } from "../providers/types";
 import type { AppRepository } from "../storage/repository";
+
+export const LEARNING_PROPOSAL_SLOTS = [0, 1] as const;
+
+export function evaluateLearningDocument<T>(
+  response: ProviderChatResponse, parse: (text: string) => T, validate: (value: T) => void,
+  isCapacityError: (cause: unknown) => boolean,
+): T {
+  try { assertCompleteAnalyticalResponse(response); }
+  catch (cause) { throw new LearningProposalFailure("FAILED_PROVIDER", String(cause), 0); }
+  let value: T;
+  try { value = parse(response.content); }
+  catch (cause) { throw new LearningProposalFailure("FAILED_PARSE", String(cause), 0); }
+  try { validate(value); }
+  catch (cause) { throw new LearningProposalFailure(isCapacityError(cause) ? "FAILED_CAPACITY" : "FAILED_SCHEMA", String(cause), 0); }
+  return value;
+}
 
 export interface LearningSettlement {
   kind: "field_guide" | "viewer_notes";
@@ -87,7 +103,7 @@ export async function executeLearningProposal<T>(input: {
   const entries = events.filter(e => e.eventType === LEARNING_ATTEMPT_EVENT && e.metadata?.kind === kind && e.metadata?.packetHash === packetHash);
   let messages = input.messages;
   let lastFailure: LearningProposalFailure | undefined;
-  for (const slot of [0, 1] as const) {
+  for (const slot of LEARNING_PROPOSAL_SLOTS) {
     await assertAbortOwnership(signal);
     const start = entries.find(e => e.metadata?.slot === slot && e.metadata?.state === "reserved");
     const end = entries.find(e => e.metadata?.slot === slot && e.metadata?.state === "finished");

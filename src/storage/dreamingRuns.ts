@@ -1,9 +1,10 @@
+import { parseProviderResponseEvidence } from "../providers/responseEvidence";
 import type { DreamingGuideEvidence } from "../dreaming/preparationContract";
 import { dreamingReviewProgress } from "../dreaming/review";
 import { planDreamingSettlement, type DreamingMemoryStage, type DreamingMemoryStore, type DreamingSettlementMode } from "./dreamingSettlement";
 import { sha256Text } from "../application/sha256";
 import {
-  assertDreamingAttemptKey, assertDreamingOutcome, assertDreamingSnapshot, mayRetryDreamingAttempt, sameDreamingTurn,
+  assertDreamingAttemptKey, assertDreamingReceipt, assertDreamingOutcome, assertDreamingSnapshot, mayRetryDreamingAttempt, sameDreamingTurn,
   type DreamingAttemptKey, type DreamingAttemptOutcome, type DreamingLease, type DreamingRun,
   type DreamingScope, type DreamingSnapshot, type DreamingResponseReceipt, type DreamingResponseValidation,
 } from "../dreaming/run";
@@ -143,6 +144,13 @@ export class DreamingRuns {
     });
   }
 
+  async getMemoryBases(scope: DreamingScope, id: string) {
+    if (!this.memory) throw new Error("Dreaming memory settlement is unavailable.");
+    const run = await this.get(scope, id);
+    if (!run) throw new Error("Dreaming run not found.");
+    return this.memory.bases(run);
+  }
+
   async getMemorySettlement(scope: DreamingScope, id: string, stage: DreamingMemoryStage) {
     if (!this.memory) throw new Error("Dreaming memory settlement is unavailable.");
     return this.memory.result(scope, id, stage);
@@ -228,7 +236,9 @@ export class DreamingRuns {
       const attempt = run.attempts.find(attempt => sameDreamingTurn(attempt, key) && attempt.slot === key.slot);
       if (!attempt || attempt.outcome || attempt.ownerEpoch !== lease.epoch) throw new Error("Dreaming result does not match an active reservation.");
       if (outcome.kind === "failed" && ["output_limit", "invalid_output", "provider_failure"].includes(outcome.reason)) {
-        attempt.outcome = { kind: outcome.kind, reason: outcome.reason };
+        assertDreamingOutcome(outcome);
+        const evidence = parseProviderResponseEvidence(outcome.evidence);
+        attempt.outcome = { kind: outcome.kind, reason: outcome.reason, ...(evidence ? { evidence } : {}) };
       } else if (outcome.kind === "dispatch_unknown") {
         attempt.outcome = { kind: outcome.kind };
       } else {
@@ -244,9 +254,11 @@ export class DreamingRuns {
       if (!attempt || attempt.outcome || attempt.ownerEpoch !== lease.epoch) {
         throw new Error("Dreaming response does not match an active reservation.");
       }
+      assertDreamingReceipt(response);
       const { text, contractSha256, responseId, inputTokens, outputTokens } = response;
+      const evidence = parseProviderResponseEvidence(response.evidence);
       if (contractSha256 !== attempt.contractSha256) throw new Error("Dreaming response contract does not match the reservation.");
-      const outcome = { kind: "response_received" as const, receipt: { text, contractSha256, responseId, inputTokens, outputTokens } };
+      const outcome = { kind: "response_received" as const, receipt: { text, contractSha256, responseId, inputTokens, outputTokens, ...(evidence ? { evidence } : {}) } };
       assertDreamingOutcome(outcome);
       attempt.outcome = outcome;
     });

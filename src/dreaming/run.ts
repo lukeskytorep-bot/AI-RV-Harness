@@ -1,3 +1,4 @@
+import { parseProviderResponseEvidence, type ProviderResponseEvidence } from "../providers/responseEvidence";
 import type { DreamingPreparation } from "./preparationContract";
 
 export interface DreamingSource {
@@ -37,6 +38,7 @@ export interface DreamingResponseReceipt {
   responseId?: string;
   inputTokens?: number;
   outputTokens?: number;
+  evidence?: ProviderResponseEvidence;
 }
 
 export type DreamingResponseValidation =
@@ -46,7 +48,7 @@ export type DreamingResponseValidation =
 export type DreamingAttemptOutcome =
   | { kind: "finished"; text: string }
   | { kind: "response_received"; receipt: DreamingResponseReceipt; validation?: DreamingResponseValidation }
-  | { kind: "failed"; reason: "output_limit" | "invalid_output" | "provider_failure" }
+  | { kind: "failed"; reason: "output_limit" | "invalid_output" | "provider_failure"; evidence?: ProviderResponseEvidence }
   | { kind: "dispatch_unknown" }
   | { kind: "resolved_unknown"; decision?: { reason: string; at: string; epoch: number; prior: "reserved" | "dispatch_unknown" } };
 
@@ -123,6 +125,7 @@ export function mayRetryDreamingAttempt(outcome: DreamingAttemptOutcome | null):
 export function assertDreamingReceipt(receipt: DreamingResponseReceipt): void {
   assertDreamingText(receipt.text);
   if (!/^[a-f0-9]{64}$/.test(receipt.contractSha256)
+    || (receipt.evidence !== undefined && !parseProviderResponseEvidence(receipt.evidence))
     || (receipt.responseId !== undefined && (typeof receipt.responseId !== "string" || receipt.responseId.length > 512))
     || [receipt.inputTokens, receipt.outputTokens].some(tokens => tokens !== undefined && (!Number.isSafeInteger(tokens) || tokens < 0))) {
     throw new Error("Invalid Dreaming response receipt.");
@@ -141,7 +144,8 @@ export function assertDreamingOutcome(outcome: DreamingAttemptOutcome | null): v
         || (outcome.validation?.kind === "rejected" && ["capacity", "invalid_json", "invalid_schema"].includes(outcome.validation.reason))) return;
       break;
     case "failed":
-      if (["output_limit", "invalid_output", "provider_failure"].includes(outcome.reason)) return;
+      if (["output_limit", "invalid_output", "provider_failure"].includes(outcome.reason)
+      && (outcome.evidence === undefined || parseProviderResponseEvidence(outcome.evidence))) return;
       break;
     case "dispatch_unknown":
       return;

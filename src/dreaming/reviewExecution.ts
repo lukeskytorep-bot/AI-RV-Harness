@@ -1,69 +1,6 @@
-import { requireExistingViewerIdentity } from "../aiCenter/viewerIdentitySelection";
-import { normalizedViewerBaseUrl } from "../aiCenter/viewerIdentityRoute";
-import { sha256Text } from "../application/sha256";
-import { preflightProviderCapacity, streamingTransportMode } from "../providers/capacityPreflight";
-import { resolveGenerationSettings } from "../providers/capabilities";
-import { estimateProviderInputTokens } from "../providers/inputTokenEstimate";
-import { discoverOpenRouterModelEndpoints } from "../providers/native";
-import { ANALYTICAL_OUTPUT_INITIAL_TOKENS, ANALYTICAL_OUTPUT_RECOVERY_TOKENS, assertCompleteAnalyticalResponse, isOutputLimitFailure } from "../providers/outputRecovery";
-import { executeProviderChat, type ProviderChatAttempt } from "../providers/requestExecutor";
-import { classifyProviderFailure, parseProviderResponseEvidence } from "../providers/responseEvidence";
-import type { ProviderChatResponse, ProviderMessage } from "../providers/types";
-import { runWithStreamingRepetitionGuard } from "../sessions/streamingRepetitionGuard";
-import { isTauriRuntime } from "../storage";
-import type { AppRepository } from "../storage/repository";
-import { assertDreamingReviewPlan, buildDreamingReviewMessages, dreamingReviewProgress, nextDreamingReviewTurn, parseDreamingReviewReply } from "./review";
-import { assertDreamingText, type DreamingAttemptKey, type DreamingResponseValidation, type DreamingRun, type DreamingScope } from "./run";
-
-async function currentReviewRoute(repository: AppRepository, run: DreamingRun) {
-  const { route } = assertDreamingReviewPlan(run);
-  const [profiles, configs, models] = await Promise.all([
-    repository.listProfiles(), repository.listProviderConfigs(), repository.listProviderModels(),
-  ]);
-  const config = configs.find(candidate => candidate.id === route.providerConfigId);
-  const model = models.find(candidate => candidate.providerConfigId === route.providerConfigId
-    && candidate.modelId === route.modelId && candidate.route === run.snapshot.modelRoute);
-  if (!profiles.some(profile => profile.id === run.scope.profileId && !profile.archivedAt)
-    || !config || !model || config.provider !== route.provider || config.credentialId !== route.credentialId
-    || (normalizedViewerBaseUrl(config.baseUrl) ?? null) !== route.normalizedBaseUrl
-    || streamingTransportMode(config) !== route.streamingMode
-    || (config.customOutputTokenField ?? null) !== route.customOutputTokenField) {
-    throw new Error("Dreaming Viewer route changed after preparation.");
-  }
-  const viewer = await requireExistingViewerIdentity({
-    repository, profileId: run.scope.profileId, identityId: run.scope.viewerId, providerConfig: config, model,
-  });
-  if (viewer.credentialFingerprint !== route.credentialFingerprint) throw new Error("Dreaming Viewer credential changed after preparation.");
-  return { config: { ...config, credentialFingerprint: viewer.credentialFingerprint }, model, viewer };
-}
-
-async function preflightReview(repository: AppRepository, run: DreamingRun, key: DreamingAttemptKey, messages: ProviderMessage[]) {
-  const preparation = assertDreamingReviewPlan(run);
-  const { config, model, viewer } = await currentReviewRoute(repository, run);
-  const maximum = key.slot === 0 ? ANALYTICAL_OUTPUT_INITIAL_TOKENS : ANALYTICAL_OUTPUT_RECOVERY_TOKENS;
-  const budget = preparation.resources.budgets.find(item => item.operation === "review" && item.slot === key.slot);
-  if (!budget?.verified || budget.requestedOutputTokens !== maximum || budget.settings.requested.maxOutputTokens !== maximum
-    || (config.provider === "openrouter" && !budget.routing?.only?.length)) {
-    throw new Error("Dreaming review output budget was not verified at preparation.");
-  }
-  const capabilities = config.provider === "openrouter" ? { ...model.capabilities, maxOutputTokens: undefined } : model.capabilities;
-  const settings = resolveGenerationSettings(capabilities, budget.settings.requested, { provider: config.provider });
-  if (settings.effective.maxOutputTokens !== maximum
-    || JSON.stringify(settings.effective) !== JSON.stringify(budget.settings.effective)) {
-    throw new Error("Dreaming effective model settings changed after preparation.");
-  }
-  const capacity = await preflightProviderCapacity({
-    config, model, settings, requestedOutputTokens: maximum,
-    inputTokens: estimateProviderInputTokens(messages).estimatedInputTokens,
-    credentialScope: viewer.credentialFingerprint, endpointScope: config.baseUrl ?? "",
-    ...(config.provider === "openrouter" ? {
-      discover: (id: string) => discoverOpenRouterModelEndpoints(config, id),
-      requireFreshDiscovery: true, existingRouting: budget.routing,
-    } : {}),
-  });
-  if (!capacity.verified) throw new Error("Dreaming review payload no longer fits the frozen provider route.");
-  return { config, modelId: model.modelId, capabilities: model.capabilities, settings, routing: capacity.routing, timeoutMs: preparation.resources.timeoutMs };
-}
+import { dispatchDreamingAttempt, loadDreamingRun, withDreamingLease, type DreamingExecutionInput } from "./attemptExecution";
+import { buildDreamingReviewMessages, dreamingReviewProgress, nextDreamingReviewTurn, parseDreamingReviewReply } from "./review";
+import type { DreamingAttemptKey, DreamingResponseValidation, DreamingRun } from "./run";
 
 function reviewDecision(run: DreamingRun, progress: ReturnType<typeof dreamingReviewProgress>, text: string): DreamingResponseValidation {
   try {
@@ -74,129 +11,27 @@ function reviewDecision(run: DreamingRun, progress: ReturnType<typeof dreamingRe
   }
 }
 
-function reviewReceipt(response: ProviderChatResponse, contractSha256: string) {
-  const evidence = parseProviderResponseEvidence(response.responseEvidence);
-  if (!evidence) return { outcome: { kind: "dispatch_unknown" as const } };
-  try {
-    assertCompleteAnalyticalResponse({ ...response, finishReason: evidence.finishReason ?? response.finishReason });
-    if (/content_filter|safety|refusal|tool_calls/i.test(evidence.finishReason ?? response.finishReason ?? "")) {
-      throw new Error("Unexpected Dreaming final response.");
-    }
-    assertDreamingText(response.content);
-  } catch (error) {
-    return { outcome: { kind: "failed" as const, reason: isOutputLimitFailure(error) ? "output_limit" as const : "invalid_output" as const } };
-  }
-  return {
-    receipt: {
-      text: response.content,
-      contractSha256,
-      responseId: evidence.providerRequestId,
-      inputTokens: evidence.usage?.inputTokens,
-      outputTokens: evidence.usage?.outputTokens,
-    },
-  };
-}
-
-export async function executeDreamingReview(input: {
-  repository: AppRepository;
-  scope: DreamingScope;
-  runId: string;
-  signal?: AbortSignal;
+export async function executeDreamingReview(input: DreamingExecutionInput & {
   onProgress?: (progress: ReturnType<typeof dreamingReviewProgress>) => void;
-  attempt?: ProviderChatAttempt;
 }) {
   const { repository, scope, runId } = input;
-  const store = repository.dreaming;
-  const load = async () => {
-    const run = await store.get(scope, runId);
-    if (!run) throw new Error("Dreaming run not found.");
-    return run;
-  };
   input.signal?.throwIfAborted();
-  const initial = await load();
-  const initialProgress = dreamingReviewProgress(initial);
-  if (initialProgress.state !== "ready") return initialProgress;
-  const owner = crypto.randomUUID();
-  const lease = await store.claim(scope, runId, owner);
-  try {
+  const initial = dreamingReviewProgress(await loadDreamingRun(input));
+  if (initial.state !== "ready") return initial;
+  return withDreamingLease(input, async lease => {
     for (;;) {
       input.signal?.throwIfAborted();
-      const run = await load();
+      const run = await loadDreamingRun(input);
       const progress = dreamingReviewProgress(run);
       input.onProgress?.(progress);
       if (progress.state !== "ready") return progress;
 
       const key: DreamingAttemptKey = { operation: "review", turn: progress.turn, slot: progress.slot };
       if (progress.unvalidated?.outcome?.kind === "response_received") {
-        await store.validateResponse(scope, runId, lease, key, reviewDecision(run, progress, progress.unvalidated.outcome.receipt.text));
-        continue;
-      }
-
-      if (!input.attempt && !isTauriRuntime()) {
-        throw new Error(run.snapshot.language === "pl" ? "Przegląd Dreaming wymaga aplikacji desktopowej." : "Dreaming review requires the desktop app.");
-      }
-      const messages = buildDreamingReviewMessages(run, progress);
-      const dispatch = await preflightReview(repository, run, key, messages);
-      const hash = await sha256Text(JSON.stringify({ run: run.snapshotSha256, key, messages, settings: dispatch.settings, routing: dispatch.routing }));
-      let reserved = false;
-      const heartbeatAbort = new AbortController();
-      let heartbeat: ReturnType<typeof setInterval> | undefined;
-      let renewal = Promise.resolve();
-      const signal = input.signal ? AbortSignal.any([input.signal, heartbeatAbort.signal]) : heartbeatAbort.signal;
-      let response: ProviderChatResponse;
-      try {
-        signal.throwIfAborted();
-        response = await runWithStreamingRepetitionGuard({
-          parentSignal: signal, language: run.snapshot.language,
-          execute: (guardSignal, internalOnStreamEvent) => executeProviderChat({
-            config: dispatch.config, modelId: dispatch.modelId,
-            messages, settings: dispatch.settings, timeoutMs: dispatch.timeoutMs,
-            operationId: "dreaming.review", operationKind: "post_reveal_viewer",
-            configuredRetries: 0, capacityProtectedRouting: true, requireVerifiedRouting: true,
-            providerRouting: dispatch.routing, signal: guardSignal, internalOnStreamEvent, attempt: input.attempt,
-            onAttemptStart: async () => {
-              const current = await currentReviewRoute(repository, run);
-              if (JSON.stringify(current.config) !== JSON.stringify(dispatch.config)
-                || JSON.stringify(current.model.capabilities) !== JSON.stringify(dispatch.capabilities)) {
-                throw new Error("Dreaming provider configuration changed during preflight.");
-              }
-              guardSignal.throwIfAborted();
-              await store.reserve(scope, runId, lease, key, hash);
-              reserved = true;
-              heartbeat = setInterval(() => {
-                renewal = renewal.then(async () => {
-                  if (!signal.aborted) await store.renew(scope, runId, lease);
-                }).catch(error => heartbeatAbort.abort(error));
-              }, 10_000);
-            },
-          }),
-        });
-      } catch (error) {
-        if (heartbeat) clearInterval(heartbeat);
-        await renewal;
-        if (!reserved || heartbeatAbort.signal.aborted) throw error;
-        const outcome = classifyProviderFailure(error);
-        await store.record(scope, runId, lease, key, outcome === "dispatch_unknown"
-          ? { kind: "dispatch_unknown" }
-          : { kind: "failed", reason: isOutputLimitFailure(error) ? "output_limit" : "provider_failure" });
-        input.signal?.throwIfAborted();
-        continue;
-      } finally {
-        if (heartbeat) clearInterval(heartbeat);
-      }
-      await renewal;
-      heartbeatAbort.signal.throwIfAborted();
-      const receipt = reviewReceipt(response, hash);
-      if (receipt.receipt) {
-        await store.recordResponse(scope, runId, lease, key, receipt.receipt);
+        await repository.dreaming.validateResponse(scope, runId, lease, key, reviewDecision(run, progress, progress.unvalidated.outcome.receipt.text));
       } else {
-        await store.record(scope, runId, lease, key, receipt.outcome);
+        await dispatchDreamingAttempt(input, lease, run, key, buildDreamingReviewMessages(run, progress));
       }
     }
-  } finally {
-    const run = await store.get(scope, runId);
-    if (run?.owner === owner && run.ownerEpoch === lease.epoch && run.expiresAt > Date.now()) {
-      await store.stop(scope, runId, lease);
-    }
-  }
+  });
 }

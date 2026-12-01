@@ -254,18 +254,30 @@ fragment text. The next request includes explicit outcomes and the cumulative
 distinct fragments. The full mode includes the exact lexicon once per request.
 The controller requires DONE on the final available turn, validates the
 required session IDs against the active batch, and reserves a synthesis turn
-when there are multiple batches. The final review result is ready for DREAM-4.
+when there are multiple batches. An accepted DONE is required before either
+memory stage runs.
 
 Source history compares the current event ID and content hash with the most
-recent prior run containing a response receipt for the batch that supplied that
-event. An earlier preparation alone supplies no review evidence. Repeated and
+recent prior run containing evidence of a finished provider response for the batch
+that supplied that event. This includes confirmed output-limit failures. The
+ledger preserves reported usage and request IDs on such failures, leaving
+unreported token counts absent. Preparation alone supplies no review evidence. Repeated and
 changed sources stay in the selected scope and are shown in Dry Run and the
 review payload. Before each dispatch, the controller revalidates the frozen
 Viewer binding and quoted payload capacity. OpenRouter uses fresh discovery and
 restricts selection to endpoints in the frozen, verified allowlist. The shared
 executor runs at most one physical generation per durable slot, with explicit
 output allowances of 32768 and 49152. A lost lease blocks future dispatches.
-Field Guide and Viewer Notes update execution remains the next stage.
+
+Field Guide runs first and Viewer Notes receives the exact version settled by
+that run, including the verified frozen version for NO_CHANGE. Each proposal
+must use the accepted review's source IDs. The stages share Training's
+document validators, output allowance, and capacity repair instructions. Each
+has two durable slots. A completed response is recorded before validation and
+atomic settlement, so Resume can finish local work without another generation.
+Exhausted failures preserve the previous document. A preserved document and a
+successfully settled document yield a partial run. A conflict with newer
+memory stops further writes. Unknown dispatch outcomes stop automatic retries.
 
 For new preparations, the SHA-256 of each active language guide is verified.
 The selected and unselected guide IDs and hashes are frozen. Exact texts used

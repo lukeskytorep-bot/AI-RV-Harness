@@ -181,7 +181,7 @@ describe("Viewer Notes", () => {
   });
 
 
-  it.each(["clean-start","training-complete","training-length","training-json","training-capacity","training-capacity-json","stop-length","stop-json","missing-policy","wrong-policy","no-code-clean","no-code-initial","no-code-repair","no-code-clean-repair","no-code-recovery"] as const)("uses the exact prompt snapshot and post-update Field Guide for Reflection: %s", async scenario => {
+  it.each(["clean-start","training-complete","shared-guide","training-length","training-json","training-capacity","training-capacity-json","stop-length","stop-json","missing-policy","wrong-policy","no-code-clean","no-code-initial","no-code-repair","no-code-clean-repair","no-code-recovery"] as const)("uses the exact prompt snapshot and post-update Field Guide for Reflection: %s", async scenario => {
     const providerConfig: ProviderConfig = { id: "provider", provider: "openrouter", label: "Provider", credentialId: "credential", enabled: true, createdAt: "now", updatedAt: "now" };
     const model: ProviderModel = {
       providerConfigId: providerConfig.id,
@@ -195,7 +195,9 @@ describe("Viewer Notes", () => {
     const cleanStart = scenario === "clean-start";
     const effectivePrompt = cleanStart ? "LOCKED CORE IDENTITY" : "LOCKED CORE IDENTITY\nLOCKED BASE VOCABULARY\nFROZEN FIELD GUIDE BEFORE TRAINING";
     const effectivePromptSha = await sha256Text(effectivePrompt);
-    const frozenGuide = { aiIdentityId: "identity", language: "en" as const, versionId: "fg-before", versionNumber: 4, content: "guide before", contentSha256: await sha256Text("guide before"), estimatedTokens: 3, estimatorVersion: "conservative-char-v1" as const, capacityTokens: 2048 as const, modelRoute: model.route, capturedAt: "now", sourceKind: "factory-baseline" as const };
+    const guideLanguage = scenario === "shared-guide" ? "pl" as const : "en" as const;
+    const frozenGuide = { aiIdentityId: "identity", language: guideLanguage,
+      ...(scenario === "shared-guide" ? { sharedGuideBinding: { version: 1, sessionLanguage: "en", documentLanguage: "pl" } as const } : {}), versionId: "fg-before", versionNumber: 4, content: "guide before", contentSha256: await sha256Text("guide before"), estimatedTokens: 3, estimatorVersion: "conservative-char-v1" as const, capacityTokens: 2048 as const, modelRoute: model.route, capturedAt: "now", sourceKind: "factory-baseline" as const };
     const snapshot = {
       schemaVersion: 3, sessionId: "session_1", sessionCode: "RV-1", profileId: "profile", workspaceId: "workspace", providerConfigId: providerConfig.id, credentialId: "credential", provider: "openrouter", modelId: model.modelId, modelRoute: model.route,
       capabilitySnapshot: {}, capabilityCapturedAt: "now", generationSettings: { requested: {}, effective: {}, omitted: [] }, sessionLanguage: "en",
@@ -220,7 +222,7 @@ describe("Viewer Notes", () => {
       snapshot.protocol = { id: resource.id, version: resource.version, language: resource.language, variant: resource.variant, contentSha256: resource.contentSha256, fullContent: resource.content };
       snapshot.profileTargetCode = { policy: targetPolicy, renderProfileName: null, renderedPrompts: await Promise.all(renderProfileTargetCodeSteps(resource, undefined, snapshot.sessionCode, targetPolicy).map(async content => ({ content, sha256: await sha256Text(content) }))) };
     }
-    const afterGuide = { id: "fg-after", aiIdentityId: "identity", language: "en", versionNumber: 5, content: "guide after this exact training", contentSha256: await sha256Text("guide after this exact training"), estimatedTokens: 6, estimatorVersion: "conservative-char-v1", capacityTokensAtCreation: 2048, activationStatus: "active", sourceSessionId: "session_1", sourceSnapshot: { schemaVersion: 1, sourceKind: "training-reflection", profileId: "profile", capturedAt: "now", sourceSessionId: "session_1", fieldGuideUpdatePacketSha256: "field-packet" }, createdAt: "now" };
+    const afterGuide = { id: "fg-after", aiIdentityId: "identity", language: guideLanguage, versionNumber: 5, content: "guide after this exact training", contentSha256: await sha256Text("guide after this exact training"), estimatedTokens: 6, estimatorVersion: "conservative-char-v1", capacityTokensAtCreation: 2048, activationStatus: "active", sourceSessionId: "session_1", sourceSnapshot: { schemaVersion: 1, sourceKind: "training-reflection", profileId: "profile", capturedAt: "now", sourceSessionId: "session_1", fieldGuideUpdatePacketSha256: "field-packet" }, createdAt: "now" };
     const begin = vi.fn(async (input: Parameters<AppRepository["beginViewerNoteReflection"]>[0]) => ({ ...input, noteType: "viewer_self_notes", attemptCount: 0, status: "PENDING", createdAt: "now" }));
     const commit = vi.fn(async (input: Parameters<AppRepository["commitViewerNoteReflection"]>[0]) => cleanStart
       ? { status: "UPDATE" as const, version: { id: "first-notes", versionNumber: 1, contentSha256: input.contentSha256 } }
@@ -306,13 +308,13 @@ describe("Viewer Notes", () => {
     }
     const failed = ["training-json", "training-capacity", "training-capacity-json"].includes(scenario);
     expect(result?.settlement?.settlement).toBe(failed ? "failed_preserved" : "model_no_change");
-    expect(budgets).toEqual(scenario === "training-complete" ? [1024+32768] : [1024+32768,1024+49152]);
+    expect(budgets).toEqual((scenario === "training-complete" || scenario === "shared-guide") ? [1024+32768] : [1024+32768,1024+49152]);
     expect(snapshot.viewerNotes?.capacityTokens).toBe(1024);
     const userPrompt = chat.mock.calls[0][0].messages.find((message: { role: string; content: string }) => message.role === "user")?.content ?? "";
     expect(userPrompt).toContain(effectivePrompt);
     expect(userPrompt).toContain("guide after this exact training");
     expect(userPrompt).toContain("Version ID: fg-after");
-    expect(repository.listFieldGuideVersions).toHaveBeenCalledWith("identity", "en");
+    expect(repository.listFieldGuideVersions).toHaveBeenCalledWith("identity", guideLanguage);
     if (scenario === "training-capacity" || scenario === "training-capacity-json") {
       const retryPrompt = chat.mock.calls[1]?.[0].messages.find((message: { role: string; content: string }) => message.role === "user")?.content ?? "";
       expect(retryPrompt).toContain("Aim for no more than 921 estimated tokens for the complete new Viewer Notes text");

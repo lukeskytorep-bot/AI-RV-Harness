@@ -3,6 +3,7 @@ import { sameDreamingGuidePair } from "../../dreaming/commonGuide";
 import type { AiIdentity } from "../../aiCenter/types";
 import { prepareDreaming, startPreparedDreaming, type DreamingPreparationInput } from "../../dreaming/prepare";
 import { dreamingReviewProgress, type DreamingReviewProgress } from "../../dreaming/review";
+import { dreamingMemoryProgress, executeDreamingMemory, type DreamingMemoryProgress } from "../../dreaming/memoryExecution";
 import { executeDreamingReview } from "../../dreaming/reviewExecution";
 import type { DreamingRun } from "../../dreaming/run";
 import type { DreamingSourceCount } from "../../dreaming/sources";
@@ -32,6 +33,7 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
   const [saved, setSaved] = useState("");
   const [reviewRun, setReviewRun] = useState<DreamingRun>();
   const [review, setReview] = useState<DreamingReviewProgress>();
+  const [memory, setMemory] = useState<DreamingMemoryProgress>();
   const [running, setRunning] = useState(false);
   const reviewAbort = useRef<AbortController | null>(null);
 
@@ -45,14 +47,22 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
     setRunning(true);
     setError("");
     try {
-      setReview(await executeDreamingReview({
-        repository, scope: run.scope, runId: run.id, signal: controller.signal, onProgress: setReview,
-      }));
+      const execution = { repository, scope: run.scope, runId: run.id, signal: controller.signal };
+      const progress = await executeDreamingReview({ ...execution, onProgress: setReview });
+      setReview(progress);
+      if (progress.state === "done") {
+        controller.signal.throwIfAborted();
+        setMemory(await executeDreamingMemory({ ...execution, onMemoryProgress: setMemory }));
+      }
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
       try {
         const savedRun = await repository.dreaming.get(run.scope, run.id);
-        if (savedRun) setReview(dreamingReviewProgress(savedRun));
+        if (savedRun) {
+          const progress = dreamingReviewProgress(savedRun);
+          setReview(progress);
+          if (progress.state === "done") setMemory(await dreamingMemoryProgress({ repository, scope: run.scope, runId: run.id }));
+        }
       } catch {
         setError(pl ? "Nie udało się odczytać zapisanego postępu przeglądu." : "Could not reload the saved review progress.");
       }
@@ -68,6 +78,7 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
     setError("");
     setSaved("");
     setReview(undefined);
+    setMemory(undefined);
     setReviewRun(undefined);
   }
 
@@ -126,8 +137,8 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
         ? "Viewer korzysta z własnych wypowiedzi po Revealu z maksymalnie 10, 20 lub 30 ukończonych sesji RV i klasycznego Training w wybranym języku. Tryb słownika określa, czy późniejszy przegląd dostanie całą treść, czy odczyty pojęć. Po przeglądzie kolejność to Field Guide i Viewer Notes. Każdy dokument może pozostać bez zmian."
         : "The Viewer uses its own post-Reveal responses from up to 10, 20 or 30 completed RV and classic Training sessions in the chosen language. Lexicon mode selects the full reference or concept reads for review. Review precedes Field Guide and Viewer Notes, and either document can stay unchanged."}</p>
       <p>{pl
-        ? "Próba na sucho sprawdza sesje, wersje pamięci i pojemność trasy. Gdy oba języki mają różne rozwinięte przewodniki, wybierz jeden. Start zapisuje przygotowany przebieg oraz wybór wspólnego przewodnika. Start uruchamia przegląd. STOP przerywa kolejne wywołania."
-        : "Dry run checks sources, memory versions and route capacity. If both languages have distinct developed guides, choose one. Start saves the prepared run and shared guide choice. Start runs the review. STOP prevents further calls."}</p>
+        ? "Próba na sucho sprawdza sesje, wersje pamięci i pojemność trasy. Gdy oba języki mają różne rozwinięte przewodniki, wybierz jeden. Start zapisuje przygotowany przebieg oraz wybór wspólnego przewodnika. Start uruchamia przegląd i aktualizację pamięci po poprawnym wyniku. STOP blokuje kolejne wywołania."
+        : "Dry run checks sources, memory versions and route capacity. If both languages have distinct developed guides, choose one. Start saves the prepared run and shared guide choice. Start runs the review and updates memory after a valid result. STOP prevents further calls."}</p>
     </details>
     <div className="training-grid">
       <label>Viewer<select value={selectedViewer?.id ?? ""} disabled={busy || running} onChange={event => change(() => setViewerId(event.target.value))}>
@@ -143,8 +154,8 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
       {running
         ? <button className="stop-button" onClick={() => reviewAbort.current?.abort()}>STOP</button>
         : <button className="primary-button" disabled={!preview || preview.blockers.length > 0 || busy} onClick={() => void prepare(true)}>Start</button>}
-      {!running && reviewRun && review?.state === "ready" && <button className="secondary-button" disabled={busy}
-        onClick={() => void runReview(reviewRun)}>{pl ? "Wznów przegląd" : "Resume review"}</button>}
+      {!running && reviewRun && (review?.state === "ready" || memory?.state === "pending") && <button className="secondary-button" disabled={busy}
+        onClick={() => void runReview(reviewRun)}>{pl ? "Wznów" : "Resume"}</button>}
     </div>
     {busy && !running && <p role="status">{pl ? "Sprawdzanie danych…" : "Checking inputs…"}</p>}
     {error && <p role="alert" className="provider-error">{error}</p>}
@@ -165,6 +176,25 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
         }[item.status]}</li>))}</ul>}
       {review.result && <><p className="dreaming-guide-content">{review.result.summary}</p>
         <p>{pl ? "Sesje" : "Sessions"} {review.result.sourceIds.join(", ")}</p></>}
+    </section>}
+    {memory && <section aria-label={pl ? "Rozliczenie pamięci" : "Memory settlement"}>
+      <p role="status">{{
+        pending: running ? (pl ? "Aktualizacja pamięci…" : "Updating memory…") : (pl ? "Aktualizacja wstrzymana" : "Memory update paused"),
+        uncertain: pl ? "Niepewny wynik wywołania" : "Uncertain dispatch",
+        conflict: pl ? "Konflikt wersji lub pojemności" : "Version or capacity conflict",
+        complete: pl ? "Pamięć rozliczona" : "Memory settled",
+        partial: pl ? "Zakończono częściowo" : "Partially complete",
+        failed: pl ? "Zachowano oba dokumenty po nieudanych próbach" : "Both documents preserved after failed attempts",
+      }[memory.state]}{memory.stage && ` · ${memory.stage === "field_guide" ? "Field Guide" : "Viewer Notes"}`}</p>
+      {(["field_guide", "viewer_notes"] as const).map(stage => {
+        const result = memory.results[stage];
+        return result && <p key={stage}>{stage === "field_guide" ? "Field Guide" : "Viewer Notes"} · {{
+          updated: pl ? "zapisano nową wersję" : "new version saved",
+          no_change: pl ? "bez zmian" : "no change",
+          preserved: pl ? "zachowano poprzednią wersję" : "previous version preserved",
+          conflict: pl ? "konflikt" : "conflict",
+        }[result.status]}{result.versionId && ` · ${result.versionId}`}</p>;
+      })}
     </section>}
     {preview && <section>
       <h3>{pl ? "Wybrane sesje" : "Selected sessions"} ({preview.selection.selected.length}/{count})</h3>

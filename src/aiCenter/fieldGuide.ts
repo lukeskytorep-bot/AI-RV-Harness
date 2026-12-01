@@ -141,6 +141,9 @@ export async function prepareFieldGuideForSession(input: {
   if (!bundle || !active) throw new Error("Field Guide could not be initialized for this Viewer identity and language.");
   return {
     ...fieldGuideSessionSnapshot(active, bundle, input.model.route, now()),
+    ...(language !== input.language ? {
+      sharedGuideBinding: { version: 1 as const, sessionLanguage: input.language, documentLanguage: language },
+    } : {}),
     ...(input.profile.cleanStart ? { baseVocabularyEnabled: false as const } : {}),
   };
 }

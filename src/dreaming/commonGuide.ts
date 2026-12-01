@@ -1,4 +1,4 @@
-import type { FieldGuideBundle } from "../aiCenter/fieldGuideTypes";
+import type { FieldGuideBundle, FieldGuideVersion } from "../aiCenter/fieldGuideTypes";
 import { factoryViewerFieldGuide, isExactLegacyFactoryViewerEditable, stripKnownLockedBaseVocabulary } from "../resources/systemPrompts";
 
 type Language = "pl" | "en";
@@ -26,4 +26,12 @@ export function commonGuideChoice(
   const language = pl !== en ? (pl ? "pl" : "en")
     : bundles[sessionLanguage]?.activeVersion || !bundles[other]?.activeVersion ? sessionLanguage : other;
   return { language, needsChoice: false };
+}
+
+type GuidePair = Record<Language, Pick<FieldGuideVersion, "id" | "contentSha256"> | undefined>;
+
+export function sameDreamingGuidePair(before: GuidePair, after: GuidePair): boolean {
+  return (["pl", "en"] as const).every(language =>
+    before[language]?.id === after[language]?.id
+    && before[language]?.contentSha256 === after[language]?.contentSha256);
 }

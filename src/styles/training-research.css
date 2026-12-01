@@ -281,3 +281,16 @@
 .training-dreaming-button { justify-self: start; color: var(--accent); }
 .dreaming-panel { overflow-wrap: anywhere; }
 .dreaming-panel summary { cursor: pointer; }
+
+
+.dreaming-guide-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 1rem;
+}
+.dreaming-guide-content {
+  white-space: pre-wrap;
+  max-height: 24rem;
+  overflow: auto;
+  margin-bottom: .75rem;
+}

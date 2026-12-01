@@ -87,6 +87,24 @@ describe("Field Guide session foundation", () => {
     expect(reopened.createFieldGuideVersion).not.toHaveBeenCalled();
   });
 
+  it.each([["pl", "en"], ["en", "pl"]] as const)("binds the %s shared guide to a new %s session", async (documentLanguage, sessionLanguage) => {
+    const { repo } = repository({ active: { ...version("Shared content"), language: documentLanguage } });
+    vi.spyOn(repo, "getFieldGuideBundle");
+    const commonGuideLanguage = vi.fn(async () => documentLanguage);
+    Object.defineProperty(repo, "dreaming", { value: { commonGuideLanguage } });
+    const frozen = await prepareFieldGuideForSession({ repository: repo, profile, providerConfig, model, language: sessionLanguage });
+    expect(commonGuideLanguage).toHaveBeenCalledWith({ profileId: profile.id, viewerId: identity.id });
+    expect(repo.getFieldGuideBundle).toHaveBeenCalledWith(identity.id, documentLanguage);
+    expect(frozen).toMatchObject({
+      versionId: "version-1", language: documentLanguage,
+      sharedGuideBinding: { version: 1, sessionLanguage, documentLanguage },
+    });
+    const snapshot = await viewerSystemPromptSnapshotFromFieldGuide(frozen, sessionLanguage);
+    expect(snapshot.content).toContain(lockedViewerIdentity(sessionLanguage));
+    expect(snapshot.content).toContain("Shared content");
+    expect(snapshot.fieldGuide).toBe(frozen);
+  });
+
   it("bootstraps the factory Field Guide without the locked Base Vocabulary and freezes exact Viewer identity provenance", async () => {
     const { repo, createFieldGuideVersion } = repository();
     const snapshot = await prepareFieldGuideForSession({ repository: repo, profile, providerConfig, model, language: "en", now: () => now });

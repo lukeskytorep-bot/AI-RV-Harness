@@ -65,10 +65,13 @@ function packet(language: "pl" | "en" = "en"): FieldGuideUpdatePacket {
   };
 }
 
-function integrationHarness(options: { language?: "pl" | "en"; research?: boolean; cleanStart?: boolean } = {}) {
+function integrationHarness(options: { language?: "pl" | "en"; documentLanguage?: "pl" | "en"; unbound?: boolean; research?: boolean; cleanStart?: boolean } = {}) {
   const language = options.language ?? "en";
+  const documentLanguage = options.documentLanguage ?? language;
   const sessionFrozen: FieldGuideSessionSnapshot = {
-    ...frozen, language, lexiconId: `ai-field-perception-lexicon.${language}`,
+    ...frozen, language: documentLanguage, lexiconId: `ai-field-perception-lexicon.${documentLanguage}`,
+    ...(documentLanguage !== language && !options.unbound
+      ? { sharedGuideBinding: { version: 1, sessionLanguage: language, documentLanguage } as const } : {}),
     ...(options.cleanStart ? {
       content: "", contentSha256: createHash("sha256").update("").digest("hex"), estimatedTokens: 0,
       sourceKind: "clean-start", baseVocabularyEnabled: false,
@@ -77,14 +80,14 @@ function integrationHarness(options: { language?: "pl" | "en"; research?: boolea
   let currentRun = structuredClone(trainingRun);
   const created: FieldGuideVersion[] = [];
   const baseVersion: FieldGuideVersion = {
-    id: "fg-v1", aiIdentityId: identity.id, language, versionNumber: 1, content: sessionFrozen.content, contentSha256: sessionFrozen.contentSha256,
+    id: "fg-v1", aiIdentityId: identity.id, language: documentLanguage, versionNumber: 1, content: sessionFrozen.content, contentSha256: sessionFrozen.contentSha256,
     estimatedTokens: sessionFrozen.estimatedTokens, estimatorVersion: "conservative-char-v1", capacityTokensAtCreation: 2048, activationStatus: "active",
     sourceSnapshot: { schemaVersion: 1, sourceKind: sessionFrozen.sourceKind, profileId: "profile", capturedAt: "old" }, createdAt: "old",
   };
   let activeVersion = baseVersion;
   const bundle = (): FieldGuideBundle => ({
-    identityId: identity.id, language,
-    settings: { aiIdentityId: identity.id, language, capacityTokens: 2048, activeVersionId: activeVersion.id, updatedAt: "now" },
+    identityId: identity.id, language: documentLanguage,
+    settings: { aiIdentityId: identity.id, language: documentLanguage, capacityTokens: 2048, activeVersionId: activeVersion.id, updatedAt: "now" },
     activeVersion, versions: [activeVersion, ...created.filter((v) => v.id !== activeVersion.id)], activationEvents: [],
   });
   const snapshot = {
@@ -179,6 +182,49 @@ describe("Field Guide Update", () => {
     expect(result?.status).toBe("NO_CHANGE");
     expect(result?.audit.language).toBe(language);
     expect(result?.audit.lexiconId).toBe(`ai-field-perception-lexicon.${language}`);
+  });
+
+  it.each([
+    { language: "pl", documentLanguage: "en", instruction: "po angielsku", decision: "UPDATE" },
+    { language: "en", documentLanguage: "pl", instruction: "value in Polish", decision: "UPDATE" },
+    { language: "pl", documentLanguage: "en", instruction: "po angielsku", decision: "NO_CHANGE" },
+    { language: "en", documentLanguage: "pl", instruction: "value in Polish", decision: "NO_CHANGE" },
+  ] as const)("keeps $language evidence and the $documentLanguage shared version across repair and replay ($decision)", async ({ language, documentLanguage, instruction, decision }) => {
+    const h = integrationHarness({ language, documentLanguage });
+    const firstOutput = decision === "UPDATE"
+      ? JSON.stringify({ decision, fieldGuide: "x".repeat(9000), changeSummary: "oversized" })
+      : JSON.stringify({ decision, changeSummary: "base still useful" });
+    const finalGuide = documentLanguage === "pl" ? "Zachowaj rytm i kierunek." : "Keep rhythm and direction.";
+    const chat = vi.fn<NonNullable<Parameters<typeof runFieldGuideUpdate>[0]["chat"]>>()
+      .mockResolvedValueOnce(response(firstOutput))
+      .mockResolvedValueOnce(response(JSON.stringify({ decision, fieldGuide: finalGuide, changeSummary: "repaired" })));
+    const args = { budgetPolicy: "training_reveal" as const, repository: h.repository, trainingRun: h.run,
+      sessionId: "session-1", postRevealReview: "Review", providerConfig: provider, model, chat };
+    const result = await runFieldGuideUpdate(args);
+    expect(result?.audit).toMatchObject({ status: decision, language: documentLanguage, lexiconId: `ai-field-perception-lexicon.${language}` });
+    expect(chat.mock.calls.map(([request]) => request.settings.effective.maxOutputTokens))
+      .toEqual(decision === "UPDATE" ? [2048 + 32768, 2048 + 49152] : [2048 + 32768]);
+    for (const [request] of chat.mock.calls) {
+      expect(request.messages.find(message => message.role === "user")?.content).toContain(instruction);
+    }
+    expect(h.repository.listFieldGuideVersions).toHaveBeenCalledWith(identity.id, documentLanguage);
+    expect(h.created).toHaveLength(decision === "UPDATE" ? 1 : 0);
+    if (decision === "UPDATE") {
+      expect(h.created[0]).toMatchObject({ language: documentLanguage, content: finalGuide, previousVersionId: "fg-v1" });
+    }
+    const calls = chat.mock.calls.length;
+    expect((await runFieldGuideUpdate({ ...args, trainingRun: h.run }))?.audit.packetSha256).toBe(result?.audit.packetSha256);
+    expect(chat).toHaveBeenCalledTimes(calls);
+  });
+
+  it("rejects a historical language mismatch without a frozen shared guide binding", async () => {
+    const h = integrationHarness({ language: "en", documentLanguage: "pl", unbound: true });
+    const chat = vi.fn();
+    await expect(runFieldGuideUpdate({ budgetPolicy: "training_reveal", repository: h.repository,
+      trainingRun: h.run, sessionId: "session-1", postRevealReview: "Review", providerConfig: provider, model, chat }))
+      .rejects.toThrow("frozen shared guide binding");
+    expect(chat).not.toHaveBeenCalled();
+    expect(h.created).toHaveLength(0);
   });
 
   it("stores NO_CHANGE durably and is idempotent on Resume", async () => {

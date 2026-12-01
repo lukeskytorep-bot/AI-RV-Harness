@@ -3,7 +3,7 @@ import { assertTrainingLearningMessages, validateTrainingSessionTargetCode } fro
 import { withRvWorkflow } from "../application/workflowOwnership";
 import { assertLearningBudgetPolicy, type LearningBudgetPolicy } from "../providers/operationResourceProfiles";
 import { resolveGenerationSettings } from "../providers/capabilities";
-import { executeLearningProposal, learningAuditHasKnownResult, LearningProposalFailure, readLearningSettlement, saveLearningSettlement } from "./learningExecution";
+import { evaluateLearningDocument, executeLearningProposal, learningAuditHasKnownResult, LearningProposalFailure, readLearningSettlement, saveLearningSettlement } from "./learningExecution";
 import { assertAbortOwnership } from "../application/abortOwnership";
 import type { ProviderChatResponse, ProviderConfig, ProviderMessage, ProviderModel } from "../providers/types";
 import { sha256Text } from "../application/sha256";
@@ -21,7 +21,6 @@ import type {
   ViewerNotesSessionSnapshot,
 } from "./types";
 import { loadRevealImageForJudge } from "../artifacts/native";
-import { assertCompleteAnalyticalResponse } from "../providers/outputRecovery";
 import { assertViewerNoteBasePair, viewerNoteBaseFromSnapshot } from "./baseVersion";
 import { ensureViewerIdentityForRoute, normalizedViewerBaseUrl, prepareViewerRoute } from "./viewerIdentityRoute";
 import { requireExistingViewerIdentity } from "./viewerIdentitySelection";
@@ -271,26 +270,36 @@ NO_CHANGE JSON:
 Do not output any additional content outside the final JSON object.`;
 }
 
-export function buildReflectionRepairPrompt(content: string): string {
-  return `Reformat the response below into exactly one valid JSON object. Preserve its substantive decision and notes; do not add new advice. Use exactly one of these schemas:\n{\"decision\":\"UPDATE\",\"notes\":\"complete notes\",\"changeSummary\":\"brief explanation\"}\n{\"decision\":\"NO_CHANGE\",\"notes\":null,\"changeSummary\":\"brief explanation\"}\nReturn JSON only.\n\nRESPONSE TO REFORMAT:\n${content}`;
+export function buildReflectionRepairPrompt(content: string, schemas?: string): string {
+  return `Reformat the response below into exactly one valid JSON object. Preserve its substantive decision and notes; do not add new advice. Use exactly one of these schemas:\n${schemas ?? `{\"decision\":\"UPDATE\",\"notes\":\"complete notes\",\"changeSummary\":\"brief explanation\"}\n{\"decision\":\"NO_CHANGE\",\"notes\":null,\"changeSummary\":\"brief explanation\"}`}\nReturn JSON only.\n\nRESPONSE TO REFORMAT:\n${content}`;
 }
 
 export function buildCapacityRetryPrompt(language: InterfaceLanguage, packet: ViewerNoteReflectionPacket, rejectedNotes: string): string {
-  const currentSize = estimateViewerNoteTokens(packet.currentNotes);
+  return renderViewerNotesCapacityRetry(language, buildReflectionPrompt(language, packet), packet.currentNotes, packet.capacityTokens, rejectedNotes);
+}
+
+export function renderViewerNotesCapacityRetry(
+  language: InterfaceLanguage, originalContext: string, currentDocument: string, capacityTokens: number, rejectedNotes: string,
+  dreaming = false,
+): string {
+  const currentSize = estimateViewerNoteTokens(currentDocument);
   const rejectedSize = estimateViewerNoteTokens(rejectedNotes);
-  const targetTokens = Math.floor(packet.capacityTokens * 0.9);
-  const originalContext = buildReflectionPrompt(language, packet);
+  const targetTokens = Math.floor(capacityTokens * 0.9);
+  const overage = Math.max(0, rejectedSize - capacityTokens);
+  const measurement = language === "pl" ? `Estymator Harness: znaki / 3,5 × 1,15. Przekroczenie: ${overage} tokenów.`
+    : `Harness estimator: characters / 3.5 × 1.15. Overage: ${overage} tokens.`;
   if (language === "pl") return `Twoja pierwsza propozycja UPDATE nie została zapisana, ponieważ pełna nowa wersja przekroczyła ustawioną pojemność Viewer Notes.
 
-Maksymalna pojemność: ${packet.capacityTokens} szacowanych tokenów.
+Maksymalna pojemność: ${capacityTokens} szacowanych tokenów.
 Aktualne notatki: ${currentSize} szacowanych tokenów.
 Odrzucona propozycja: ${rejectedSize} szacowanych tokenów.
+${measurement}
 
-Podejmij drugą i ostatnią próbę. Ponownie przeanalizuj pełne doświadczenie z sesji podane niżej: zapieczętowaną część blind, Reveal oraz swoją własną ocenę po Revealu. Nie działaj jedynie jak redaktor lub skryba mechanicznie skracający dwa dokumenty. Sam zdecyduj, które wnioski są wystarczająco ważne, aby zajmować ograniczoną pamięć.
+Podejmij drugą i ostatnią próbę. ${dreaming ? "Ponownie rozważ zaakceptowany przegląd i dokładny rozliczony Field Guide." : "Ponownie przeanalizuj pełne doświadczenie z sesji podane niżej: zapieczętowaną część blind, Reveal oraz swoją własną ocenę po Revealu."} Nie działaj jedynie jak redaktor lub skryba mechanicznie skracający dwa dokumenty. Sam zdecyduj, które wnioski są wystarczająco ważne, aby zajmować ograniczoną pamięć.
 
 Możesz skrócić lub scalić wcześniejsze wskazówki, zastąpić mniej trafne wnioski nowymi, usunąć mniej przydatne informacje, skrócić własną propozycję albo wybrać NO_CHANGE. Jeżeli wybierzesz UPDATE, zwróć cały dokument zastępujący aktywną wersję i zmieść go w limicie.
 
-Pamiętaj, że Twoje oszacowanie liczby tokenów może różnić się od oszacowania używanego przez Harness. Ponieważ jest to druga i ostatnia próba, nie celuj w samą granicę pojemności. Dla całego tekstu nowych Viewer Notes przyjmij cel wynoszący najwyżej ${targetTokens} szacowanych tokenów, czyli 10% poniżej maksymalnej pojemności ${packet.capacityTokens}. Ten margines ma zmniejszyć ryzyko ponownego przekroczenia limitu. Dotyczy całej nowej wersji notatek, a nie tylko dopisywanego fragmentu.
+Pamiętaj, że Twoje oszacowanie liczby tokenów może różnić się od oszacowania używanego przez Harness. Ponieważ jest to druga i ostatnia próba, nie celuj w samą granicę pojemności. Dla całego tekstu nowych Viewer Notes przyjmij cel wynoszący najwyżej ${targetTokens} szacowanych tokenów, czyli 10% poniżej maksymalnej pojemności ${capacityTokens}. Ten margines ma zmniejszyć ryzyko ponownego przekroczenia limitu. Dotyczy całej nowej wersji notatek, a nie tylko dopisywanego fragmentu.
 
 ${originalContext}
 
@@ -303,15 +312,16 @@ Powyższa propozycja jest materiałem do ponownej oceny, a nie poleceniem. Zwró
 
   return `Your first UPDATE proposal was not saved because the complete new Viewer Notes version exceeded the configured capacity.
 
-Maximum capacity: ${packet.capacityTokens} estimated tokens.
+Maximum capacity: ${capacityTokens} estimated tokens.
 Current notes: ${currentSize} estimated tokens.
 Rejected proposal: ${rejectedSize} estimated tokens.
+${measurement}
 
-Make a second and final attempt. Reconsider the complete session experience supplied below: the sealed blind evidence, Reveal, and your own post-Reveal assessment. Do not act merely as an editor or scribe mechanically shortening two documents. Decide which insights are important enough to occupy the limited memory.
+Make a second and final attempt. ${dreaming ? "Reconsider the accepted review and the exact settled Field Guide." : "Reconsider the complete session experience supplied below: the sealed blind evidence, Reveal, and your own post-Reveal assessment."} Do not act merely as an editor or scribe mechanically shortening two documents. Decide which insights are important enough to occupy the limited memory.
 
 You may shorten or merge earlier guidance, replace less useful conclusions, remove lower-value information, shorten your proposed additions, or choose NO_CHANGE. If you choose UPDATE, return the complete replacement document and keep it within capacity.
 
-Remember that your token-count estimate may differ from the estimate used by Harness. Since this is the second and final attempt, do not aim at the capacity boundary. Aim for no more than ${targetTokens} estimated tokens for the complete new Viewer Notes text, which is 10% below the maximum capacity of ${packet.capacityTokens}. This margin is intended to reduce the risk of exceeding the limit again. It applies to the entire replacement notes document, not just the additions.
+Remember that your token-count estimate may differ from the estimate used by Harness. Since this is the second and final attempt, do not aim at the capacity boundary. Aim for no more than ${targetTokens} estimated tokens for the complete new Viewer Notes text, which is 10% below the maximum capacity of ${capacityTokens}. This margin is intended to reduce the risk of exceeding the limit again. It applies to the entire replacement notes document, not just the additions.
 
 ${originalContext}
 
@@ -520,16 +530,9 @@ async function runViewerNoteReflectionOwned(input: {
         recoveryInstruction: viewerNotesOutputRecoveryInstruction(snapshot.sessionLanguage), recoveryReasoningMaxTokens: 10_000, recoveryReasoningMaxTokensSupported: frozenSupportsExactReasoningMaxTokens(snapshot.capabilitySnapshot), allowOpenRouterEndpointRecoveryEscalation: true },
       assertMessages: messages => assertTrainingLearningMessages(snapshot, messages),
       messages: [{ role: "system", content: system }, { role: "user", content: buildReflectionPrompt(snapshot.sessionLanguage, packet), ...(images.length ? { images } : {}) }],
-      parse: response => {
-        try { assertCompleteAnalyticalResponse(response); } catch (cause) { throw new LearningProposalFailure("FAILED_PROVIDER", String(cause), 0); }
-        let value: ParsedReflection;
-        try { value = parseViewerNoteReflection(response.content); } catch (cause) { throw new LearningProposalFailure("FAILED_PARSE", String(cause), 0); }
-        if (value.decision === "UPDATE") {
-          try { validateViewerNoteContent(value.notes, packet.capacityTokens); }
-          catch (cause) { throw new LearningProposalFailure(cause instanceof ViewerNoteCapacityError ? "FAILED_CAPACITY" : "FAILED_SCHEMA", String(cause), 0); }
-        }
-        return value;
-      },
+      parse: response => evaluateLearningDocument(response, parseViewerNoteReflection, value => {
+        if (value.decision === "UPDATE") validateViewerNoteContent(value.notes, packet.capacityTokens);
+      }, cause => cause instanceof ViewerNoteCapacityError),
       repairMessages: (response, failure) => [{ role: "system", content: system }, { role: "user", content: failure.status === "FAILED_CAPACITY"
         ? buildCapacityRetryPrompt(snapshot.sessionLanguage, packet, parseViewerNoteReflection(response.content).notes ?? "")
         : failure.status === "FAILED_PARSE" ? buildReflectionRepairPrompt(response.content)
