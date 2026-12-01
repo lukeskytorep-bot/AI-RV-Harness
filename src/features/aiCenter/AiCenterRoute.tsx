@@ -15,6 +15,7 @@ export interface AiCenterRouteProps {
   activeWorkspace: Workspace | null;
   repository: AppRepository;
   initialView: AiCenterView;
+  initialDreamingViewerId?: string;
   onProfileChange: (profileId: string) => void;
   onProfileChanged: () => Promise<void>;
 }
@@ -28,6 +29,7 @@ export function AiCenterRoute({
   activeWorkspace,
   repository,
   initialView,
+  initialDreamingViewerId,
   onProfileChange,
   onProfileChanged,
 }: AiCenterRouteProps) {
@@ -42,6 +44,7 @@ export function AiCenterRoute({
       workspaceFilterId={monitorWorkspace?.id ?? null}
       repository={repository}
       initialView={initialView}
+      initialDreamingViewerId={initialDreamingViewerId}
       onProfileChange={onProfileChange}
       monitorPanel={monitorWorkspace ? (
         <MonitorPanel

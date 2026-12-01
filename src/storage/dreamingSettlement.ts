@@ -59,7 +59,10 @@ export async function planDreamingSettlement(
   const expectedGuideId = guideResult ? guideResult.versionId : run.snapshot.fieldGuideVersionId;
   const expectedNotesId = run.snapshot.viewerNotesVersionId;
   const bases = await store.bases(run);
-  const capacity = stage === "field_guide" ? bases.guideCapacity : bases.notesCapacity;
+  const frozen = run.snapshot.preparation?.memory;
+  const guideCapacity = frozen?.fieldGuide.capacityTokens ?? bases.guideCapacity;
+  const notesCapacity = frozen?.viewerNotes.capacityTokens ?? bases.notesCapacity;
+  const capacity = stage === "field_guide" ? guideCapacity : notesCapacity;
 
   if (mode === "preserve_exhausted") {
     return {
@@ -74,16 +77,16 @@ export async function planDreamingSettlement(
   let estimatedTokens: number;
   let changeSummary: string;
   if (stage === "field_guide") {
-    const proposal = parseFieldGuideUpdate(receipt.text);
+    const proposal = parseFieldGuideUpdate(receipt.text, { preserveDocumentWhitespace: true });
     content = proposal.decision === "UPDATE" ? proposal.fieldGuide : null;
     changeSummary = proposal.changeSummary;
-    if (content !== null) validateFieldGuideUpdateContent(content, bases.guideCapacity);
+    if (content !== null) validateFieldGuideUpdateContent(content, guideCapacity);
     estimatedTokens = content === null ? 0 : estimateFieldGuideTokens(content);
   } else {
-    const proposal = parseViewerNoteReflection(receipt.text);
+    const proposal = parseViewerNoteReflection(receipt.text, { preserveDocumentWhitespace: true });
     content = proposal.decision === "UPDATE" ? proposal.notes ?? null : null;
     changeSummary = proposal.changeSummary;
-    if (content !== null) validateViewerNoteContent(content, bases.notesCapacity);
+    if (content !== null) validateViewerNoteContent(content, notesCapacity);
     estimatedTokens = content === null ? 0 : estimateViewerNoteTokens(content);
   }
 

@@ -295,7 +295,7 @@ async function executeTrainingRunOwned(input: ExecuteTrainingRunInput): Promise<
           model: input.model,
           language: execution.language,
         });
-        const frozenRvSystemPrompt = await dependencies.viewerSystemPromptSnapshotFromFieldGuide(fieldGuide);
+        const frozenRvSystemPrompt = await dependencies.viewerSystemPromptSnapshotFromFieldGuide(fieldGuide, execution.language);
         const frozenViewerNotes = await dependencies.prepareViewerNotesForSession({
           repository: input.repository,
           profileId: input.profile.id,

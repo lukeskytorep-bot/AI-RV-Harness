@@ -147,6 +147,29 @@ describe("TrainingScreen mounted interactions", () => {
     await flush();
   }
 
+  it("opens Dreaming for the configured Viewer and does not start Training", async () => {
+    const settings = { ...createDefaultSettings(), interfaceLanguage: "en" as const };
+    const provider = { id: "pc", provider: "custom_openai", credentialId: "k", credentialFingerprint: "right-key", enabled: true };
+    const model = { providerConfigId: "pc", provider: "custom_openai", modelId: "m", route: "route" };
+    const identity = { role: "viewer", routeStatus: "available", providerConfigId: "pc", provider: "custom_openai", modelRoute: "route", modelId: "m" };
+    vi.mocked(repository.listProviderConfigs).mockResolvedValue([provider] as never);
+    vi.mocked(repository.listProviderModels).mockResolvedValue([model] as never);
+    repository.listAiIdentities = vi.fn().mockResolvedValue([
+      { ...identity, id: "old-viewer", credentialFingerprint: "old-key" },
+      { ...identity, id: "configured-viewer", credentialFingerprint: "right-key" },
+    ]);
+    const onOpenDreaming = vi.fn();
+    await act(async () => root.render(<TrainingScreen
+      copy={getCopy("en")} settings={settings} workspaces={[]} repository={repository} onOpenDreaming={onOpenDreaming}
+      profiles={[{ id: "p", name: "Viewer profile", credentialId: "k", defaultViewerModelId: "m", createdAt: "t", updatedAt: "t" }]}
+    />));
+    await flush();
+    await click(buttonByText(host, "Open Dreaming"));
+    await flush();
+    expect(onOpenDreaming).toHaveBeenCalledExactlyOnceWith("p", "configured-viewer");
+    expect(mocks.executeTraining).not.toHaveBeenCalled();
+  });
+
   for (const language of ["pl", "en"] as const) it(`S3.1 ${language}: Stop next to pause remains stopping until execution settles`, async () => {
     const provider = { id: "pc", provider: "custom_openai", credentialId: "k", enabled: true, label: "P" };
     const model = { providerConfigId: "pc", provider: "custom_openai", modelId: "m", route: "route", capabilities: { inputModalities: ["text"], outputModalities: ["text"], reasoning: { supported: false, efforts: [] }, temperature: { supported: true }, supportedParameters: [] }, pricing: {} };

@@ -194,3 +194,31 @@ dispatch. Reject a route with unverified fit for those paths.
 
 The baseline source tests establish existing behavior. The proposed Dreaming
 behavior requires tests in its implementation stages.
+
+## DREAM-2 preparation boundary
+
+AI Center → Dreaming offers a read-only Dry Run for the selected Viewer.
+Start repeats preflight and compares the resulting snapshot with the preview.
+It atomically saves the paused run and its shared Field Guide language.
+Preparation may read OpenRouter endpoint metadata. Neither navigation,
+help, Dry Run nor Start performs generation.
+
+A missing Guide uses the same initial factory or clean-start content in the
+prepared input and retains a null expected version. This keeps preview and
+Start free of memory document writes. The frozen capacity participates in
+settlement conflict detection. The shared Guide language is scoped to the
+Viewer and applies to newly prepared RV prompts. A stored session or
+Training checkpoint keeps its captured snapshot and its session language.
+SQLite schema 044 stores the shared Guide preference independently of the
+source-backed run and cascades it when the Viewer identity is removed.
+
+Preflight retains exact post-Reveal evidence. It estimates the largest
+materialized path, including the full lexicon bound in concept mode, bounded
+review history, synthesis and a full first-slot candidate in the repair slot.
+For OpenRouter it freezes a list of compatible endpoints for each path.
+The later dispatch controller must verify current binding, ownership and the
+actual assembled request before spending an attempt.
+
+The full standalone Dreaming export, native desktop backup/restore acceptance,
+and run execution remain open. The SQLite backup regression exercises the
+settled run, both memory versions, and removal of the source-linked records.

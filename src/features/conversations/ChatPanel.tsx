@@ -393,7 +393,7 @@ export function ChatPanel({ copy, settings, profile, workspace, repository, fixe
       if (mode === "manual_rv" && profile) {
         if (!selectedIdentity) throw new Error(settings.interfaceLanguage === "pl" ? "Wybrana tożsamość Viewera nie jest dostępna." : "The selected Viewer identity is unavailable.");
         const fieldGuide = await prepareFieldGuideForSession({ repository, profile, providerConfig: activeProvider, model: selectedModel, language, aiIdentityId: selectedIdentity.identity.id });
-        const promptSnapshot = await viewerSystemPromptSnapshotFromFieldGuide(fieldGuide);
+        const promptSnapshot = await viewerSystemPromptSnapshotFromFieldGuide(fieldGuide, language);
         effectiveRvSystemPrompt = promptSnapshot.content;
         if (manualViewerNotesEnabled) {
           const snapshot = await prepareViewerNotesForSession({ repository, profileId: profile.id, providerConfig: activeProvider, model: selectedModel, enabled: true, aiIdentityId: selectedIdentity.identity.id });

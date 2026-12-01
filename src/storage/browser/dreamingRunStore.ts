@@ -1,7 +1,11 @@
+import { BrowserFieldGuideRepository } from "./fieldGuideRepository";
+import { BrowserAiCenterRepository } from "./aiCenterRepository";
+import type { AtomicDreamingMemoryStorage } from "./dreamingMemoryStorage";
 import { sha256Text } from "../../application/sha256";
 import { assertDreamingAttemptTransition, type DreamingRun, type DreamingScope } from "../../dreaming/run";
 import type { DreamingRunStore } from "../contracts/dreamingRepository";
 
+export const DREAMING_GUIDE_PREFIX = "rvh.dev.field_guide_dreaming_language:";
 export const DREAMING_RUN_PREFIX = "rvh.dev.dreaming_run:";
 const DREAMING_WRITE_LOCK = "rvh.dev.dreaming_runs:write";
 
@@ -24,7 +28,15 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
     private readonly checkSources: (run: DreamingRun) => Promise<boolean>,
     private readonly locks: LockManager | undefined = globalThis.navigator?.locks,
     private readonly canExecute: (run: DreamingRun) => boolean,
+    private readonly atomic?: AtomicDreamingMemoryStorage,
   ) {}
+
+  async commonGuideLanguage(scope: DreamingScope): Promise<"pl" | "en" | null> {
+    const value = this.storage.getItem(DREAMING_GUIDE_PREFIX + scope.viewerId);
+    if (!value) return null;
+    const saved = JSON.parse(value);
+    return saved.profileId === scope.profileId && (saved.language === "pl" || saved.language === "en") ? saved.language : null;
+  }
 
   async listIds(scope: DreamingScope): Promise<string[]> {
     const matches: DreamingRun[] = [];
@@ -54,10 +66,15 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
     return (await this.read(scope, id))?.run ?? null;
   }
 
-  private async save(run: DreamingRun): Promise<boolean> {
+  async getForWrite(scope: DreamingScope, id: string): Promise<DreamingRun | null> {
+    const stored = await this.read(scope, id);
+    return stored?.integrity ? stored.run : null;
+  }
+
+  private async save(run: DreamingRun, storage = this.storage): Promise<boolean> {
     const integrity = await sha256Text(JSON.stringify(run));
     if (!this.canExecute(run)) return false;
-    this.storage.setItem(dreamingRunStorageKey(run.id), JSON.stringify({ ...run, integrity }));
+    storage.setItem(dreamingRunStorageKey(run.id), JSON.stringify({ ...run, integrity }));
     return true;
   }
 
@@ -69,17 +86,48 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
   async insert(run: DreamingRun): Promise<boolean> {
     return this.exclusive(async () => {
       if (this.storage.getItem(dreamingRunStorageKey(run.id)) !== null || !await this.checkSources(run)) return false;
-      return this.save(run);
+      const prepared = run.snapshot.preparation;
+      if (!prepared) return this.save(run);
+      if (!this.atomic) throw new Error("Dreaming preparation requires atomic browser memory.");
+      const language = run.snapshot.fieldGuideLanguage!;
+      return this.atomic.transaction(async storage => {
+        const pinned = await this.commonGuideLanguage(run.scope);
+        if (pinned && pinned !== language) throw new Error("The shared Field Guide changed. Refresh Dry Run.");
+        const { viewerId, profileId } = run.scope;
+        const guides = new BrowserFieldGuideRepository({ storage });
+        const [pl, en, notes] = await Promise.all([
+          guides.getExistingFieldGuideBundle(viewerId, "pl"),
+          guides.getExistingFieldGuideBundle(viewerId, "en"),
+          new BrowserAiCenterRepository({ storage }).getExistingViewerNoteBundle(viewerId),
+        ]);
+        const activeGuide = language === "pl" ? pl : en;
+        const guideVersion = activeGuide?.activeVersion;
+        const notesVersion = notes?.activeVersion;
+        if ((pl?.settings.activeVersionId ?? null) !== prepared.memory.guideBases.pl
+          || (en?.settings.activeVersionId ?? null) !== prepared.memory.guideBases.en
+          || (activeGuide?.settings.capacityTokens ?? 2048) !== prepared.memory.fieldGuide.capacityTokens
+          || (notes?.settings.activeVersionId ?? null) !== prepared.memory.viewerNotes.versionId
+          || (notes?.settings.capacityTokens ?? 1024) !== prepared.memory.viewerNotes.capacityTokens
+          || (guideVersion && (guideVersion.contentSha256 !== prepared.memory.fieldGuide.sha256
+            || guideVersion.content !== prepared.memory.fieldGuide.content))
+          || (notesVersion && (notesVersion.contentSha256 !== prepared.memory.viewerNotes.sha256
+            || notesVersion.content !== prepared.memory.viewerNotes.content))) {
+          throw new Error("Dreaming memory changed. Refresh Dry Run.");
+        }
+        if (!await this.save(run, storage)) return false;
+        if (!pinned) storage.setItem(DREAMING_GUIDE_PREFIX + viewerId, JSON.stringify({ profileId, language }));
+        return true;
+      });
     });
   }
 
   async replace(run: DreamingRun, expectedRevision: number): Promise<boolean> {
     return this.exclusive(async () => {
-      const stored = await this.read(run.scope, run.id);
-      if (!stored?.integrity) return false;
-      const current = stored.run;
+      const current = await this.getForWrite(run.scope, run.id);
+      if (!current) return false;
       if (current.revision !== expectedRevision || run.revision !== expectedRevision + 1
-        || current.snapshotSha256 !== run.snapshotSha256) return false;
+        || current.snapshotSha256 !== run.snapshotSha256
+        || JSON.stringify(current.memorySettlements) !== JSON.stringify(run.memorySettlements)) return false;
       assertDreamingAttemptTransition(current.attempts, run.attempts);
       return this.save({ ...run, snapshot: current.snapshot, createdAt: current.createdAt });
     });

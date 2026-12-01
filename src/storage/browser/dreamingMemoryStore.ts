@@ -32,10 +32,11 @@ export class BrowserDreamingMemoryStore implements DreamingMemoryStore {
     return (await this.runs.get(scope, id))?.memorySettlements?.[stage] ?? null;
   }
 
-  private async readBases(run: DreamingRun, storage: Storage): Promise<DreamingMemoryBases> {
+  private async readBases(run: DreamingRun, storage: Storage) {
     const guide = await new BrowserFieldGuideRepository({ storage }).getExistingFieldGuideBundle(run.scope.viewerId, dreamingGuideLanguage(run));
     const notes = await new BrowserAiCenterRepository({ storage }).getExistingViewerNoteBundle(run.scope.viewerId);
     return {
+      activeGuide: guide?.activeVersion, activeNotes: notes?.activeVersion,
       guideId: guide?.settings.activeVersionId ?? null, notesId: notes?.settings.activeVersionId ?? null,
       guideCapacity: guide?.settings.capacityTokens ?? 2048, notesCapacity: notes?.settings.capacityTokens ?? 1024,
     };
@@ -48,7 +49,7 @@ export class BrowserDreamingMemoryStore implements DreamingMemoryStore {
   async settle(run: DreamingRun, plan: DreamingSettlementPlan): Promise<DreamingSettlementResult> {
     if (!globalThis.navigator?.locks) throw new Error("Dreaming requires cross-tab storage locking.");
     return withBrowserDreamingWrites(async () => {
-      const current = await this.runs.get(run.scope, run.id);
+      const current = await this.runs.getForWrite(run.scope, run.id);
       const committed = current?.memorySettlements?.[plan.stage];
       if (committed) return committed;
       if (!current || current.revision !== run.revision || !this.canExecute(current)
@@ -62,9 +63,12 @@ export class BrowserDreamingMemoryStore implements DreamingMemoryStore {
         const capacity = guide ? bases.guideCapacity : bases.notesCapacity;
         const stale = bases.guideId !== plan.expectedGuideId || (!guide && bases.notesId !== plan.expectedNotesId)
           || capacity !== plan.capacity;
+        const active = guide ? bases.activeGuide : bases.activeNotes;
+        const identical = plan.content !== null && active?.contentSha256 === plan.contentSha256
+          && active.content === plan.content;
         let result: DreamingSettlementResult;
         if (stale) result = { status: "conflict", versionId: null };
-        else if (plan.content === null) result = { status: plan.mode === "preserve_exhausted" ? "preserved" : "no_change", versionId: guide ? bases.guideId : bases.notesId };
+        else if (plan.content === null || identical) result = { status: plan.mode === "preserve_exhausted" ? "preserved" : "no_change", versionId: guide ? bases.guideId : bases.notesId };
         else result = { status: "updated", versionId: await this.activate(storage, current, plan, plan.content, plan.contentSha256!) };
         const next = { ...current, revision: current.revision + 1,
           memorySettlements: { ...current.memorySettlements, [plan.stage]: result } };
@@ -86,7 +90,7 @@ export class BrowserDreamingMemoryStore implements DreamingMemoryStore {
         aiIdentityId: run.scope.viewerId, language: dreamingGuideLanguage(run), content, contentSha256,
         estimatedTokens: plan.estimatedTokens, previousVersionId: plan.expectedGuideId ?? undefined,
         activationSource: "dreaming",
-        sourceSnapshot: { schemaVersion: 1, sourceKind: "dreaming", profileId: run.scope.profileId, ...dreamingSource, capturedAt: nowIso() },
+        sourceSnapshot: { schemaVersion: 1, sourceKind: "dreaming", profileId: run.scope.profileId, ...dreamingSource, capturedAt: nowIso(), changeSummary: plan.changeSummary },
       });
       return version.id;
     }

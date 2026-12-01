@@ -478,7 +478,7 @@ export function RvSessionPanel({ copy, settings, profile, workspace, repository,
       if (!selectedIdentity) throw new Error(settings.interfaceLanguage === "pl" ? "Wybrana tożsamość Viewera nie jest dostępna." : "The selected Viewer identity is unavailable.");
       await requireWorkspaceViewerRoute({ repository, workspace, profile, identityId: selectedIdentity.identity.id, providerConfig: activeProvider, model: selectedModel });
       const fieldGuide = await prepareFieldGuideForSession({ repository, profile, providerConfig: activeProvider, model: selectedModel, language: resolvedLanguage, aiIdentityId: selectedIdentity.identity.id });
-      rvSystemPrompt = await viewerSystemPromptSnapshotFromFieldGuide(fieldGuide);
+      rvSystemPrompt = await viewerSystemPromptSnapshotFromFieldGuide(fieldGuide, resolvedLanguage);
     } catch (cause) {
       setRunError(cause instanceof Error ? cause.message : String(cause));
       return;

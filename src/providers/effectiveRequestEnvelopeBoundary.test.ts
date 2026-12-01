@@ -81,6 +81,7 @@ describe("I1 transport-capability integration boundaries", () => {
     };
     visit(sourceRoot);
     expect(consumers.sort()).toEqual([
+      "src/providers/capacityPreflight.ts",
       "src/providers/debug.ts",
       "src/providers/native.ts",
       "src/providers/requestExecutor.ts",

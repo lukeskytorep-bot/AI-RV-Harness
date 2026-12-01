@@ -1,7 +1,10 @@
+import type { DreamingPreparation } from "./preparationContract";
+
 export interface DreamingSource {
   sessionId: string;
   eventId: string;
   text: string;
+  sha256?: string;
 }
 
 export interface DreamingSnapshot {
@@ -12,6 +15,7 @@ export interface DreamingSnapshot {
   fieldGuideLanguage?: "pl" | "en";
   fieldGuideVersionId: string | null;
   viewerNotesVersionId: string | null;
+  preparation?: DreamingPreparation;
 }
 
 export interface DreamingScope {

@@ -32,6 +32,7 @@ export interface FieldGuideSourceSnapshot {
   dreamingSnapshotSha256?: string;
   dreamingRequestSha256?: string;
   dreamingResponseSha256?: string;
+  changeSummary?: string;
   sourceTrainingRunId?: string;
   sourceSessionId?: string;
   sourceSessionCode?: string;

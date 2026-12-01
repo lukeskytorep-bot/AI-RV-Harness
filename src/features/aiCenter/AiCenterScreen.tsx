@@ -1,3 +1,5 @@
+import { DreamingPanel } from "./DreamingPanel";
+import { resolveSessionLanguage } from "../../domain/localization";
 import { LearningWarnings } from "../../components/LearningWarnings";
 import { type LearningSettlement } from "../../aiCenter/learningExecution";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -15,7 +17,7 @@ import type { AppRepository } from "../../storage/repository";
 import type { AppSettings, Profile, Workspace } from "../../types";
 import { aiIsBeDisplayName } from "../../domain/isBeIdentity";
 
-export type AiCenterView = "overview" | "monitor" | "viewer-learning" | "identities";
+export type AiCenterView = "overview" | "monitor" | "viewer-learning" | "identities" | "dreaming";
 
 export interface AiCenterScreenProps {
   settings: AppSettings;
@@ -25,11 +27,12 @@ export interface AiCenterScreenProps {
   workspaceFilterId: string | null;
   repository: AppRepository;
   initialView: AiCenterView;
+  initialDreamingViewerId?: string;
   monitorPanel: ReactNode;
   onProfileChange: (profileId: string) => void;
 }
 
-export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId, workspaceFilterId, repository, initialView, monitorPanel, onProfileChange }: AiCenterScreenProps) {
+export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId, workspaceFilterId, repository, initialView, initialDreamingViewerId, monitorPanel, onProfileChange }: AiCenterScreenProps) {
   const dialogs = useAppDialogs();
   const copy = getCopy(settings.interfaceLanguage);
   const pl = settings.interfaceLanguage === "pl";
@@ -49,7 +52,7 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
   const activeProfile = profiles.find((item) => item.id === activeProfileId) ?? profiles[0] ?? null;
   const ownedWorkspaces = workspaces.filter((item) => item.profileId === activeProfile?.id);
 
-  const refresh = async () => {
+  const refresh = async (isCurrent = () => true) => {
     if (!activeProfile) { setIdentities([]); setBundles({}); setFieldGuideBundles({}); setLegacyBaselines([]); setLearningSettlements([]); return; }
     const nextIdentities = await repository.listAiIdentities(activeProfile.id);
     const monitorWorkspaces = workspaceFilterId ? ownedWorkspaces.filter((item) => item.id === workspaceFilterId) : ownedWorkspaces;
@@ -63,6 +66,7 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
     }
     const nextLegacyBaselines = await repository.listFieldGuideLegacyBaselines(activeProfile.id);
     const trainingRuns = [...await repository.listTrainingRuns(), ...await repository.listArchivedTrainingRuns()];
+    if (!isCurrent()) return;
     setLearningSettlements(trainingRuns.filter(r => r.profileId === activeProfile.id).flatMap(r => r.learningSettlements ?? []));
     setIdentities(nextIdentities);
     setBundles(nextBundles);
@@ -73,7 +77,17 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
   };
 
   useEffect(() => { setView(initialView); }, [initialView]);
-  useEffect(() => { void refresh().catch((cause) => setError(errorText(cause))); }, [activeProfile?.id, repository, workspaceFilterId, workspaces]);
+  useEffect(() => {
+    let current = true;
+    if (view === "dreaming") {
+      if (activeProfile) void repository.listAiIdentities(activeProfile.id).then(items => {
+        if (current) setIdentities(items);
+      }).catch(cause => { if (current) setError(errorText(cause)); });
+    } else {
+      void refresh(() => current).catch(cause => { if (current) setError(errorText(cause)); });
+    }
+    return () => { current = false; };
+  }, [activeProfile?.id, repository, workspaceFilterId, workspaces, view === "dreaming"]);
 
   const filteredIdentities = useMemo(() => identities, [identities]);
   const selectedBundle = selectedIdentityId ? bundles[selectedIdentityId] : undefined;
@@ -169,9 +183,19 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
       <button className={view === "monitor" ? "module-tab active" : "module-tab"} onClick={() => setView("monitor")}><BrainCircuit size={17} />AI Monitor</button>
       <button className={view === "viewer-learning" ? "module-tab active" : "module-tab"} onClick={() => setView("viewer-learning")}><BookOpen size={17} />{pl ? "Nauka Viewera" : "Viewer Learning"}</button>
       <button className={view === "identities" ? "module-tab active" : "module-tab"} onClick={() => setView("identities")}><Users size={17} />AI Identities</button>
+      <button className={view === "dreaming" ? "module-tab active" : "module-tab"} onClick={() => setView("dreaming")}><Sparkles size={17} />Dreaming</button>
     </nav>
     {error && <div className="provider-error">{error}</div>}{notice && <div className="storage-success"><Check size={14} />{notice}</div>}
-    {view === "monitor" ? monitorPanel : view === "overview" ? <section className="ai-center-overview">
+    {view === "dreaming" ? (activeProfile && <DreamingPanel
+      key={activeProfile.id}
+      repository={repository}
+      profile={activeProfile}
+      viewers={identities.filter(item => item.profileId === activeProfile.id && item.role === "viewer")}
+      initialViewerId={activeProfile.id === activeProfileId ? initialDreamingViewerId : undefined}
+      sessionLanguage={resolveSessionLanguage(settings.interfaceLanguage, settings.sessionLanguage)}
+      interfaceLanguage={settings.interfaceLanguage}
+      timeoutMs={settings.requestTimeoutMs}
+    />) : view === "monitor" ? monitorPanel : view === "overview" ? <section className="ai-center-overview">
       <div className="ai-center-cards">
         <AiCard icon={<BrainCircuit size={23} />} title="AI Monitor" status={pl ? "Dostępny" : "Available"} body={pl ? "Istniejący Monitor, jego prompt, runy oraz interwencje." : "The existing Monitor, its prompt, runs and interventions."} meta={`${monitorRunCount} ${pl ? "runów w filtrze" : "runs in filter"}`} action={pl ? "Otwórz AI Monitor" : "Open AI Monitor"} onClick={() => setView("monitor")} />
         <AiCard icon={<BookOpen size={23} />} title={pl ? "Nauka Viewera" : "Viewer Learning"} status={pl ? "Fundament" : "Foundation"} body={pl ? "Przewodnik Pola dla pamięci percepcyjnej oraz istniejące Viewer Notes jako oddzielna pamięć proceduralna." : "Field Guide for perceptual memory plus existing Viewer Notes as a separate procedural memory."} meta={`${identities.filter((item) => item.role === "viewer").length} ${pl ? "tożsamości Viewer" : "Viewer identities"}`} action={pl ? "Otwórz Naukę Viewera" : "Open Viewer Learning"} onClick={() => setView("viewer-learning")} />

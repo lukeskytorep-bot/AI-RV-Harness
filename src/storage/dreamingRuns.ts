@@ -12,6 +12,10 @@ const LEASE_MS = 30_000;
 export class DreamingRuns {
   constructor(private readonly store: DreamingRunStore, private readonly clock = Date.now, private readonly memory?: DreamingMemoryStore) {}
 
+  commonGuideLanguage(scope: DreamingScope): Promise<"pl" | "en" | null> {
+    return this.store.commonGuideLanguage?.(scope) ?? Promise.resolve(null);
+  }
+
   async list(scope: DreamingScope): Promise<DreamingRun[]> {
     const runs: DreamingRun[] = [];
     for (const id of await this.store.listIds(scope)) {
@@ -69,12 +73,26 @@ export class DreamingRuns {
       version: snapshot.version,
       language: snapshot.language,
       modelRoute: snapshot.modelRoute,
-      sources: snapshot.sources.map(({ sessionId, eventId, text }) => ({ sessionId, eventId, text })),
+      sources: snapshot.sources.map(({ sessionId, eventId, text, sha256 }) =>
+        ({ sessionId, eventId, text, ...(sha256 ? { sha256 } : {}) })),
       ...(snapshot.fieldGuideLanguage ? { fieldGuideLanguage: snapshot.fieldGuideLanguage } : {}),
       fieldGuideVersionId: snapshot.fieldGuideVersionId,
       viewerNotesVersionId: snapshot.viewerNotesVersionId,
+      ...(snapshot.preparation ? { preparation: structuredClone(snapshot.preparation) } : {}),
     };
     assertDreamingSnapshot(snapshot);
+    if (snapshot.preparation) {
+      const frozen = snapshot.preparation;
+      const documents = [frozen.memory.fieldGuide, frozen.memory.viewerNotes, frozen.lexicon];
+      const hashed = [...documents.map(document => ({ text: document.content, sha256: document.sha256 })), ...snapshot.sources];
+      if (frozen.route.credentialFingerprint.length === 0
+        || frozen.memory.fieldGuide.versionId !== snapshot.fieldGuideVersionId
+        || frozen.memory.viewerNotes.versionId !== snapshot.viewerNotesVersionId
+        || frozen.memory.guideBases[snapshot.fieldGuideLanguage!] !== snapshot.fieldGuideVersionId
+        || !(await Promise.all(hashed.map(async item => await sha256Text(item.text) === item.sha256))).every(Boolean)) {
+        throw new Error("Dreaming prepared input failed its integrity check.");
+      }
+    }
     const run: DreamingRun = {
       id, scope, snapshot, snapshotSha256: await sha256Text(JSON.stringify(snapshot)),
       createdAt: new Date(this.clock()).toISOString(), revision: 0, ownerEpoch: 0,

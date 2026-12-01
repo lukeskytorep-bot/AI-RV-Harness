@@ -47,4 +47,27 @@ describe("AiCenterScreen", () => {
     expect(html).toContain("Viewer Notes");
   });
 
+  it.each([["en", "How does Dreaming work?", "Dry run"], ["pl", "Jak działa Dreaming?", "Próba na sucho"]] as const)(
+    "renders the %s Dreaming preparation without performing work during render", (language, help, dryRun) => {
+      const listAiIdentities = vi.fn();
+      const html = renderToStaticMarkup(<AiCenterScreen
+        settings={{ ...createDefaultSettings(), interfaceLanguage: language }}
+        profiles={[profile]}
+        workspaces={[workspace]}
+        activeProfileId={profile.id}
+        workspaceFilterId={workspace.id}
+        repository={{ listAiIdentities } as unknown as AppRepository}
+        initialView="dreaming"
+        monitorPanel={null}
+        onProfileChange={vi.fn()}
+      />);
+      expect(html).toContain(`<details><summary>${help}</summary>`);
+      expect(html).toContain(dryRun);
+      expect(html).toContain("10</option>");
+      expect(html).toContain("20</option>");
+      expect(html).toContain("30</option>");
+      expect(listAiIdentities).not.toHaveBeenCalled();
+    },
+  );
+
 });

@@ -100,7 +100,9 @@ export async function prepareFieldGuideForSession(input: {
       providerConfig: input.providerConfig,
       model: input.model,
     });
-  let bundle = await input.repository.getFieldGuideBundle(identity.id, input.language);
+  const language = await input.repository.dreaming?.commonGuideLanguage({ profileId: input.profile.id, viewerId: identity.id })
+    ?? input.language;
+  let bundle = await input.repository.getFieldGuideBundle(identity.id, language);
   const now = input.now ?? (() => new Date().toISOString());
 
   if (!bundle?.activeVersion) {
@@ -108,23 +110,23 @@ export async function prepareFieldGuideForSession(input: {
     const blocking = unresolvedCustomBaselines(baselines);
     if (blocking.length) throw new FieldGuideLinkRequiredError(input.profile.id, blocking.map((item) => item.id));
 
-    const exactFactory = exactFactoryBaselineForLanguage(baselines, input.language);
+    const exactFactory = exactFactoryBaselineForLanguage(baselines, language);
     if (exactFactory) {
-      const content = stripKnownLockedBaseVocabulary(exactFactory.originalContent, input.language);
+      const content = stripKnownLockedBaseVocabulary(exactFactory.originalContent, language);
       await input.repository.resolveLegacyFieldGuideBaseline({
         baselineId: exactFactory.id,
         aiIdentityId: identity.id,
-        language: input.language,
+        language,
         content,
         contentSha256: await sha256Text(content),
         estimatedTokens: estimateFieldGuideTokens(content),
         sourceSnapshot: legacySourceSnapshot(input.profile, identity, exactFactory, now()),
       });
     } else {
-      const content = input.profile.cleanStart ? "" : factoryViewerFieldGuide(input.language);
+      const content = input.profile.cleanStart ? "" : factoryViewerFieldGuide(language);
       await input.repository.createFieldGuideVersion({
         aiIdentityId: identity.id,
-        language: input.language,
+        language,
         content,
         contentSha256: await sha256Text(content),
         estimatedTokens: estimateFieldGuideTokens(content),
@@ -132,7 +134,7 @@ export async function prepareFieldGuideForSession(input: {
         activationSource: "initial_version",
       });
     }
-    bundle = await input.repository.getFieldGuideBundle(identity.id, input.language);
+    bundle = await input.repository.getFieldGuideBundle(identity.id, language);
   }
 
   const active = bundle?.activeVersion;
@@ -192,10 +194,11 @@ export function fieldGuideSessionSnapshot(
 
 export async function viewerSystemPromptSnapshotFromFieldGuide(
   fieldGuide: FieldGuideSessionSnapshot,
+  sessionLanguage: InterfaceLanguage = fieldGuide.language,
 ): Promise<ViewerSystemPromptSnapshot> {
-  const content = buildEffectiveViewerPrompt(fieldGuide.language, fieldGuide.content, fieldGuide.baseVocabularyEnabled !== false);
+  const content = buildEffectiveViewerPrompt(sessionLanguage, fieldGuide.content, fieldGuide.baseVocabularyEnabled !== false);
   return {
-    id: `viewer_prompt_${fieldGuide.aiIdentityId}_${fieldGuide.language}`,
+    id: `viewer_prompt_${fieldGuide.aiIdentityId}_${sessionLanguage}`,
     version: `${VIEWER_PROMPT_VERSION}:field-guide:${fieldGuide.versionId}`,
     content,
     contentSha256: await sha256Text(content),

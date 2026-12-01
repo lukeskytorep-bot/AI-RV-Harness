@@ -1,3 +1,4 @@
+import { normalizedViewerBaseUrl, resolveViewerCredential } from "../../aiCenter/viewerIdentityRoute";
 import { resolveTargetCodeMode } from "../../domain/targetCodeMode";
 import { targetCodePolicy } from "../../resources/rvLiteTargetCode";
 import { newRunGenerationSettings } from "../../providers/customCompatibility";
@@ -9,7 +10,7 @@ import { useWorkflowOwnership } from "../../components/useWorkflowOwnership";
 import { TooltipButton } from "../../components/TooltipButton";
 import { HistoryPanelShell } from "../../components/HistoryPanelShell";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps } from "react";
-import { Archive, Check, CircleStop, Database, Download, FileCheck2, GraduationCap, List, Play, ShieldCheck } from "lucide-react";
+import { Archive, Check, CircleStop, Database, Download, FileCheck2, GraduationCap, List, Play, ShieldCheck, Sparkles } from "lucide-react";
 import type { getCopy } from "../../i18n";
 import { aiIsBeDisplayName } from "../../domain/isBeIdentity";
 import { resolveSessionLanguage } from "../../domain/localization";
@@ -73,13 +74,14 @@ export function acquireTrainingOperation(guard: { current: boolean }, setPending
   };
 }
 
-export function TrainingScreen({ copy, settings, profiles, workspaces, repository, onOperationBusyChange }: {
+export function TrainingScreen({ copy, settings, profiles, workspaces, repository, onOperationBusyChange, onOpenDreaming }: {
   copy: Copy;
   settings: AppSettings;
   profiles: Profile[];
   workspaces: Workspace[];
   repository: AppRepository | null;
   onOperationBusyChange?: (busy: boolean) => void;
+  onOpenDreaming?: (profileId: string, viewerId: string) => void;
 }) {
   const pl = settings.interfaceLanguage === "pl";
   const dialogs = useAppDialogs();
@@ -163,6 +165,19 @@ export function TrainingScreen({ copy, settings, profiles, workspaces, repositor
   const viewerModels = models.filter((item) => item.providerConfigId === provider?.id);
   const viewerModelId = resolveViewerDefault(profile, provider, viewerModels);
   const viewerModel = viewerModels.find((item) => item.modelId === viewerModelId) ?? null;
+  const openDreaming = async () => {
+    if (!repository || !profile || !provider || !viewerModel || !onOpenDreaming || trainingOperationGuard.current) return;
+    try {
+      const credential = await resolveViewerCredential(provider);
+      const identities = await repository.listAiIdentities(profile.id);
+      const viewer = credential.ok && identities.find(identity => identity.role === "viewer" && identity.routeStatus === "available"
+        && identity.providerConfigId === provider.id && identity.modelRoute === viewerModel.route
+        && identity.provider === provider.provider && (identity.normalizedBaseUrl ?? undefined) === normalizedViewerBaseUrl(provider.baseUrl)
+        && identity.modelId === viewerModel.modelId && identity.credentialFingerprint === credential.value);
+      if (!viewer) throw new Error(pl ? "Brak zapisanej tożsamości tego Viewera." : "This Viewer does not have a saved identity.");
+      onOpenDreaming(profile.id, viewer.id);
+    } catch (cause) { setError(errorText(cause)); }
+  };
   const pack = validateFactoryTrainingPack();
   const availability = useMemo(
     () => buildTrainingAvailability(targets, targetUsage, profileId, settings.targetRepeatPolicy),
@@ -431,6 +446,8 @@ export function TrainingScreen({ copy, settings, profiles, workspaces, repositor
     <div className={`training-layout ${historyOpen ? "history-open" : "history-collapsed"}`}>
       <section className="panel training-config">
         <TrainingSection title={text.identity}>
+          {onOpenDreaming && <button className="secondary-button training-dreaming-button" disabled={!profile || !provider || !viewerModel || busy || trainingOperationPending}
+            onClick={() => void openDreaming()}><Sparkles size={15} />{pl ? "Otwórz Dreaming" : "Open Dreaming"}</button>}
           <p className="muted">{pl ? "Ustawienia nowego treningu" : "New training settings"}</p>
           <div className="training-grid"><label>{text.aiIsBe}<select disabled={busy || trainingOperationPending} value={profileId} onChange={(event) => setProfileId(event.target.value)}>{profiles.map((item) => <option key={item.id} value={item.id}>{aiIsBeDisplayName(item)}</option>)}</select></label></div>
           <div className="training-viewer-row">

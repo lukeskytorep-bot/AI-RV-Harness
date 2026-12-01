@@ -1384,6 +1384,17 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
             return Err("backup database is missing Dreaming memory settlement objects".to_string());
         }
     }
+    if migration_version >= 44 {
+        let objects = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name = 'dreaming_common_guides') OR (type = 'trigger' AND name IN ('dreaming_preparation_check_memory','dreaming_preparation_bind_guide'))",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .map_err(|error| format!("backup database migration 044 schema check failed: {error}"))?;
+        if objects != 3 {
+            return Err("backup database is missing Dreaming preparation objects".to_string());
+        }
+    }
     Ok(migration_version)
 }
 
@@ -1599,7 +1610,7 @@ mod tests {
         let database = directory.join(DATABASE_FILE_NAME);
         create_database_through(&database, MIGRATION_SPECS.len()).await;
 
-        assert_eq!(CURRENT_MIGRATION_VERSION, 43);
+        assert_eq!(CURRENT_MIGRATION_VERSION, 44);
         validate_current_database(&database)
             .await
             .expect("migration-028 database should pass live validation");

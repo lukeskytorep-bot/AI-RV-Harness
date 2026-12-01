@@ -50,7 +50,7 @@ export class BrowserRepository implements AppRepository {
   get dreaming() {
     const canExecute = (run: DreamingRun) => this.canExecuteDreaming(run);
     const runs = new BrowserDreamingRunStore(
-      this.atomicMemory.storage, run => this.checkDreamingSources(run), globalThis.navigator?.locks, canExecute,
+      this.atomicMemory.storage, run => this.checkDreamingSources(run), globalThis.navigator?.locks, canExecute, this.atomicMemory,
     );
     return new DreamingRuns(runs, Date.now, new BrowserDreamingMemoryStore(this.atomicMemory, runs, canExecute));
   }
@@ -59,9 +59,14 @@ export class BrowserRepository implements AppRepository {
     const { profileId, viewerId } = run.scope;
     const profiles = read<Profile[]>(PROFILES_KEY, []);
     const identities = read<Awaited<ReturnType<AppRepository["listAiIdentities"]>>>("rvh.dev.ai_identities", []);
+    const route = run.snapshot.preparation?.route;
     return profiles.some(profile => profile.id === profileId && !profile.archivedAt)
       && identities.some(identity => identity.id === viewerId && identity.profileId === profileId
-        && identity.role === "viewer" && identity.modelRoute === run.snapshot.modelRoute);
+        && identity.role === "viewer" && identity.modelRoute === run.snapshot.modelRoute
+        && (!route || (identity.routeStatus === "available" && route.modelId === identity.modelId
+          && route.providerConfigId === identity.providerConfigId && route.provider === identity.provider
+          && route.credentialFingerprint === identity.credentialFingerprint
+          && route.normalizedBaseUrl === (identity.normalizedBaseUrl ?? null))));
   }
 
   private async checkDreamingSources(run: DreamingRun): Promise<boolean> {

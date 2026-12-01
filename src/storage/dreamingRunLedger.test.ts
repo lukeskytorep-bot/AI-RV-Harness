@@ -1,3 +1,5 @@
+import { sha256Text } from "../application/sha256";
+import type { DreamingPreparation } from "../dreaming/preparationContract";
 import { SqliteDreamingMemoryStore } from "./sqlite/dreamingMemoryStore";
 import { BrowserDreamingMemoryStore } from "./browser/dreamingMemoryStore";
 import { AtomicDreamingMemoryStorage } from "./browser/dreamingMemoryStorage";
@@ -13,7 +15,7 @@ import type { DreamingRunStore } from "./contracts/dreamingRepository";
 import { BrowserDreamingRunStore } from "./browser/dreamingRunStore";
 import { SqliteDreamingRunStore } from "./sqlite/dreamingRunStore";
 import { DreamingRuns } from "./dreamingRuns";
-import { operationForWriteQuery } from "./databaseWriteOperations";
+import { DREAMING_SETTLEMENT_SQL, normalizeWriteSql, operationForWriteQuery } from "./databaseWriteOperations";
 
 const scope = { profileId: "p", viewerId: "v" };
 const snapshot: DreamingSnapshot = {
@@ -30,6 +32,14 @@ const cleanup: Array<() => void> = [];
 afterEach(() => {
   for (const close of cleanup.splice(0).reverse()) close();
   vi.unstubAllGlobals();
+});
+
+it("keeps the JavaScript settlement SQL and fixed native write operation equivalent", () => {
+  const native = readFileSync("src-tauri/src/database.rs", "utf8")
+    .match(/Self::DreamingSettleMemory => r#"([\s\S]*?)"#,/)?.[1];
+  expect(native).toBeDefined();
+  expect(normalizeWriteSql(native!)).toBe(normalizeWriteSql(DREAMING_SETTLEMENT_SQL));
+  expect(operationForWriteQuery(DREAMING_SETTLEMENT_SQL)).toBe("dreaming_settle_memory");
 });
 
 function sqliteIo(database: DatabaseSync) {
@@ -342,7 +352,9 @@ function sqliteMemory() {
     const io = sqliteIo(db);
     return new DreamingRuns(new SqliteDreamingRunStore(io), Date.now, new SqliteDreamingMemoryStore(io));
   };
-  return { source, open };
+  return { source, open, increaseNotesCapacity: async () => {
+    source.exec("INSERT INTO ai_note_settings (ai_identity_id, capacity_tokens, updated_at) VALUES ('v', 2048, 't') ON CONFLICT(ai_identity_id) DO UPDATE SET capacity_tokens = 2048");
+  } };
 }
 
 function browserMemory() {
@@ -351,17 +363,70 @@ function browserMemory() {
   fixture.storage.setItem("rvh.dev.ai_identities", JSON.stringify([{ id: "v", profileId: "p", role: "viewer" }]));
   const atomic = new AtomicDreamingMemoryStorage(fixture.storage);
   const open = () => {
-    const store = new BrowserDreamingRunStore(atomic.storage, async () => true, fixture.locks, () => true);
+    const store = new BrowserDreamingRunStore(atomic.storage, async () => true, fixture.locks, () => true, atomic);
     return new DreamingRuns(store, Date.now, new BrowserDreamingMemoryStore(atomic, store, () => true));
   };
   return {
     ...fixture, open,
+    increaseNotesCapacity: async () => {
+      const repository = new BrowserAiCenterRepository({ storage: atomic.storage });
+      await repository.getViewerNoteBundle("v");
+      await repository.setViewerNoteCapacity("v", 2048);
+    },
     fieldGuide: new BrowserFieldGuideRepository({ storage: atomic.storage }),
     notes: new BrowserAiCenterRepository({ storage: atomic.storage }),
   };
 }
 
+async function preparedSnapshot(): Promise<DreamingSnapshot> {
+  const sha256 = await sha256Text("");
+  return {
+    ...settlementSnapshot,
+    sources: [{ ...snapshot.sources[0], sha256: await sha256Text(snapshot.sources[0].text) }],
+    preparation: {
+      version: 1,
+      route: { modelId: "m", provider: "custom_openai", providerConfigId: "pc", credentialFingerprint: "fp" },
+      memory: {
+        fieldGuide: { versionId: null, content: "", sha256, capacityTokens: 2048 },
+        viewerNotes: { versionId: null, content: "", sha256, capacityTokens: 1024 },
+        guideBases: { pl: null, en: null },
+      },
+      lexicon: { content: "", sha256 },
+    } as DreamingPreparation,
+  };
+}
+
 describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("%s Dreaming memory", (_name, setup) => {
+  it("atomically persists the selected common guide and rejects stale memory or a competing choice", async () => {
+    const { open } = setup();
+    const runs = open();
+    const snapshot = await preparedSnapshot();
+    const stale = structuredClone(snapshot);
+    stale.preparation!.memory.fieldGuide.capacityTokens = 4096;
+    await expect(runs.create(scope, "stale", stale)).rejects.toThrow();
+    expect(await open().commonGuideLanguage(scope)).toBeNull();
+    expect(await open().get(scope, "stale")).toBeNull();
+    await runs.create(scope, "prepared", snapshot);
+    expect(await open().commonGuideLanguage(scope)).toBe("en");
+    expect(await open().get(scope, "prepared")).toMatchObject({ phase: "paused", attempts: [], snapshot });
+    expect(await open().commonGuideLanguage({ ...scope, profileId: "other" })).toBeNull();
+    await expect(open().create(scope, "competing", { ...snapshot, fieldGuideLanguage: "pl" })).rejects.toThrow();
+    expect(await open().get(scope, "competing")).toBeNull();
+  });
+
+  it("records a conflict when capacity changes after the prepared run was saved", async () => {
+    const { open, increaseNotesCapacity } = setup();
+    const runs = open();
+    await runs.create(scope, "prepared", await preparedSnapshot());
+    const lease = await runs.claim(scope, "prepared", "owner");
+    await accepted(runs, "prepared", lease, guideAttempt, updateGuide);
+    await runs.settleMemory(scope, "prepared", lease, "field_guide");
+    await accepted(runs, "prepared", lease, notesAttempt, updateNotes);
+    await increaseNotesCapacity();
+    expect(await runs.settleMemory(scope, "prepared", lease, "viewer_notes")).toEqual({ status: "conflict", versionId: null });
+    expect((await open().get(scope, "prepared"))?.attempts.map(item => item.slot)).toEqual([0, 0]);
+  });
+
   it("publishes each stage once, preserves exact dependency and replays its committed result", async () => {
     const { open } = setup();
     const runs = open();
@@ -378,6 +443,38 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     const notes = await runs.settleMemory(scope, "memory", lease, "viewer_notes");
     expect(notes).toEqual({ status: "updated", versionId: expect.any(String) });
     expect(await open().settleMemory(scope, "memory", lease, "viewer_notes")).toEqual(notes);
+  });
+
+  it("settles byte-identical proposals against the expected bases without replacing either version", async () => {
+    const { open } = setup();
+    const runs = open();
+    await runs.create(scope, "original", settlementSnapshot);
+    const first = await runs.claim(scope, "original", "owner");
+    await accepted(runs, "original", first, guideAttempt, updateGuide);
+    const guide = await runs.settleMemory(scope, "original", first, "field_guide");
+    await accepted(runs, "original", first, notesAttempt, updateNotes);
+    const notes = await runs.settleMemory(scope, "original", first, "viewer_notes");
+    const based = { ...settlementSnapshot, fieldGuideVersionId: guide.versionId, viewerNotesVersionId: notes.versionId };
+    await runs.create(scope, "repeat", based);
+    const second = await runs.claim(scope, "repeat", "owner");
+    await accepted(runs, "repeat", second, guideAttempt, updateGuide);
+    expect(await runs.settleMemory(scope, "repeat", second, "field_guide"))
+      .toEqual({ status: "no_change", versionId: guide.versionId });
+    await accepted(runs, "repeat", second, notesAttempt, updateNotes);
+    const noChange = { status: "no_change", versionId: notes.versionId };
+    expect(await runs.settleMemory(scope, "repeat", second, "viewer_notes")).toEqual(noChange);
+    expect(await open().settleMemory(scope, "repeat", second, "viewer_notes")).toEqual(noChange);
+
+    await runs.create(scope, "change", based);
+    const third = await runs.claim(scope, "change", "owner");
+    await accepted(runs, "change", third, guideAttempt, updateGuide.replace("New guide", "New guide "));
+    expect(await runs.settleMemory(scope, "change", third, "field_guide"))
+      .toMatchObject({ status: "updated", versionId: expect.not.stringMatching(guide.versionId!) });
+
+    await runs.create(scope, "stale", based);
+    const stale = await runs.claim(scope, "stale", "owner");
+    await accepted(runs, "stale", stale, guideAttempt, updateGuide.replace("New guide", "New guide "));
+    expect(await runs.settleMemory(scope, "stale", stale, "field_guide")).toEqual({ status: "conflict", versionId: null });
   });
 
   it("preserves the base after confirmed exhaustion and allows an explicit next stage", async () => {
@@ -402,6 +499,42 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
 
 });
 
+it("backs up both settled documents with their Dreaming provenance and deletes source-linked evidence after restore", async () => {
+  const { source, path } = sqlite();
+  const io = sqliteIo(source);
+  const runs = new DreamingRuns(new SqliteDreamingRunStore(io), Date.now, new SqliteDreamingMemoryStore(io));
+  const created = await runs.create(scope, "prepared", await preparedSnapshot());
+  const lease = await runs.claim(scope, "prepared", "owner");
+  await accepted(runs, "prepared", lease, guideAttempt, updateGuide);
+  const guide = await runs.settleMemory(scope, "prepared", lease, "field_guide");
+  await accepted(runs, "prepared", lease, notesAttempt, updateNotes);
+  const notes = await runs.settleMemory(scope, "prepared", lease, "viewer_notes");
+  const restoredPath = `${path}.memory-backup`;
+  await backup(source, restoredPath);
+  const restored = new DatabaseSync(restoredPath);
+  cleanup.push(() => restored.close());
+  const restoredIo = sqliteIo(restored);
+  const reopened = new DreamingRuns(new SqliteDreamingRunStore(restoredIo), Date.now, new SqliteDreamingMemoryStore(restoredIo));
+  expect(await reopened.commonGuideLanguage(scope)).toBe("en");
+  for (const [stage, table, result] of [
+    ["field_guide", "field_guide_versions", guide],
+    ["viewer_notes", "ai_note_versions", notes],
+  ] as const) {
+    expect(await reopened.getMemorySettlement(scope, "prepared", stage)).toEqual(result);
+    const row = restored.prepare(`SELECT source_snapshot_json FROM ${table} WHERE id = ?`).get(result.versionId!);
+    expect(JSON.parse(String(row?.source_snapshot_json))).toMatchObject({
+      sourceKind: "dreaming", dreamingRunId: "prepared", dreamingSnapshotSha256: created.snapshotSha256,
+      dreamingRequestSha256: contractSha256, dreamingResponseSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+  }
+  restored.exec("DELETE FROM session_events WHERE id='e'");
+  expect(await reopened.get(scope, "prepared")).toBeNull();
+  expect(await reopened.getMemorySettlement(scope, "prepared", "field_guide")).toBeNull();
+  expect(await reopened.getMemorySettlement(scope, "prepared", "viewer_notes")).toBeNull();
+  expect(restored.prepare("SELECT content FROM field_guide_versions").get()?.content).toBe("New guide");
+  expect(restored.prepare("SELECT content FROM ai_note_versions").get()?.content).toBe("New notes");
+});
+
 it("rolls back SQLite version, activation and checkpoint on write failure", async () => {
   const { source, open } = sqliteMemory();
   const runs = open();
@@ -422,6 +555,34 @@ it("rolls back SQLite version, activation and checkpoint on write failure", asyn
   source.exec("DELETE FROM session_events WHERE id='e'");
   expect(await open().getMemorySettlement(scope, "memory", "field_guide")).toBeNull();
   expect(source.prepare("SELECT id FROM field_guide_versions").all()).toHaveLength(1);
+});
+
+it.each([
+  ["field_guide", undefined], ["field_guide", "invalid"],
+  ["viewer_notes", undefined], ["viewer_notes", "invalid"],
+] as const)("rejects Browser %s settlement with stored checksum %s", async (stage, integrity) => {
+  const { open, storage, fieldGuide, notes } = browserMemory();
+  const runs = open();
+  await runs.create(scope, "memory", settlementSnapshot);
+  const lease = await runs.claim(scope, "memory", "owner");
+  await accepted(runs, "memory", lease, guideAttempt, updateGuide);
+  if (stage === "viewer_notes") {
+    await runs.settleMemory(scope, "memory", lease, "field_guide");
+    await accepted(runs, "memory", lease, notesAttempt, updateNotes);
+  }
+  const key = "rvh.dev.atomic_memory.v1";
+  const runKey = "rvh.dev.dreaming_run:memory";
+  const envelope = JSON.parse(storage.getItem(key)!);
+  const row = { ...JSON.parse(envelope[runKey]), integrity };
+  envelope[runKey] = JSON.stringify(row);
+  const before = JSON.stringify(envelope);
+  storage.setItem(key, before);
+  if (integrity === undefined) expect(await open().get(scope, "memory")).not.toBeNull();
+  await expect(open().settleMemory(scope, "memory", lease, stage)).rejects.toThrow();
+  expect(storage.getItem(key)).toBe(before);
+  expect((await fieldGuide.getExistingFieldGuideBundle("v", "en"))?.versions.length ?? 0)
+    .toBe(stage === "viewer_notes" ? 1 : 0);
+  expect(await notes.listViewerNoteVersions("v")).toEqual([]);
 });
 
 it("keeps Browser memory unchanged on failed commit and recovers after lost acknowledgement", async () => {

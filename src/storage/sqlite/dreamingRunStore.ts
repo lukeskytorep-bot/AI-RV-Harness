@@ -22,6 +22,14 @@ function progressJson(run: DreamingRun): string {
 export class SqliteDreamingRunStore implements DreamingRunStore {
   constructor(private readonly io: Dependencies) {}
 
+  async commonGuideLanguage(scope: DreamingScope): Promise<"pl" | "en" | null> {
+    const [row] = await this.io.select<{ language: "pl" | "en" }[]>(
+      "SELECT g.language FROM dreaming_common_guides g JOIN ai_identities a ON a.id = g.viewer_id WHERE g.viewer_id = $1 AND a.profile_id = $2",
+      [scope.viewerId, scope.profileId],
+    );
+    return row?.language ?? null;
+  }
+
   async listIds(scope: DreamingScope): Promise<string[]> {
     const rows = await this.io.select<{ id: string }[]>(
       "SELECT id FROM dreaming_runs WHERE profile_id = $1 AND viewer_id = $2 ORDER BY created_at DESC, id",

@@ -1,4 +1,4 @@
-import { DREAMING_RUN_PREFIX } from "./dreamingRunStore";
+import { DREAMING_GUIDE_PREFIX, DREAMING_RUN_PREFIX } from "./dreamingRunStore";
 import type { DreamingRun } from "../../dreaming/run";
 import type { AiIdentity, ViewerNoteActivationEvent, ViewerNoteReflectionRun, ViewerNoteSettings, ViewerNoteVersion } from "../../aiCenter/types";
 import type { CreateJudgeRunInput, JudgeScoreRecord } from "../../judge/types";
@@ -408,7 +408,7 @@ export function purgeBrowserPermanentDelete(storage: StorageLike, kind: PurgeEnt
     browserChatMessageProviderStateFreshKey(threadId),
   ]);
   const evaluationKeys=Object.keys(storage).filter(key=>[...scope.researchIds].some(id=>key.startsWith(`rvh.research.evaluation.v1:${id}:`)));
-  const dreamingKeys: string[] = [];
+  const dreamingKeys = [...scope.aiIdentityIds].map(id => DREAMING_GUIDE_PREFIX + id);
   for (let index = 0; index < (storage.length ?? 0); index++) {
     const key = storage.key?.(index);
     if (!key?.startsWith(DREAMING_RUN_PREFIX)) continue;

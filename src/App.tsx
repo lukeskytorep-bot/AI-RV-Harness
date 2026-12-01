@@ -111,6 +111,7 @@ export default function App() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [page, setPage] = useState<Page>("home");
   const [rvSessionsView, setRvSessionsView] = useState<RvSessionsView>("automatic");
+  const [dreamingEntry, setDreamingEntry] = useState<{ profileId: string; viewerId: string }>();
   const [aiCenterView, setAiCenterView] = useState<AiCenterView>("overview");
   const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
   const [activeConversationWorkspaceId, setActiveConversationWorkspaceId] = useState<string | null>(null);
@@ -272,7 +273,10 @@ export default function App() {
   const navigate = (destination: LegacyPage) => {
     if (criticalOperationBusyRef.current) return;
     const normalized = normalizePage(destination);
-    if (normalized === "ai-center") setAiCenterView("overview");
+    if (normalized === "ai-center") {
+      setAiCenterView("overview");
+      setDreamingEntry(undefined);
+    }
     if (normalized === "conversations") {
       const target = activeConversationWorkspace ?? latestCompatibleWorkspace(workspaces, "conversation", activeProfileId);
       if (!activeConversationWorkspace) rememberActiveWorkspace("conversation", target?.id ?? null);
@@ -466,7 +470,15 @@ export default function App() {
           ) : page === "targets" ? (
             <TargetsScreen copy={copy} settings={settings} repository={repository} />
           ) : page === "training" ? (
-            <TrainingScreen copy={copy} settings={settings} profiles={profiles} workspaces={workspaces} repository={repository} onOperationBusyChange={setCriticalOperationBusy} />
+            <TrainingScreen copy={copy} settings={settings} profiles={profiles} workspaces={workspaces} repository={repository} onOperationBusyChange={setCriticalOperationBusy}
+              onOpenDreaming={(profileId, viewerId) => {
+                if (criticalOperationBusyRef.current) return;
+                handleProfileChange(profileId);
+                setDreamingEntry({ profileId, viewerId });
+                setAiCenterView("dreaming");
+                setPage("ai-center");
+              }}
+            />
           ) : page === "ai-center" ? (
             <LazyAiCenterRoute
               copy={copy}
@@ -477,6 +489,7 @@ export default function App() {
               activeWorkspace={activeWorkspace}
               repository={repository!}
               initialView={aiCenterView}
+              initialDreamingViewerId={dreamingEntry?.profileId === activeProfileId ? dreamingEntry?.viewerId : undefined}
               onProfileChange={handleProfileChange}
               onProfileChanged={refreshProfiles}
             />

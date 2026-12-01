@@ -7,7 +7,7 @@ export function estimateFieldGuideTokens(content: string): number {
 
 export type ParsedUpdate = { decision: "UPDATE"; fieldGuide: string; changeSummary: string } | { decision: "NO_CHANGE"; fieldGuide?: null; changeSummary: string };
 
-export function parseFieldGuideUpdate(content: string): ParsedUpdate {
+export function parseFieldGuideUpdate(content: string, options?: { preserveDocumentWhitespace?: boolean }): ParsedUpdate {
   const clean = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
   const start = clean.indexOf("{");
   const end = clean.lastIndexOf("}");
@@ -16,7 +16,7 @@ export function parseFieldGuideUpdate(content: string): ParsedUpdate {
   const summary = typeof value.changeSummary === "string" ? value.changeSummary.trim() : "";
   if (!summary) throw new Error("Field Guide Update is missing changeSummary.");
   if (value.decision === "NO_CHANGE") return { decision: "NO_CHANGE", fieldGuide: null, changeSummary: summary };
-  if (value.decision === "UPDATE" && typeof value.fieldGuide === "string" && value.fieldGuide.trim()) return { decision: "UPDATE", fieldGuide: value.fieldGuide.trim(), changeSummary: summary };
+  if (value.decision === "UPDATE" && typeof value.fieldGuide === "string" && value.fieldGuide.trim()) return { decision: "UPDATE", fieldGuide: options?.preserveDocumentWhitespace ? value.fieldGuide : value.fieldGuide.trim(), changeSummary: summary };
   throw new Error("Field Guide Update has an invalid decision or fieldGuide value.");
 }
 
@@ -40,7 +40,7 @@ export function estimateViewerNoteTokens(content: string): number {
 
 export type ParsedReflection = { decision: "UPDATE"; notes: string; changeSummary: string } | { decision: "NO_CHANGE"; notes: null; changeSummary: string };
 
-export function parseViewerNoteReflection(content: string): ParsedReflection {
+export function parseViewerNoteReflection(content: string, options?: { preserveDocumentWhitespace?: boolean }): ParsedReflection {
   const clean = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
   const start = clean.indexOf("{");
   const end = clean.lastIndexOf("}");
@@ -49,7 +49,7 @@ export function parseViewerNoteReflection(content: string): ParsedReflection {
   const summary = typeof value.changeSummary === "string" ? value.changeSummary.trim() : "";
   if (!summary) throw new Error("Viewer Notes reflection is missing changeSummary.");
   if (value.decision === "NO_CHANGE" && value.notes === null) return { decision: "NO_CHANGE", notes: null, changeSummary: summary };
-  if (value.decision === "UPDATE" && typeof value.notes === "string" && value.notes.trim()) return { decision: "UPDATE", notes: value.notes.trim(), changeSummary: summary };
+  if (value.decision === "UPDATE" && typeof value.notes === "string" && value.notes.trim()) return { decision: "UPDATE", notes: options?.preserveDocumentWhitespace ? value.notes : value.notes.trim(), changeSummary: summary };
   throw new Error("Viewer Notes reflection has an invalid decision or notes value.");
 }
 
