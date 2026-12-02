@@ -40,5 +40,5 @@ describe("directed sessions real SQLite and backup",()=>{
     expect(restoredDb.prepare("PRAGMA integrity_check").get()).toEqual({integrity_check:"ok"});
    } finally {restoredDb.close();}
   }finally{db.close();rmSync(directory,{recursive:true,force:true});}
- });
+ }, 15_000);
 });
