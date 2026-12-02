@@ -16,6 +16,7 @@ Use the Wiki links for user guides. Wiki publication is independent of this bran
 - Keep ordinary Conversations separate from Manual and Automatic RV Sessions.
 - Use Profiles, typed Workspaces, bundled protocols and your own targets. For supported protocols, choose whether models receive the target code in [Sessions and Protocols](docs/wiki/Sessions-and-Protocols.md#target-code-mode).
 - Run classic Training with versioned Field Guides and Viewer Notes. If an optional learning update fails after its bounded attempts, previous learning is retained and Training continues; diagnostics remain available in the learning records.
+- Use Dreaming in AI Center to review up to 10, 20, or 30 eligible sessions for a Viewer in one language. The Viewer uses its saved post-Reveal reviews and either the full field lexicon or selected sections. It can update its Field Guide, its Viewer Notes, or leave them as they are. Saved runs can be reopened and exported as JSON.
 - Run AI–AI exchanges with a fixed lead and separate participants.
 - Design frozen Research studies, including sampling comparisons, with blind session assignments and optional independent AI Judges.
 - Inspect and export partial Research judgments, complete missing judgments, or create a separate evaluation panel without rerunning the Viewer sessions or overwriting the original study results.

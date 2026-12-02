@@ -219,9 +219,9 @@ For OpenRouter it freezes a list of compatible endpoints for each path.
 The later dispatch controller must verify current binding, ownership and the
 actual assembled request before spending an attempt.
 
-The full standalone Dreaming export, native desktop backup/restore acceptance,
-and run execution remain open. The SQLite backup regression exercises the
-settled run, both memory versions, and removal of the source-linked records.
+The SQLite backup regression exercises the settled run, both memory versions,
+and removal of the source-linked records. Native desktop backup/restore
+acceptance is included in the DREAM-6 procedure.
 
 ## DREAM-2 audit follow-up
 
@@ -306,10 +306,20 @@ provider receipt and does not reserve a slot. The history blocks Resume for
 this conflict. A request accepted before a concurrent memory change still
 uses the existing atomic settlement checks. A previously settled Field Guide
 remains committed in either case. A fresh Dry Run prepares an independent
-run; the conflicted run keeps its original snapshot and ledger.
+run. The conflicted run retains its original snapshot and ledger. This is the
+accepted V1 conflict policy for DREAM5-01.
 
 The standalone JSON export includes the source packet, frozen memory and
 resource contract, lexicon reads, review result, attempt evidence and
 document outcomes. The original snapshot hash identifies the stored
 snapshot. Connection IDs, endpoint, credential fingerprint and ownership
 token are omitted from the export projection. Unreported usage is absent.
+
+## DREAM-6 acceptance
+
+The [acceptance procedure](DREAMING_ACCEPTANCE.md) covers Windows, native
+backup and restore, cross-window execution and the six live-provider cases.
+The automated matrix exercises all six cases against a controlled transport.
+It records estimated input size and observed dispatches. Native timing,
+billed cost and the quality of model-written memory are measured during
+desktop acceptance.

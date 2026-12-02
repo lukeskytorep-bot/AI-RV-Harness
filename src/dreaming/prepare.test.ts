@@ -1,15 +1,25 @@
-import { describe, expect, it, vi } from "vitest";
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { prepareFieldGuideForSession } from "../aiCenter/fieldGuide";
+import { prepareViewerNotesForSession } from "../aiCenter/viewerNotes";
 import type { AiIdentity } from "../aiCenter/types";
 import type { FieldGuideBundle } from "../aiCenter/fieldGuideTypes";
 import { sha256Text } from "../application/sha256";
 import { normalizeModelDiscovery } from "../providers/capabilities";
+import { estimateProviderInputTokens } from "../providers/inputTokenEstimate";
 import { discoverOpenRouterModelEndpoints, providerChatAttempt } from "../providers/native";
+import type { ProviderChatAttempt } from "../providers/requestExecutor";
 import type { ProviderConfig } from "../providers/types";
 import { serializePostRevealTurn } from "../sessions/postRevealTranscript";
 import type { RvSession, SessionEventRecord, SessionSnapshot } from "../sessions/types";
 import type { AppRepository } from "../storage/repository";
+import { BrowserRepository } from "../storage/browserRepository";
+import { captureCurrentResearchFieldGuide, researchPromptFromFieldGuide } from "../research/fieldGuidePolicy";
 import type { Profile } from "../types";
 import { prepareDreaming, startPreparedDreaming } from "./prepare";
+import { executeDreamingReview } from "./reviewExecution";
+import { executeDreamingMemory } from "./memoryExecution";
+import { dreamingExport } from "../exports/dreaming";
 
 vi.mock("../providers/native", async importOriginal => ({
   ...await importOriginal<typeof import("../providers/native")>(),
@@ -80,7 +90,7 @@ function fixtures(provider: ProviderConfig["provider"] = "openai") {
       },
     } as FieldGuideBundle;
   };
-  return { input, model, addSession, events, sessions, store, create, setGuide, guides };
+  return { input, config, identity, model, addSession, events, sessions, store, create, setGuide, guides };
 }
 
 describe("Dreaming preparation", () => {
@@ -220,4 +230,128 @@ describe("Dreaming preparation", () => {
     expect(discoverOpenRouterModelEndpoints).toHaveBeenCalledTimes(1);
     expect(preview.preparation.resources.budgets.every(budget => budget.routing?.only?.join() === "strong")).toBe(true);
   });
+});
+
+describe("DREAM-6 transport acceptance matrix", () => {
+  afterEach(() => {
+    localStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  const matrix = ([10, 20, 30] as const).flatMap(requestedSessions =>
+    (["full", "concepts"] as const).map(lexiconMode => ({ requestedSessions, lexiconMode })));
+
+  it.each(matrix)("runs $requestedSessions sources in $lexiconMode mode through saved memory", async ({ requestedSessions, lexiconMode }) => {
+    const fixture = fixtures();
+    const { model, config, identity, store, sessions, events, addSession } = fixture;
+    model.capabilities.contextTokens = 175_000;
+    let writes = Promise.resolve();
+    vi.stubGlobal("navigator", { locks: { request: (_name: string, _options: LockOptions, callback: (lock: object) => Promise<unknown>) => {
+      const next = writes.then(() => callback({}));
+      writes = next.then(() => undefined, () => undefined);
+      return next;
+    } } });
+    localStorage.setItem("rvh.dev.profiles", JSON.stringify([profile]));
+    localStorage.setItem("rvh.dev.ai_identities", JSON.stringify([identity]));
+    const repository = Object.assign(new BrowserRepository(), {
+      listAiIdentities: store.listAiIdentities, listProviderConfigs: store.listProviderConfigs,
+      listProviderModels: store.listProviderModels, listWorkspaces: store.listWorkspaces,
+      listRvSessions: store.listRvSessions, listTrainingRuns: store.listTrainingRuns, listArchivedTrainingRuns: store.listArchivedTrainingRuns,
+      getRvSession: async (id: string) => sessions.find(session => session.id === id),
+      getSessionSnapshot: store.getSessionSnapshot, getReveal: store.getReveal, listSessionEvents: store.listSessionEvents,
+    }) as AppRepository;
+    for (let index = 1; index <= 30; index++) {
+      const id = `review-${String(index).padStart(2, "0")}`;
+      addSession(id, "2026-11-25");
+      const content = `${id}: retain the exception when the cues disagree. ` + "archive observation ".repeat(750).trim();
+      sessions.at(-1)!.postRevealTranscript = serializePostRevealTurn("assistant", content);
+      events.get(id)![0].content = content;
+    }
+    const route = { repository, profile, providerConfig: config, model, language: "en" as const, aiIdentityId: identity.id };
+    const initialGuide = await prepareFieldGuideForSession(route);
+    const frozenResearch = await captureCurrentResearchFieldGuide({ ...route, profileId: profile.id });
+    const frozenPrompt = await researchPromptFromFieldGuide(frozenResearch);
+    const input = { ...fixture.input, repository, requestedSessions, lexiconMode };
+    const started = performance.now();
+    const preview = await prepareDreaming(input);
+    expect(preview.blockers).toEqual([]);
+    expect(preview.preparation.resources.budgets.map(budget => budget.effectiveOutputTokens))
+      .toEqual([32768, 49152, 34816, 51200, 33792, 50176]);
+    expect(preview.preparation.resources.sourceBatches.flat()).toEqual(preview.selection.selected);
+    expect(preview.selection.selected).toHaveLength(requestedSessions);
+    const run = await startPreparedDreaming(input, preview);
+    const delivered: string[] = [];
+    const measured: Array<{ step: string; input: number; outputLimit: number }> = [];
+    let didRead = false;
+    let guideAttempts = 0;
+    const guideText = "When cues disagree, retain the exception and mark the interpretation as tentative.";
+    const notesText = "Separate conflicting observations before consolidating the working notes.";
+    const oversize = "narrow intermittent detail ".repeat(requestedSessions === 30 ? 3_800 : 310).trim();
+    const attempt: ProviderChatAttempt = vi.fn(async request => {
+      const payload = request.messages[1].content;
+      const match = payload.match(/INPUT DATA \(JSON\):\n([^\n]+)/);
+      expect(match).not.toBeNull();
+      const data = JSON.parse(match![1]);
+      expect(payload).not.toContain("blind only");
+      expect(payload).not.toContain("monitor only");
+      const response = (step: string, value: unknown) => {
+        measured.push({ step, input: estimateProviderInputTokens(request.messages).estimatedInputTokens,
+          outputLimit: request.settings.effective.maxOutputTokens! });
+        return { content: JSON.stringify(value), finishReason: "stop", usage: {},
+          responseEvidence: { version: 1 as const, transportOutcome: "response_finished" as const, boundary: "body_read" as const } };
+      };
+      if (data.requiredSourceIds) {
+        if (lexiconMode === "full") expect(data.lexicon).toBe(preview.preparation.lexicon.content);
+        else expect(data).not.toHaveProperty("lexicon");
+        if (data.lexiconCatalog && !didRead && payload.includes("You can return READ")) {
+          didRead = true;
+          return response("read", { version: 1, action: "READ", ids: [data.lexiconCatalog[0].id] });
+        }
+        if (didRead) expect(data.lexiconFragments).toHaveLength(1);
+        if (!data.synthesis) delivered.push(...data.postReveal.map((source: { sessionId: string }) => source.sessionId));
+        else expect(data.postReveal).toEqual([]);
+        return response(data.synthesis ? "synthesis" : "review", { version: 1, action: "DONE",
+          sourceIds: data.requiredSourceIds, summary: "Hypothesis: preserve exceptions when the cues disagree." });
+      }
+      const sourceIds = [data.acceptedReview.sourceIds[0]];
+      const common = { decision: "UPDATE", changeSummary: "Retain the exception", sourceIds };
+      if (data.settledFieldGuide) {
+        expect(data.settledFieldGuide.content).toBe(guideText);
+        return response("notes", { ...common, notes: notesText });
+      }
+      if (++guideAttempts === 1) return response("guide", { ...common, fieldGuide: oversize });
+      expect(payload).toContain(oversize);
+      expect(payload).toContain("1843");
+      return response("repair", { ...common, fieldGuide: guideText });
+    });
+    const execution = { repository, scope: run.scope, runId: run.id, attempt };
+    const review = await executeDreamingReview(execution);
+    expect(review.result?.sourceIds).toEqual(preview.selection.selected);
+    expect(delivered).toEqual(preview.selection.selected);
+    const batches = preview.preparation.resources.sourceBatches;
+    if (requestedSessions === 30) expect(batches.map(batch => batch.length)).toEqual([10, 10, 10]);
+    expect(didRead).toBe(lexiconMode === "concepts" && batches.length < 3);
+    if (batches.length === 3) {
+      expect(measured.map(item => item.step)).toEqual(["review", "review", "review", "synthesis"]);
+    }
+    const memory = await executeDreamingMemory(execution);
+    expect(memory).toMatchObject({ state: "complete", results: { field_guide: { status: "updated" }, viewer_notes: { status: "updated" } } });
+    expect(measured.slice(-3).map(item => item.outputLimit)).toEqual([34816, 51200, 33792]);
+    expect((await prepareFieldGuideForSession(route))).toMatchObject({ versionId: memory.results.field_guide?.versionId, content: guideText });
+    const { language: _language, ...notesRoute } = route;
+    expect(await prepareViewerNotesForSession({ ...notesRoute, profileId: profile.id, enabled: true }))
+      .toMatchObject({ content: notesText, versionId: memory.results.viewer_notes?.versionId });
+    expect(initialGuide.versionId).not.toBe(memory.results.field_guide?.versionId);
+    expect(await researchPromptFromFieldGuide(frozenResearch)).toEqual(frozenPrompt);
+    expect(frozenPrompt.content).not.toContain(guideText);
+    const exported = JSON.parse((await dreamingExport(execution)).content);
+    expect(exported).toMatchObject({ state: "complete", memory });
+    expect(exported.attempts).toHaveLength(measured.length);
+    expect(providerChatAttempt).not.toHaveBeenCalled();
+    if (process.env.DREAMING_ACCEPTANCE_TRACE === "1") {
+      console.info("DREAM-6 trace", JSON.stringify({ requestedSessions, lexiconMode,
+        batches: batches.map(batch => batch.length), lexiconReads: review.reads.length,
+        estimatedInput: measured.reduce((sum, item) => sum + item.input, 0), steps: measured, elapsedMs: Math.round(performance.now() - started) }));
+    }
+  }, 15_000);
 });
