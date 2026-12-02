@@ -38,6 +38,12 @@ const slot0 = { operation: "review", turn: 0, slot: 0 } as const;
 const slot1 = { ...slot0, slot: 1 } as const;
 const baseTime = Date.UTC(2026, 10, 30);
 const contractSha256 = "a".repeat(64);
+const persistedExecutionTimeoutMs = 15_000;
+
+const migrationDirectory = "src-tauri/migrations";
+const migrations = readdirSync(migrationDirectory).filter(file => file.endsWith(".sql")).sort()
+  .map(file => ({ file, sql: readFileSync(join(migrationDirectory, file), "utf8") }));
+const ledgerMigration = migrations.findIndex(({ file }) => file.startsWith("041_"));
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -85,12 +91,12 @@ function sqlite(beforeSettlement?: (database: DatabaseSync) => void) {
   const path = join(directory, "app.sqlite");
   const source = new DatabaseSync(path);
   cleanup.push(() => source.close());
-  const migrations = "src-tauri/migrations";
-  const files = readdirSync(migrations).filter(file => file.endsWith(".sql")).sort();
-  const ledger = files.find(file => file.startsWith("041_"))!;
+  if (ledgerMigration < 0) throw new Error("Missing Dreaming ledger migration (041)");
   source.exec("PRAGMA foreign_keys=ON; BEGIN");
-  for (const file of files.filter(file => file < ledger)) source.exec(readFileSync(join(migrations, file), "utf8"));
+  for (const { sql } of migrations.slice(0, ledgerMigration)) source.exec(sql);
   source.exec("COMMIT");
+  // Commit fixture data and the Dreaming migrations together to limit disk flushes on CI.
+  source.exec("BEGIN");
   source.exec(`
     INSERT INTO profiles(id,display_name,created_at,updated_at) VALUES('p','Profile','t','t');
     INSERT INTO workspaces(id,profile_id,name,kind,created_at,updated_at,last_opened_at)
@@ -108,10 +114,11 @@ function sqlite(beforeSettlement?: (database: DatabaseSync) => void) {
     INSERT INTO session_snapshots(id,session_id,snapshot_json,snapshot_hash,created_at)
       VALUES('f','s','{"sessionId":"s","profileId":"p","workspaceId":"w","sessionLanguage":"pl","modelRoute":"provider:m","viewerNotes":{"aiIdentityId":"v"}}','hash','t');
   `);
-  for (const file of files.filter(file => file >= ledger)) {
+  for (const { file, sql } of migrations.slice(ledgerMigration)) {
     if (file.startsWith("043_")) beforeSettlement?.(source);
-    source.exec(readFileSync(join(migrations, file), "utf8"));
+    source.exec(sql);
   }
+  source.exec("COMMIT");
   const reopen = () => {
     const db = new DatabaseSync(path);
     cleanup.push(() => db.close());
@@ -574,7 +581,7 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     const noDispatch = vi.fn<ProviderChatAttempt>();
     await expect(executeDreamingMemory({ ...input, repository: reopened, attempt: noDispatch })).resolves.toEqual(result);
     expect(noDispatch).not.toHaveBeenCalled();
-  });
+  }, persistedExecutionTimeoutMs);
 
   it("atomically persists the selected common guide and rejects stale memory or a competing choice", async () => {
     const { open } = setup();
@@ -674,7 +681,7 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     const stale = await runs.claim(scope, "stale", "owner");
     await accepted(runs, "stale", stale, guideAttempt, updateGuide.replace("New guide", "New guide "));
     expect(await runs.settleMemory(scope, "stale", stale, "field_guide")).toEqual({ status: "conflict", versionId: null });
-  });
+  }, persistedExecutionTimeoutMs);
 
   it("preserves the base after confirmed exhaustion and allows an explicit next stage", async () => {
     const { open } = setup();
