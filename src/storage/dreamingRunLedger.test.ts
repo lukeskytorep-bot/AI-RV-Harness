@@ -499,9 +499,9 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
       content, finishReason: "stop", usage: {},
       responseEvidence: { version: 1 as const, transportOutcome: "response_finished" as const, boundary: "body_read" as const },
     });
-    const update = (fieldGuide: string) => response(JSON.stringify({
+    const update = (fieldGuide: string) => response("```json\n" + JSON.stringify({
       decision: "UPDATE", fieldGuide, changeSummary: "Hypothesis grounded in the review.", sourceIds: ["s"],
-    }));
+    }) + "\n```");
     const attempt = vi.fn<ProviderChatAttempt>()
       .mockResolvedValueOnce(response(JSON.stringify({ version: 1, action: "DONE", summary: "Review hypothesis", sourceIds: ["s"] })))
       .mockResolvedValueOnce(update(oversize))
@@ -645,7 +645,7 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     ]);
     expect(guide).toEqual({ status: "updated", versionId: expect.any(String) });
     expect(replayed).toEqual(guide);
-    await accepted(runs, "memory", lease, notesAttempt, updateNotes);
+    await accepted(runs, "memory", lease, notesAttempt, "```\n" + updateNotes + "\n```");
     const notes = await runs.settleMemory(scope, "memory", lease, "viewer_notes");
     expect(notes).toEqual({ status: "updated", versionId: expect.any(String) });
     expect(await open().settleMemory(scope, "memory", lease, "viewer_notes")).toEqual(notes);

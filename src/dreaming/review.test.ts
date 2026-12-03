@@ -11,11 +11,13 @@ import type { ProviderConfig, ProviderModel } from "../providers/types";
 import { DreamingRuns } from "../storage/dreamingRuns";
 import type { AppRepository } from "../storage/repository";
 import { indexDreamingLexicon, readDreamingLexicon } from "./lexicon";
-import { buildDreamingReviewMessages, dreamingReviewProgress } from "./review";
+import { buildDreamingReviewMessages, dreamingReviewProgress, nextDreamingReviewTurn, parseDreamingReviewReply } from "./review";
 import { executeDreamingReview } from "./reviewExecution";
 import { approveDreamingRetry, inspectDreamingRun } from "./history";
 import type { DreamingRun, DreamingSnapshot } from "./run";
 import { classifyDreamingSourceHistory } from "./sourceHistory";
+import { validateDreamingMemoryReply } from "./memoryProposals";
+import { decodeDreamingJson } from "./responseJson";
 
 const scope = { profileId: "profile", viewerId: "viewer" };
 const defaultConfig = {
@@ -93,11 +95,55 @@ async function fixture({ mode = "concepts", batches = [["s1"]], provider = "open
 
 const read = (...ids: string[]) => JSON.stringify({ version: 1, action: "READ", ids });
 const done = (...sourceIds: string[]) => JSON.stringify({ version: 1, action: "DONE", summary: "A cautious hypothesis.", sourceIds });
+const fenced = (json: string, label = "json") => "```" + label + "\r\n" + json + "\r\n```";
 const response = (content: string, finishReason = "stop") => ({
   content, finishReason, usage: {}, responseEvidence: { version: 1 as const, transportOutcome: "response_finished" as const, boundary: "body_read" as const },
 });
 
 describe("DREAM-3 review", () => {
+  it("accepts exactly one raw or fenced object and preserves JSON string whitespace", () => {
+    const value = { document: "  first\n```json\n{}\n```\nlast  " };
+    const json = JSON.stringify(value);
+    for (const text of [json, fenced(json), fenced(json, ""), fenced(json, "JSON")]) {
+      expect(decodeDreamingJson(" \n" + text + "\n ")).toEqual({ value, json });
+    }
+    for (const text of [
+      "Here is the result: " + json, json + "\nThank you", json + json, fenced(json) + "\n" + fenced(json),
+      fenced(json, "yaml"), fenced(json.slice(0, -1)), fenced(json + "\n{}"), "[]", "null",
+    ]) expect(() => decodeDreamingJson(text)).toThrow();
+  });
+
+  it.each([["field_guide", "fieldGuide"], ["viewer_notes", "notes"]] as const)("validates fenced %s decisions and citations", async (stage, field) => {
+    const run = await (await fixture()).load();
+    const proposal = { decision: "UPDATE", [field]: "  document\n", sourceIds: ["s1"], changeSummary: "reason" };
+    expect(validateDreamingMemoryReply(run, stage, fenced(JSON.stringify(proposal)), ["s1"])).toEqual({ kind: "accepted" });
+    expect(validateDreamingMemoryReply(run, stage, fenced(JSON.stringify({
+      ...proposal, decision: "NO_CHANGE", [field]: null, sourceIds: [],
+    })), ["s1"])).toEqual({ kind: "accepted" });
+    for (const sourceIds of [["foreign"], ["s1", "s1"]]) {
+      expect(validateDreamingMemoryReply(run, stage, fenced(JSON.stringify({ ...proposal, sourceIds })), ["s1"]))
+        .toEqual({ kind: "rejected", reason: "invalid_schema" });
+    }
+  });
+
+  it("reports invalid JSON after two attempts and preserves the rejected history on reopening", async () => {
+    const harness = await fixture();
+    const chat = vi.fn<ProviderChatAttempt>().mockResolvedValue(response(fenced(done("s1")) + "\nText"));
+    expect(await harness.review(chat)).toMatchObject({ state: "failed", failureReason: "invalid_json", turn: 0, slot: 1 });
+    const retry = chat.mock.calls[1][0].messages[1].content;
+    expect(retry).toContain("The reply was not a valid single JSON object.");
+    expect(retry).toContain("without Markdown fences");
+    expect(await harness.review(chat)).toMatchObject({ state: "failed", failureReason: "invalid_json", slot: 1 });
+    expect(chat).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects duplicated source identifiers even inside an otherwise valid fence", async () => {
+    const { load } = await fixture({ batches: [["s1", "s2"]] });
+    const context = nextDreamingReviewTurn(await load(), { batch: 0, turn: 0 });
+    expect(() => parseDreamingReviewReply(fenced(done("s1", "s1")), context)).toThrow(/source contract/);
+    expect(() => parseDreamingReviewReply(fenced(read("lex-1", "lex-1")), context)).toThrow(/source contract/);
+  });
+
   it.each(["en", "pl"] as const)("indexes exactly the canonical %s text and can read each fragment within one result", language => {
     const resource = fieldPerceptionLexicon(language);
     const index = indexDreamingLexicon({ ...resource, mode: "concepts" }, language);
@@ -114,7 +160,7 @@ describe("DREAM-3 review", () => {
 
   it("uses a single full dictionary or only explicitly read concepts", async () => {
     const full = await fixture({ mode: "full" });
-    const direct = vi.fn<ProviderChatAttempt>().mockResolvedValue(response(done("s1")));
+    const direct = vi.fn<ProviderChatAttempt>().mockResolvedValue(response(fenced(done("s1"))));
     expect((await full.review(direct)).state).toBe("done");
     const payload = direct.mock.calls[0][0].messages[1].content;
     const parsed = JSON.parse(payload.split("INPUT DATA (JSON):\n")[1]);
@@ -122,7 +168,7 @@ describe("DREAM-3 review", () => {
     expect(parsed.lexiconCatalog).toBeUndefined();
 
     const concepts = await fixture();
-    const chat = vi.fn<ProviderChatAttempt>().mockResolvedValueOnce(response(read("lex-1", "unknown")))
+    const chat = vi.fn<ProviderChatAttempt>().mockResolvedValueOnce(response(fenced(read("lex-1", "unknown"), "")))
       .mockResolvedValueOnce(response(read("lex-1"))).mockResolvedValueOnce(response(done("s1")));
     const out = await concepts.review(chat);
     expect(out).toMatchObject({ state: "done", turn: 3, reads: [{ noProgress: false }, { noProgress: true }] });
@@ -150,8 +196,8 @@ describe("DREAM-3 review", () => {
 
   it("rejects foreign citations and shares exactly two slots across JSON repair and output-limit failure", async () => {
     const harness = await fixture();
-    const chat = vi.fn<ProviderChatAttempt>().mockResolvedValueOnce(response(done("different")))
-      .mockResolvedValueOnce(response(done("s1"), "length"));
+    const chat = vi.fn<ProviderChatAttempt>().mockResolvedValueOnce(response(fenced(done("different"))))
+      .mockResolvedValueOnce(response(fenced(done("s1")), "length"));
     expect((await harness.review(chat)).state).toBe("failed");
     expect(chat.mock.calls.map(([request]) => request.settings.effective.maxOutputTokens)).toEqual([32768, 49152]);
     expect((await harness.load()).attempts).toMatchObject([
@@ -181,12 +227,14 @@ describe("DREAM-3 review", () => {
     const lease = await harness.store.claim(scope, "run", "original");
     const key = { operation: "review", turn: 0, slot: 0 } as const;
     await harness.store.reserve(scope, "run", lease, key, "a".repeat(64));
-    await harness.store.recordResponse(scope, "run", lease, key, { text: done("s1"), contractSha256: "a".repeat(64) });
+    const raw = fenced(done("s1"));
+    await harness.store.recordResponse(scope, "run", lease, key, { text: raw, contractSha256: "a".repeat(64) });
     await harness.store.stop(scope, "run", lease);
     const chat = vi.fn<ProviderChatAttempt>();
     expect((await harness.review(chat)).state).toBe("done");
     expect(chat).not.toHaveBeenCalled();
     const previous = await harness.load();
+    expect(previous.attempts[0].outcome).toMatchObject({ receipt: { text: raw }, validation: { kind: "accepted" } });
     const [old] = previous.snapshot.sources;
     await expect(classifyDreamingSourceHistory([old, { ...old, eventId: "different" }], [previous]))
       .resolves.toEqual({ "s1-event": "repeated", different: "new" });

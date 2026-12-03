@@ -321,7 +321,8 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
           : review.state === "failed" ? (pl ? "Brak poprawnego wyniku" : "No valid result")
           : review.state === "uncertain" ? (pl ? "Niepewny wynik wywołania" : "Uncertain dispatch")
           : running ? (pl ? "W toku" : "Running") : (pl ? "Wstrzymany" : "Paused")
-      } · {pl ? "Próba" : "Attempt"} {review.slot + 1}/2</p>
+      }{review.failureReason && ` · ${review.failureReason}`} · {review.state === "failed"
+        ? (pl ? "Wykorzystane próby" : "Attempts used") : (pl ? "Próba" : "Attempt")} {review.slot + 1}/2</p>
       {review.reads.length > 0 && <ul>{review.reads.flatMap(read => read.results.map(item =>
         <li key={`${read.turn}:${item.id}`}>{read.turn} · {item.id} · {{
           read: pl ? "odczytano" : "read",

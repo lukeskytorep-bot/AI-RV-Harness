@@ -284,8 +284,8 @@ describe("DREAM-6 transport acceptance matrix", () => {
     const measured: Array<{ step: string; input: number; outputLimit: number }> = [];
     let didRead = false;
     let guideAttempts = 0;
-    const guideText = "When cues disagree, retain the exception and mark the interpretation as tentative.";
-    const notesText = "Separate conflicting observations before consolidating the working notes.";
+    const guideText = "  When cues disagree, retain the exception and mark the interpretation as tentative.\n";
+    const notesText = "Separate conflicting observations before consolidating the working notes.  ";
     const oversize = "narrow intermittent detail ".repeat(requestedSessions === 30 ? 3_800 : 310).trim();
     const attempt: ProviderChatAttempt = vi.fn(async request => {
       const payload = request.messages[1].content;
@@ -297,7 +297,7 @@ describe("DREAM-6 transport acceptance matrix", () => {
       const response = (step: string, value: unknown) => {
         measured.push({ step, input: estimateProviderInputTokens(request.messages).estimatedInputTokens,
           outputLimit: request.settings.effective.maxOutputTokens! });
-        return { content: JSON.stringify(value), finishReason: "stop", usage: {},
+        return { content: "```json\n" + JSON.stringify(value) + "\n```", finishReason: "stop", usage: {},
           responseEvidence: { version: 1 as const, transportOutcome: "response_finished" as const, boundary: "body_read" as const } };
       };
       if (data.requiredSourceIds) {
@@ -347,6 +347,16 @@ describe("DREAM-6 transport acceptance matrix", () => {
     const exported = JSON.parse((await dreamingExport(execution)).content);
     expect(exported).toMatchObject({ state: "complete", memory });
     expect(exported.attempts).toHaveLength(measured.length);
+    const saved = await repository.dreaming.get(run.scope, run.id);
+    const guideReceipt = saved?.attempts.find(item => item.operation === "field_guide" && item.slot === 1)?.outcome;
+    const notesReceipt = saved?.attempts.find(item => item.operation === "viewer_notes")?.outcome;
+    if (guideReceipt?.kind !== "response_received" || notesReceipt?.kind !== "response_received") {
+      throw new Error("Missing Dreaming update receipts.");
+    }
+    const guideVersion = (await repository.listFieldGuideVersions(identity.id, "en")).find(version => version.id === memory.results.field_guide?.versionId);
+    const notesVersion = (await repository.listViewerNoteVersions(identity.id)).find(version => version.id === memory.results.viewer_notes?.versionId);
+    expect(guideVersion?.sourceSnapshot.dreamingResponseSha256).toBe(await sha256Text(guideReceipt.receipt.text));
+    expect(notesVersion?.sourceSnapshot.dreamingResponseSha256).toBe(await sha256Text(notesReceipt.receipt.text));
     expect(providerChatAttempt).not.toHaveBeenCalled();
     if (process.env.DREAMING_ACCEPTANCE_TRACE === "1") {
       console.info("DREAM-6 trace", JSON.stringify({ requestedSessions, lexiconMode,

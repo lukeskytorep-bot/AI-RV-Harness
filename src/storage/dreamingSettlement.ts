@@ -2,6 +2,7 @@ import { sha256Text } from "../application/sha256";
 import { estimateFieldGuideTokens, parseFieldGuideUpdate, validateFieldGuideUpdateContent,
   estimateViewerNoteTokens, parseViewerNoteReflection, validateViewerNoteContent } from "../aiCenter/memoryValidation";
 import type { DreamingRun, DreamingScope, DreamingSettlementResult } from "../dreaming/run";
+import { decodeDreamingJson } from "../dreaming/responseJson";
 
 export type DreamingMemoryStage = "field_guide" | "viewer_notes";
 export type DreamingSettlementMode = "apply" | "preserve_exhausted";
@@ -73,17 +74,18 @@ export async function planDreamingSettlement(
   }
   if (!receipt) throw new Error("Dreaming memory response is missing.");
 
+  const { json } = decodeDreamingJson(receipt.text);
   let content: string | null;
   let estimatedTokens: number;
   let changeSummary: string;
   if (stage === "field_guide") {
-    const proposal = parseFieldGuideUpdate(receipt.text, { preserveDocumentWhitespace: true });
+    const proposal = parseFieldGuideUpdate(json, { preserveDocumentWhitespace: true });
     content = proposal.decision === "UPDATE" ? proposal.fieldGuide : null;
     changeSummary = proposal.changeSummary;
     if (content !== null) validateFieldGuideUpdateContent(content, guideCapacity);
     estimatedTokens = content === null ? 0 : estimateFieldGuideTokens(content);
   } else {
-    const proposal = parseViewerNoteReflection(receipt.text, { preserveDocumentWhitespace: true });
+    const proposal = parseViewerNoteReflection(json, { preserveDocumentWhitespace: true });
     content = proposal.decision === "UPDATE" ? proposal.notes ?? null : null;
     changeSummary = proposal.changeSummary;
     if (content !== null) validateViewerNoteContent(content, notesCapacity);

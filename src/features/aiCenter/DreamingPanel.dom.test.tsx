@@ -84,7 +84,7 @@ it("requires a fresh PL/EN confirmation after a conflicting Start", async () => 
   }
 });
 
-it("opens a saved conflict without dispatch, and cancels while retaining the conflict", async () => {
+it.each(["conflict", "failed"] as const)("opens and cancels a saved %s without dispatch", async state => {
   const host = document.createElement("div");
   const root = createRoot(host);
   const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -99,8 +99,10 @@ it("opens a saved conflict without dispatch, and cancels while retaining the con
     snapshot: { version: 1, language: "en", modelRoute: "provider/model", sources: [], fieldGuideVersionId: null, viewerNotesVersionId: null },
   };
   const inspect = vi.spyOn(dreamingHistory, "inspectDreamingRun").mockImplementation(async (_input, run) => ({
-    run, state: run.phase === "cancelled" ? "cancelled" : "conflict", canCancel: run.phase !== "cancelled", retry: undefined, review: undefined,
-    memory: { state: "conflict", stage: "viewer_notes", results: {}, conflict: { ...conflict, changes: [...conflict.changes] } },
+    run, state: run.phase === "cancelled" ? "cancelled" : state, canCancel: run.phase !== "cancelled", retry: undefined,
+    review: state === "failed" ? { state: "failed", failureReason: "invalid_json", turn: 0, slot: 1, batch: 0, summaries: [], reads: [], suppliedSessions: new Set<string>() } : undefined,
+    memory: state === "conflict" ? { state: "conflict", stage: "viewer_notes", results: {},
+      conflict: { ...conflict, changes: [...conflict.changes] } } : undefined,
   }));
   const execute = vi.spyOn(reviewExecution, "executeDreamingReview");
   const cancel = vi.fn(async () => { run.phase = "cancelled"; });
@@ -113,13 +115,14 @@ it("opens a saved conflict without dispatch, and cancels while retaining the con
       sessionLanguage="en" interfaceLanguage="en" timeoutMs={120_000}
     />));
     await act(async () => button("Open")!.click());
-    expect(host.textContent).toContain("original guide → new guide");
+    const detailText = state === "conflict" ? "original guide → new guide" : "invalid_json · Attempts used 2/2";
+    expect(host.textContent).toContain(detailText);
     expect(button("Resume")).toBeUndefined();
     expect(execute).not.toHaveBeenCalled();
     await act(async () => button("Cancel run")!.click());
     expect(cancel).toHaveBeenCalledWith(run.scope, "run", 1);
     expect(host.textContent).toContain("Cancelled");
-    expect(host.textContent).toContain("original guide → new guide");
+    expect(host.textContent).toContain(detailText);
     expect(button("Cancel run")).toBeUndefined();
     expect(execute).not.toHaveBeenCalled();
   } finally {

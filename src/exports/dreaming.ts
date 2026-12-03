@@ -24,7 +24,8 @@ export async function dreamingExport(input: DreamingExecutionInput) {
     }) },
     attempts: run.attempts,
     review: review && { state: review.state, turn: review.turn, slot: review.slot, batch: review.batch,
-      summaries: review.summaries, result: review.result, reads: review.reads, suppliedSessions: [...review.suppliedSessions] },
+      failureReason: review.failureReason, summaries: review.summaries, result: review.result,
+      reads: review.reads, suppliedSessions: [...review.suppliedSessions] },
     memory,
   }, null, 2) + "\n";
   return { fileName: `dreaming-${run.id.replace(/[^a-zA-Z0-9_-]/g, "_")}.json`, content };
