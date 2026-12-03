@@ -2,6 +2,7 @@ import { sha256Text } from "../application/sha256";
 import { estimateFieldGuideTokens, parseFieldGuideUpdate, validateFieldGuideUpdateContent,
   estimateViewerNoteTokens, parseViewerNoteReflection, validateViewerNoteContent } from "../aiCenter/memoryValidation";
 import type { DreamingRun, DreamingScope, DreamingSettlementResult } from "../dreaming/run";
+import { assertDreamingMemoryDocument } from "../dreaming/memoryReplyGuard";
 import { decodeDreamingJson } from "../dreaming/responseJson";
 
 export type DreamingMemoryStage = "field_guide" | "viewer_notes";
@@ -74,7 +75,8 @@ export async function planDreamingSettlement(
   }
   if (!receipt) throw new Error("Dreaming memory response is missing.");
 
-  const { json } = decodeDreamingJson(receipt.text);
+  const { json, value } = decodeDreamingJson(receipt.text);
+  assertDreamingMemoryDocument(run, stage, value, run.snapshot.sources.map(source => source.sessionId));
   let content: string | null;
   let estimatedTokens: number;
   let changeSummary: string;

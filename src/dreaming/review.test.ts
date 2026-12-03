@@ -16,7 +16,7 @@ import { executeDreamingReview } from "./reviewExecution";
 import { approveDreamingRetry, inspectDreamingRun } from "./history";
 import type { DreamingRun, DreamingSnapshot } from "./run";
 import { classifyDreamingSourceHistory } from "./sourceHistory";
-import { validateDreamingMemoryReply } from "./memoryProposals";
+import { buildDreamingMemoryMessages, dreamingMemoryRejectionDetail, validateDreamingMemoryReply } from "./memoryProposals";
 import { decodeDreamingJson } from "./responseJson";
 
 const scope = { profileId: "profile", viewerId: "viewer" };
@@ -124,6 +124,39 @@ describe("DREAM-3 review", () => {
       expect(validateDreamingMemoryReply(run, stage, fenced(JSON.stringify({ ...proposal, sourceIds })), ["s1"]))
         .toEqual({ kind: "rejected", reason: "invalid_schema" });
     }
+  });
+
+  it.each([["field_guide", "fieldGuide"], ["viewer_notes", "notes"]] as const)("reports exact %s schema errors and never accepts a summary instead of the misplaced document", async (stage, field) => {
+    const run = await (await fixture()).load();
+    const document = "Keep a useful earlier rule.\nCheck contrary evidence before labeling.";
+    const proposal = { decision: "UPDATE", [field]: "Updated guidance.", changeSummary: "Reason for change.", sourceIds: ["s1"] };
+    const raw = fenced(JSON.stringify({ ...proposal, content: document }));
+    expect(validateDreamingMemoryReply(run, stage, raw, ["s1"])).toEqual({ kind: "rejected", reason: "invalid_schema" });
+    const outcome = { kind: "response_received", receipt: { text: raw, contractSha256: "a".repeat(64) }, validation: { kind: "rejected", reason: "invalid_schema" } } as const;
+    run.attempts.push({ operation: stage, turn: 0, slot: 0, ownerEpoch: 1, outcome });
+    const review = { state: "done" as const, turn: 0, slot: 0 as const, batch: 0, summaries: [], reads: [], suppliedSessions: new Set(["s1"]), result: { summary: "Review", sourceIds: ["s1"] } };
+    const prompt = buildDreamingMemoryMessages(run, stage, { ...review, summaries: [], reads: [] }, undefined, outcome)[1].content;
+    expect(prompt).toContain('Unexpected fields:');
+    expect(prompt).toContain(`Copy the exact "content" value to "${field}"`);
+    expect(prompt).toContain(raw);
+    expect(validateDreamingMemoryReply(run, stage, JSON.stringify(proposal), ["s1"])).toEqual({ kind: "rejected", reason: "invalid_schema" });
+    expect(validateDreamingMemoryReply(run, stage, JSON.stringify({ ...proposal, [field]: document }), ["s1"])).toEqual({ kind: "accepted" });
+    expect(validateDreamingMemoryReply(run, stage, JSON.stringify({ ...proposal, [field]: document + " changed" }), ["s1"])).toEqual({ kind: "rejected", reason: "invalid_schema" });
+    expect(dreamingMemoryRejectionDetail(run, stage, JSON.stringify({ decision: "UPDATE", sourceIds: ["foreign", "foreign"] }), ["s1"])).toMatch(/Missing required fields:.*unreviewed entries.*duplicates/);
+  });
+
+  it.each([["field_guide", "fieldGuide"], ["viewer_notes", "notes"]] as const)("explains %s capacity rejection with exact size and preserves the complete proposed text", async (stage, field) => {
+    const run = await (await fixture()).load();
+    const document = "Long proposed text. ".repeat(450);
+    const raw = JSON.stringify({ decision: "UPDATE", [field]: document, changeSummary: "Reason", sourceIds: ["s1"] });
+    const validation = validateDreamingMemoryReply(run, stage, raw, ["s1"]);
+    expect(validation).toEqual({ kind: "rejected", reason: "capacity" });
+    const outcome = { kind: "response_received", receipt: { text: raw, contractSha256: "b".repeat(64) }, validation } as const;
+    const prompt = buildDreamingMemoryMessages(run, stage, { state: "done", turn: 0, slot: 0, batch: 0, summaries: [], reads: [], suppliedSessions: new Set(["s1"]), result: { summary: "Review", sourceIds: ["s1"] } }, undefined, outcome)[1].content;
+    expect(prompt).toContain(document);
+    expect(prompt).toContain("Overage:");
+    expect(prompt).toContain("estimated tokens");
+    expect(prompt).toContain("Exact reason the previous reply was rejected");
   });
 
   it("reports invalid JSON after two attempts and preserves the rejected history on reopening", async () => {

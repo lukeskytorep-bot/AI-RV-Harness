@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import { Activity, AlertTriangle, BookOpen, BrainCircuit, CheckCircle2, Download, History, NotebookPen, Play, ScanLine, ShieldCheck, SlidersHorizontal, Sparkles, Square } from "lucide-react";
+import { SafeMarkdown } from "../../components/SafeMarkdown";
+import "./DreamingPanel.css";
 import { sameDreamingGuidePair } from "../../dreaming/commonGuide";
 import type { AiIdentity } from "../../aiCenter/types";
 import { prepareDreaming, startPreparedDreaming, type DreamingPreparationInput } from "../../dreaming/prepare";
 import { dreamingReviewProgress, type DreamingReviewProgress } from "../../dreaming/review";
+import { dreamingMemoryRejectionDetail } from "../../dreaming/memoryProposals";
+import { decodeDreamingJson } from "../../dreaming/responseJson";
 import { executeDreamingMemory, type DreamingMemoryProgress } from "../../dreaming/memoryExecution";
 import { executeDreamingReview } from "../../dreaming/reviewExecution";
 import { approveDreamingRetry, inspectDreamingRun } from "../../dreaming/history";
@@ -239,153 +244,200 @@ export function DreamingPanel({ repository, profile, viewers, initialViewerId, s
   };
   const visibleHistory = history.filter(row => row.run.scope.profileId === profile.id && row.run.scope.viewerId === selectedViewerId);
 
-  return <section className="panel training-config dreaming-panel">
-    <details>
-      <summary>{pl ? "Jak działa Dreaming?" : "How does Dreaming work?"}</summary>
-      <p>{pl
-        ? "Viewer korzysta z własnych wypowiedzi po Revealu z maksymalnie 10, 20 lub 30 ukończonych sesji RV i klasycznego Training w wybranym języku. Tryb słownika określa, czy późniejszy przegląd dostanie całą treść, czy odczyty pojęć. Po przeglądzie kolejność to Field Guide i Viewer Notes. Każdy dokument może pozostać bez zmian."
-        : "The Viewer uses its own post-Reveal responses from up to 10, 20 or 30 completed RV and classic Training sessions in the chosen language. Lexicon mode selects the full reference or concept reads for review. Review precedes Field Guide and Viewer Notes, and either document can stay unchanged."}</p>
-      <p>{pl
-        ? "Próba na sucho sprawdza sesje, wersje pamięci i pojemność trasy. Gdy oba języki mają różne rozwinięte przewodniki, wybierz jeden. Start zapisuje wybór i uruchamia przegląd. STOP wstrzymuje pracę. W historii możesz otworzyć przebieg, wznowić go od zapisanego kroku, anulować lub wyeksportować. Anulowanie zachowuje dotychczasowe zapisy."
-        : "Dry run checks sources, memory versions and route capacity. If both languages have distinct developed guides, choose one. Start saves the choice and runs the review. STOP pauses work. In history you can open a run, resume from its saved step, cancel it or export it. Cancellation retains existing records."}</p>
-    </details>
-    <div className="training-grid">
-      <label>Viewer<select value={selectedViewer?.id ?? ""} disabled={busy || running} onChange={event => change(() => setViewerId(event.target.value))}>
-        <option value="" disabled>{pl ? "Wybierz Viewera" : "Select Viewer"}</option>
-        {viewers.map(viewer => <option key={viewer.id} value={viewer.id}>{viewer.modelDisplayName} · {viewer.credentialDisplay}</option>)}
-      </select></label>
-      <label>{pl ? "Język sesji" : "Session language"}<select value={language} disabled={busy || running} onChange={event => change(() => setLanguage(event.target.value as "pl" | "en"))}><option value="pl">Polski</option><option value="en">English</option></select></label>
-      <label>{pl ? "Liczba sesji" : "Sessions"}<select value={count} disabled={busy || running} onChange={event => change(() => setCount(Number(event.target.value) as DreamingSourceCount))}>{[10, 20, 30].map(value => <option key={value}>{value}</option>)}</select></label>
-      <label>{pl ? "Słownik pola" : "Field lexicon"}<select value={mode} disabled={busy || running} onChange={event => change(() => setMode(event.target.value as "full" | "concepts"))}><option value="full">{pl ? "Pełny" : "Full"}</option><option value="concepts">{pl ? "Pojęcia" : "Concepts"}</option></select></label>
-    </div>
-    <div className="training-actions">
-      <button className="secondary-button" disabled={!selectedViewer || busy || running} onClick={() => void prepare(false)}>{pl ? "Próba na sucho" : "Dry run"}</button>
-      {running
-        ? <button className="stop-button" onClick={() => reviewAbort.current?.abort()}>STOP</button>
-        : <button className="primary-button" disabled={!preview || preview.blockers.length > 0 || busy} onClick={() => void prepare(true)}>Start</button>}
-      {!running && reviewRun && detail?.state === "paused" && <button className="secondary-button" disabled={busy}
-        onClick={() => void runReview(reviewRun)}>{pl ? "Wznów" : "Resume"}</button>}
-      {!running && reviewRun && detail?.canCancel && <button className="secondary-button" disabled={busy}
-        onClick={() => void savedAction("cancel", reviewRun)}>{pl ? "Anuluj przebieg" : "Cancel run"}</button>}
-    </div>
-    {busy && !running && <p role="status">{pl ? "Sprawdzanie danych…" : "Checking inputs…"}</p>}
-    {error && <p role="alert" className="provider-error">{error}</p>}
-    {saved && <p role="status">{pl ? "Zapisano przygotowany przebieg" : "Prepared run saved"} {saved}</p>}
-    {detail && !running && <p role="status">{statusLabels[detail.state]}</p>}
-    {detail && !running && detail.run.attempts.length > 0 && <details>
-      <summary>{pl ? "Zapisane próby i zużycie" : "Recorded attempts and usage"} ({detail.run.attempts.length})</summary>
-      <ul>{detail.run.attempts.map(attempt => {
-        const outcome = attempt.outcome;
-        const receipt = outcome?.kind === "response_received" ? outcome.receipt : undefined;
-        const evidence = outcome?.kind === "failed" ? outcome.evidence : receipt?.evidence;
-        const decision = outcome?.kind === "resolved_unknown" ? outcome.decision : undefined;
-        return <li key={`${attempt.operation}:${attempt.turn}:${attempt.slot}`}>
-          {attempt.operation === "review" ? (pl ? "Przegląd" : "Review") : attempt.operation === "field_guide" ? "Field Guide" : "Viewer Notes"}
-          {" · "}{attempt.turn + 1}/{attempt.slot + 1} · {outcome ? attemptLabels[outcome.kind] : (pl ? "Zarezerwowana" : "Reserved")}
-          {" · "}{pl ? "Wejście / wyjście" : "Input / output"} {evidence?.usage?.inputTokens ?? receipt?.inputTokens ?? "—"} / {evidence?.usage?.outputTokens ?? receipt?.outputTokens ?? "—"}
-          {decision && <small> · {decision.reason}</small>}
-        </li>;
-      })}</ul>
-    </details>}
-    {detail?.retry && !running && <div>
-      <p>{pl ? "Provider mógł wykonać poprzednie żądanie. Po zatwierdzeniu Wznów może wysłać jedno dodatkowe płatne wywołanie." : "The provider may have processed the previous request. After approval, Resume may make one additional billable call."}</p>
-      <label>{pl ? "Powód zatwierdzenia" : "Reason for approval"}
-        <input value={retryReason} maxLength={2048} onChange={event => setRetryReason(event.target.value)} />
-      </label>
-      <button className="secondary-button" disabled={busy || !retryReason.trim()}
-        onClick={() => void savedAction("approve", detail.run)}>{pl ? "Zatwierdź jedną dodatkową próbę" : "Approve one additional attempt"}</button>
-    </div>}
-    {detail?.memory?.conflict && <ul aria-label={pl ? "Zmiany od przygotowania" : "Changes since preparation"}>
-      {detail.memory.conflict.changes.map(change => <li key={change.field}>
-        {{ guideId: "Field Guide", notesId: "Viewer Notes", guideCapacity: pl ? "Pojemność Field Guide" : "Field Guide capacity",
-          notesCapacity: pl ? "Pojemność Viewer Notes" : "Viewer Notes capacity" }[change.field]} · {change.expected ?? "—"} → {change.observed ?? "—"}
-      </li>)}
-    </ul>}
-    <details>
-      <summary>{pl ? "Historia Dreaming" : "Dreaming history"}</summary>
-      {historyError && <p role="alert">{pl ? "Nie udało się odczytać historii." : "Could not load Dreaming history."}</p>}
-      {!visibleHistory.length && !historyError && <p>{pl ? "Brak zapisanych przebiegów." : "No saved runs."}</p>}
-      {visibleHistory.length > 0 && <ul>{visibleHistory.map(row => <li key={row.run.id}>
-        <span>{new Date(row.run.createdAt).toLocaleString(interfaceLanguage)} · {row.run.snapshot.language.toUpperCase()} · {statusLabels[row.state]}</span>{" "}
-        <button className="secondary-button" disabled={busy || running} onClick={() => void savedAction("open", row.run)}>
-          {pl ? "Otwórz" : "Open"}
-        </button>{" "}
-        <button className="secondary-button" disabled={busy || running} onClick={() => void savedAction("export", row.run)}>
-          {pl ? "Eksportuj" : "Export"}
-        </button>
-      </li>)}</ul>}
-    </details>
-    {review && <section aria-label={pl ? "Postęp przeglądu" : "Review progress"}>
-      <p role="status">{pl ? "Przegląd" : "Review"} · {review.turn}/4 · {
-        review.state === "done" ? (pl ? "Gotowy" : "Complete")
-          : review.state === "failed" ? (pl ? "Brak poprawnego wyniku" : "No valid result")
-          : review.state === "uncertain" ? (pl ? "Niepewny wynik wywołania" : "Uncertain dispatch")
-          : running ? (pl ? "W toku" : "Running") : (pl ? "Wstrzymany" : "Paused")
-      }{review.failureReason && ` · ${review.failureReason}`} · {review.state === "failed"
-        ? (pl ? "Wykorzystane próby" : "Attempts used") : (pl ? "Próba" : "Attempt")} {review.slot + 1}/2</p>
-      {review.reads.length > 0 && <ul>{review.reads.flatMap(read => read.results.map(item =>
-        <li key={`${read.turn}:${item.id}`}>{read.turn} · {item.id} · {{
-          read: pl ? "odczytano" : "read",
-          already_read: pl ? "wcześniej odczytano" : "already read",
-          unknown_id: pl ? "nieznane ID" : "unknown ID",
-          too_large: pl ? "przekroczony limit odczytu" : "read limit exceeded",
-        }[item.status]}</li>))}</ul>}
-      {review.result && <><p className="dreaming-guide-content">{review.result.summary}</p>
-        <p>{pl ? "Sesje" : "Sessions"} {review.result.sourceIds.join(", ")}</p></>}
-    </section>}
-    {memory && <section aria-label={pl ? "Rozliczenie pamięci" : "Memory settlement"}>
-      <p role="status">{{
-        pending: running ? (pl ? "Aktualizacja pamięci…" : "Updating memory…") : (pl ? "Aktualizacja wstrzymana" : "Memory update paused"),
-        uncertain: pl ? "Niepewny wynik wywołania" : "Uncertain dispatch",
-        conflict: pl ? "Konflikt wersji lub pojemności" : "Version or capacity conflict",
-        complete: pl ? "Pamięć rozliczona" : "Memory settled",
-        partial: pl ? "Zakończono częściowo" : "Partially complete",
-        failed: pl ? "Zachowano oba dokumenty po nieudanych próbach" : "Both documents preserved after failed attempts",
-      }[memory.state]}{memory.stage && ` · ${memory.stage === "field_guide" ? "Field Guide" : "Viewer Notes"}`}</p>
-      {(["field_guide", "viewer_notes"] as const).map(stage => {
-        const result = memory.results[stage];
-        return result && <p key={stage}>{stage === "field_guide" ? "Field Guide" : "Viewer Notes"} · {{
-          updated: pl ? "zapisano nową wersję" : "new version saved",
-          no_change: pl ? "bez zmian" : "no change",
-          preserved: pl ? "zachowano poprzednią wersję" : "previous version preserved",
-          conflict: pl ? "konflikt" : "conflict",
-        }[result.status]}{result.versionId && ` · ${result.versionId}`}</p>;
-      })}
-    </section>}
-    {preview && <section>
-      <h3>{pl ? "Wybrane sesje" : "Selected sessions"} ({preview.selection.selected.length}/{count})</h3>
-      <ul>{preview.selection.selected.map(id => <li key={id}>{id}
-        {preview.snapshot.sources?.filter(source => source.sessionId === id).map(source => {
-          const status = preview.preparation.resources.sourceHistory?.[source.eventId];
-          return status && <small key={source.eventId}> · {{
-            new: pl ? "nowe" : "new", repeated: pl ? "powtórzone" : "repeated", changed: pl ? "zmienione" : "changed",
-          }[status]}</small>;
+  const operationLabel = (operation: string) => operation === "review" ? (pl ? "Przegląd" : "Review")
+    : operation === "field_guide" ? "Field Guide" : "Viewer Notes";
+  const failureLabel = (reason: string) => ({
+    invalid_json: pl ? "Nieprawidłowy JSON" : "Invalid JSON",
+    invalid_schema: pl ? "Niezgodny format odpowiedzi" : "Invalid response schema",
+    capacity: pl ? "Przekroczona pojemność dokumentu" : "Document capacity exceeded",
+    output_limit: pl ? "Osiągnięto limit wyjścia" : "Output limit reached",
+    invalid_output: pl ? "Brak poprawnej odpowiedzi" : "Invalid final response",
+    provider_failure: pl ? "Błąd dostawcy" : "Provider failure",
+    resolved_unknown: pl ? "Zatwierdzono ponowienie" : "Retry approved",
+    turn_limit: pl ? "Wyczerpano limit tur" : "Review turn limit reached",
+  } as Record<string, string>)[reason] ?? reason;
+  const resultLabels = {
+    updated: pl ? "Zapisano nową wersję" : "New version saved",
+    no_change: pl ? "Bez zmian" : "No change",
+    preserved: pl ? "Zachowano poprzednią wersję" : "Previous version preserved",
+    conflict: pl ? "Konflikt" : "Conflict",
+  };
+  const sourceStatuses = preview?.snapshot.sources?.map(source => preview?.preparation.resources.sourceHistory?.[source.eventId]) ?? [];
+  const number = (value: number) => value.toLocaleString(pl ? "pl-PL" : "en-US");
+  const phaseState = (stage: "review" | "field_guide" | "viewer_notes") => {
+    if (stage === "review") {
+      if (review?.state === "done") return "success";
+      if (review?.state === "failed") return "error";
+      if (review?.state === "uncertain") return "warning";
+      return running ? "active" : review ? "warning" : "idle";
+    }
+    const result = memory?.results[stage];
+    if (result?.status === "updated" || result?.status === "no_change") return "success";
+    if (result?.status === "preserved" || result?.status === "conflict" || memory?.conflict?.stage === stage) return "warning";
+    return memory?.stage === stage ? running ? "active" : "warning" : "idle";
+  };
+  const phases = [
+    { stage: "review" as const, icon: <BrainCircuit size={20} />, description: pl ? "Analiza doświadczeń po Revealu" : "Analyze post-Reveal experiences" },
+    { stage: "field_guide" as const, icon: <BookOpen size={20} />, description: pl ? "Rozwój przewodnika percepcyjnego" : "Refine perceptual guidance" },
+    { stage: "viewer_notes" as const, icon: <NotebookPen size={20} />, description: pl ? "Aktualizacja osobistych wskazówek" : "Refine personal guidance" },
+  ];
+  const activeRun = Boolean(review || memory || detail);
+  function settledRationale(stage: "field_guide" | "viewer_notes") {
+    const result = memory?.results[stage];
+    if (!detail || (result?.status !== "updated" && result?.status !== "no_change")) return undefined;
+    const outcome = detail.run.attempts.filter(attempt => attempt.operation === stage).at(-1)?.outcome;
+    if (outcome?.kind !== "response_received" || outcome.validation?.kind !== "accepted") return undefined;
+    try {
+      const { value } = decodeDreamingJson(outcome.receipt.text);
+      return typeof value.changeSummary === "string" ? value.changeSummary.trim() : undefined;
+    } catch { return undefined; }
+  }
+
+  return <section className="panel dreaming-panel">
+    <header className="dreaming-hero">
+      <div className="dreaming-hero-heading"><span className="dreaming-hero-icon"><Sparkles size={25} aria-hidden="true" /></span>
+        <div><h2>Dreaming</h2><p>{pl ? "Przegląd doświadczeń i rozwój pamięci Viewera" : "Experience review and Viewer memory development"}</p></div>
+      </div>
+      <p className="dreaming-hero-copy">{pl ? "Viewer wraca do własnych analiz po Revealu, wyciąga wnioski i sam decyduje, czy zaktualizować pamięć. Oba dokumenty mogą pozostać bez zmian." : "The Viewer revisits its own post-Reveal analyses, draws conclusions and decides whether to update its memory. Either document may stay unchanged."}</p>
+      <ol className="dreaming-steps" aria-label={pl ? "Etapy Dreaming" : "Dreaming stages"}>
+        {phases.map(({ stage, icon, description }, index) => {
+          const state = phaseState(stage);
+          const status = state === "success" ? (pl ? "Rozliczono" : "Settled") : state === "active" ? (pl ? "W toku" : "In progress")
+            : state === "error" ? (pl ? "Nieudany" : "Failed") : state === "warning" ? (pl ? "Sprawdź wynik" : "Review outcome") : undefined;
+          return <li key={stage} className={`dreaming-step is-${state}`} aria-current={state === "active" ? "step" : undefined}>
+            <span className="dreaming-step-icon" aria-hidden="true">{state === "success" ? <CheckCircle2 size={20} /> : icon}</span>
+            <div><small>{pl ? "ETAP" : "STEP"} {index + 1}</small><strong>{operationLabel(stage)}</strong><p>{description}</p>{status && <span className="dreaming-step-status">{status}</span>}</div>
+          </li>;
         })}
-      </li>)}</ul>
-      {preview.selection.excluded.length > 0 && <details>
-        <summary>{pl ? "Wykluczenia" : "Exclusions"} ({preview.selection.excluded.length})</summary>
-        <ul>{preview.selection.excluded.map(({ sessionId, reason }) => <li key={sessionId}>{sessionId} · {exclusions[reason]}</li>)}</ul>
-      </details>}
-      <p>{preview.snapshot.modelRoute} · Field Guide {preview.choice.language.toUpperCase()} · {preview.preparation.memory.fieldGuide.versionId ?? "—"} · {preview.preparation.memory.fieldGuide.capacityTokens} tokens</p>
-      <p>Viewer Notes · {preview.preparation.memory.viewerNotes.versionId ?? "—"} · {preview.preparation.memory.viewerNotes.capacityTokens} tokens</p>
-      <p>{pl ? "Partie źródeł" : "Source batches"} {preview.preparation.resources.sourceBatches.length} · {pl ? "Tury przeglądu" : "Review turns"} ≤ {preview.preparation.resources.maxReviewTurns} · {pl ? "Wywołania" : "Dispatches"} ≤ {preview.preparation.resources.maxDispatches}</p>
-      <ul>{preview.preparation.resources.budgets.map(budget => <li key={`${budget.operation}:${budget.slot}`}>
-        {budget.operation} · {pl ? "próba" : "attempt"} {budget.slot + 1} · {pl ? "wyjście żądane / efektywne" : "requested / effective output"} {budget.requestedOutputTokens} / {budget.effectiveOutputTokens ?? "—"} · {pl ? "kontekst" : "context"} {budget.requiredContext}{!budget.verified && (pl ? " (niepotwierdzony)" : " (unverified)")} · {pl ? "limit czasu" : "timeout"} {Math.round((preview.preparation.route.streamingMode === "streaming" ? budget.timeout.absoluteEmergencyTimeoutMs : budget.timeout.nonStreamingTimeoutMs) / 1000)} s
-      </li>)}</ul>
-      <details>
-        <summary>{pl ? "Kontrakt przebiegu" : "Run contract"}</summary>
-        <p style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>{preview.preparation.resources.controllerInstruction}</p>
+      </ol>
+      <details className="dreaming-disclosure">
+        <summary>{pl ? "Jak działa Dreaming?" : "How does Dreaming work?"}</summary>
+        <p>{pl ? "Źródła: do 10, 20 lub 30 zakończonych sesji RV i klasycznego Training w wybranym języku. Wykorzystywane są wyłącznie wypowiedzi Viewera po Revealu. Słownik jest dostępny w całości lub poprzez odczyt wybranych pojęć." : "Sources: up to 10, 20 or 30 completed RV and classic Training sessions in the chosen language. Only the Viewer's post-Reveal responses are used. The lexicon is available in full or through selected concept reads."}</p>
+        <p>{pl ? "Próba na sucho nie generuje odpowiedzi AI. Sprawdza źródła, pamięć i pojemność trasy. Gdy przewodniki PL i EN się różnią, wybierz wspólną wersję. Start zamraża przygotowanie. STOP wstrzymuje pracę; Wznów korzysta z zapisanego stanu. Anulowanie zachowuje dotychczasowe zapisy." : "Dry run does not generate an AI response. It checks sources, memory and route capacity. If PL and EN guides differ, select the shared version. Start freezes the preparation. STOP pauses work; Resume uses saved state. Cancellation retains existing records."}</p>
       </details>
-      {preview.blockers.length > 0 && <ul>{preview.blockers.map(blocker => <li key={blocker}>{blockers[blocker]}</li>)}</ul>}
-      {preview.choice.needsChoice && <div className="dreaming-guide-comparison" aria-label={pl ? "Porównanie przewodników PL i EN" : "Compare PL and EN guides"}>
-        {(["pl", "en"] as const).map(item => <section key={item}>
-          <h4>Field Guide {item.toUpperCase()}</h4>
-          <div className="dreaming-guide-content">{preview.guides[item]?.content}</div>
-          <button className="secondary-button" disabled={busy} onClick={() => void prepare(false, item)}>
-            {pl ? "Użyj przewodnika" : "Use guide"} {item.toUpperCase()}
-          </button>
-        </section>)}
-      </div>}
-    </section>}
+    </header>
+
+    <div className="dreaming-workspace">
+      <div className="dreaming-main">
+        <section className="dreaming-card" aria-label={pl ? "Przygotowanie Dreaming" : "Dreaming setup"}>
+          <div className="dreaming-card-heading"><SlidersHorizontal size={19} aria-hidden="true" /><div><h3>{pl ? "Nowy przebieg" : "New run"}</h3><p>{pl ? "Wybierz Viewera oraz zakres doświadczeń." : "Choose the Viewer and experience scope."}</p></div></div>
+          <div className="dreaming-config-grid">
+            <label className="dreaming-viewer-control">Viewer<select value={selectedViewer?.id ?? ""} disabled={busy || running} onChange={event => change(() => setViewerId(event.target.value))}>
+              <option value="" disabled>{pl ? "Wybierz Viewera" : "Select Viewer"}</option>
+              {viewers.map(viewer => <option key={viewer.id} value={viewer.id}>{viewer.modelDisplayName} · {viewer.credentialDisplay}</option>)}
+            </select></label>
+            <label>{pl ? "Język sesji" : "Session language"}<select value={language} disabled={busy || running} onChange={event => change(() => setLanguage(event.target.value as "pl" | "en"))}><option value="pl">Polski</option><option value="en">English</option></select></label>
+            <label>{pl ? "Liczba sesji" : "Sessions"}<select value={count} disabled={busy || running} onChange={event => change(() => setCount(Number(event.target.value) as DreamingSourceCount))}>{[10, 20, 30].map(value => <option key={value}>{value}</option>)}</select></label>
+            <label className="dreaming-lexicon-control">{pl ? "Słownik pola" : "Field lexicon"}<select value={mode} disabled={busy || running} onChange={event => change(() => setMode(event.target.value as "full" | "concepts"))}><option value="full">{pl ? "Pełny" : "Full"}</option><option value="concepts">{pl ? "Pojęcia" : "Concepts"}</option></select>
+              <small>{mode === "full" ? (pl ? "Cały słownik w kontekście przeglądu." : "Full reference in the review context.") : (pl ? "Viewer sam wybiera potrzebne pojęcia." : "The Viewer selects relevant concepts.")}</small>
+            </label>
+          </div>
+          <div className="dreaming-actions">
+            <button className="secondary-button" disabled={!selectedViewer || busy || running} onClick={() => void prepare(false)}><ScanLine size={16} aria-hidden="true" />{pl ? "Próba na sucho" : "Dry run"}</button>
+            {running ? <button className="stop-button" onClick={() => reviewAbort.current?.abort()}><Square size={15} aria-hidden="true" />STOP</button>
+              : <button className="primary-button" disabled={!preview || preview.blockers.length > 0 || busy} onClick={() => void prepare(true)}><Play size={16} aria-hidden="true" />Start</button>}
+          </div>
+          {!preview && !running && <p className="dreaming-hint">{pl ? "Najpierw wykonaj próbę na sucho. Start uaktywni się po sprawdzeniu warunków." : "Run a dry check first. Start becomes available after validation."}</p>}
+          {busy && !running && <p role="status" className="dreaming-hint">{pl ? "Sprawdzanie danych…" : "Checking inputs…"}</p>}
+          {error && <p role="alert" className="provider-error dreaming-error">{error}</p>}
+        </section>
+
+        {preview && <section className="dreaming-card" aria-label={pl ? "Wynik próby na sucho" : "Dry run result"}>
+          <div className="dreaming-card-heading"><ShieldCheck size={19} aria-hidden="true" /><div><h3>{pl ? "Gotowość do Start" : "Readiness"}</h3><p>{preview.blockers.length ? (pl ? "Wymagana uwaga przed rozpoczęciem." : "Review the blockers before starting.") : (pl ? "Warunki przygotowania spełnione." : "Preparation checks passed.")}</p></div><span className={`dreaming-status is-${preview.blockers.length ? "warning" : "success"}`}>{preview.blockers.length ? (pl ? "Sprawdź" : "Review") : (pl ? "Gotowe" : "Ready")}</span></div>
+          <div className="dreaming-metrics">
+            <div><small>{pl ? "Wybrane sesje" : "Selected sessions"}</small><strong>{preview.selection.selected.length}<span> / {count}</span></strong></div>
+            <div><small>{pl ? "Partie źródeł" : "Source batches"}</small><strong>{preview.preparation.resources.sourceBatches.length}</strong></div>
+            <div><small>{pl ? "Maks. wywołań" : "Max. calls"}</small><strong>{preview.preparation.resources.maxDispatches}</strong></div>
+          </div>
+          {sourceStatuses.some(Boolean) && <div className="dreaming-source-counts"><span>{pl ? "Źródła:" : "Sources:"}</span>{(["new", "repeated", "changed"] as const).map(status => <span key={status} className={`dreaming-source-${status}`}><strong>{sourceStatuses.filter(value => value === status).length}</strong> {({ new: pl ? "nowe" : "new", repeated: pl ? "powtórzone" : "repeated", changed: pl ? "zmienione" : "changed" })[status]}</span>)}</div>}
+          <div className="dreaming-memory-cards">
+            <div className="dreaming-document"><BookOpen size={20} aria-hidden="true" /><div><strong>Field Guide · {preview.choice.language.toUpperCase()}</strong><small>{number(preview.preparation.memory.fieldGuide.capacityTokens)} {pl ? "tokenów pojemności" : "token capacity"}</small></div></div>
+            <div className="dreaming-document"><NotebookPen size={20} aria-hidden="true" /><div><strong>Viewer Notes</strong><small>{number(preview.preparation.memory.viewerNotes.capacityTokens)} {pl ? "tokenów pojemności" : "token capacity"}</small></div></div>
+          </div>
+          {preview.blockers.length > 0 && <ul className="dreaming-blockers" role="status">{preview.blockers.map(blocker => <li key={blocker}><AlertTriangle size={15} aria-hidden="true" />{blockers[blocker]}</li>)}</ul>}
+          {preview.choice.needsChoice && <div className="dreaming-guide-comparison" aria-label={pl ? "Porównanie przewodników PL i EN" : "Compare PL and EN guides"}>
+            {(["pl", "en"] as const).map(item => <section key={item} className="dreaming-guide-choice">
+              <h4>Field Guide {item.toUpperCase()}</h4><div className="dreaming-guide-content">{preview.guides[item]?.content}</div>
+              <button className="secondary-button" disabled={busy || running} onClick={() => void prepare(false, item)}>{pl ? "Użyj przewodnika" : "Use guide"} {item.toUpperCase()}</button>
+            </section>)}
+          </div>}
+          <details className="dreaming-disclosure"><summary>{pl ? "Wybrane sesje" : "Selected sessions"} ({preview.selection.selected.length}/{count})</summary>
+            <ol className="dreaming-evidence-list">{preview.selection.selected.map(id => <li key={id}><code>{id}</code>
+              {preview.snapshot.sources?.filter(source => source.sessionId === id).map(source => {
+                const status = preview.preparation.resources.sourceHistory?.[source.eventId];
+                return status && <small key={source.eventId}> · {{ new: pl ? "nowe" : "new", repeated: pl ? "powtórzone" : "repeated", changed: pl ? "zmienione" : "changed" }[status]}</small>;
+              })}</li>)}</ol>
+          </details>
+          {preview.selection.excluded.length > 0 && <details className="dreaming-disclosure"><summary>{pl ? "Wykluczenia" : "Exclusions"} ({preview.selection.excluded.length})</summary>
+            <ul className="dreaming-evidence-list">{preview.selection.excluded.map(({ sessionId, reason }) => <li key={sessionId}><code>{sessionId}</code> · {exclusions[reason]}</li>)}</ul></details>}
+          <details className="dreaming-disclosure"><summary>{pl ? "Diagnostyka przygotowania" : "Preparation diagnostics"}</summary>
+            <dl className="dreaming-technical"><dt>{pl ? "Trasa" : "Route"}</dt><dd>{preview.snapshot.modelRoute}</dd><dt>Field Guide ID</dt><dd>{preview.preparation.memory.fieldGuide.versionId ?? "—"}</dd><dt>Viewer Notes ID</dt><dd>{preview.preparation.memory.viewerNotes.versionId ?? "—"}</dd><dt>{pl ? "Maks. tur" : "Max. turns"}</dt><dd>{preview.preparation.resources.maxReviewTurns}</dd></dl>
+            <ul className="dreaming-evidence-list">{preview.preparation.resources.budgets.map(budget => <li key={`${budget.operation}:${budget.slot}`}><strong>{operationLabel(budget.operation)} · {pl ? "próba" : "attempt"} {budget.slot + 1}</strong><br />{pl ? "Wyjście żądane / efektywne" : "Requested / effective output"} {number(budget.requestedOutputTokens)} / {budget.effectiveOutputTokens == null ? "—" : number(budget.effectiveOutputTokens)} · {pl ? "kontekst" : "context"} {number(budget.requiredContext)}{!budget.verified && (pl ? " (niepotwierdzony)" : " (unverified)")} · {pl ? "limit czasu" : "timeout"} {Math.round((preview.preparation.route.streamingMode === "streaming" ? budget.timeout.absoluteEmergencyTimeoutMs : budget.timeout.nonStreamingTimeoutMs) / 1000)} s</li>)}</ul>
+            <details className="dreaming-disclosure"><summary>{pl ? "Kontrakt przebiegu" : "Run contract"}</summary><pre>{preview.preparation.resources.controllerInstruction}</pre></details>
+          </details>
+        </section>}
+
+        {activeRun && <section className="dreaming-card dreaming-result-card" aria-label={pl ? "Przebieg i wyniki" : "Run and results"}>
+          <div className="dreaming-card-heading"><Activity size={19} aria-hidden="true" /><div><h3>{pl ? "Przebieg i wyniki" : "Run and results"}</h3><p>{reviewRun ? new Date(reviewRun.createdAt).toLocaleString(interfaceLanguage) : (pl ? "Bieżący przebieg" : "Current run")}</p></div>
+            {running ? <span className="dreaming-status is-active" role="status">{statusLabels.running}</span> : detail && <span className={`dreaming-status is-${detail.state === "complete" ? "success" : detail.state === "failed" ? "error" : detail.state === "cancelled" || detail.state === "legacy" ? "idle" : "warning"}`} role="status">{statusLabels[detail.state]}</span>}
+          </div>
+          {!running && reviewRun && detail && (detail.state === "paused" || detail.canCancel) && <div className="dreaming-actions dreaming-run-actions">
+            {detail.state === "paused" && <button className="secondary-button" disabled={busy} onClick={() => void runReview(reviewRun)}><Play size={16} aria-hidden="true" />{pl ? "Wznów" : "Resume"}</button>}
+            {detail.canCancel && <button className="secondary-button" disabled={busy} onClick={() => void savedAction("cancel", reviewRun)}>{pl ? "Anuluj przebieg" : "Cancel run"}</button>}
+          </div>}
+          {detail?.retry && !running && <div className="dreaming-attention"><strong><AlertTriangle size={16} aria-hidden="true" />{pl ? "Niepewny wynik wywołania" : "Uncertain dispatch"}</strong>
+            <p>{pl ? "Provider mógł wykonać poprzednie żądanie. Po zatwierdzeniu Wznów może wysłać jedno dodatkowe płatne wywołanie." : "The provider may have processed the previous request. After approval, Resume may make one additional billable call."}</p>
+            <label>{pl ? "Powód zatwierdzenia" : "Reason for approval"}<input value={retryReason} maxLength={2048} onChange={event => setRetryReason(event.target.value)} /></label>
+            <button className="secondary-button" disabled={busy || !retryReason.trim()} onClick={() => void savedAction("approve", detail.run)}>{pl ? "Zatwierdź jedną dodatkową próbę" : "Approve one additional attempt"}</button>
+          </div>}
+          {detail?.memory?.conflict && <div className="dreaming-attention"><strong>{pl ? "Pamięć zmieniła się od przygotowania. Ten przebieg nie może zostać wznowiony." : "Memory changed after preparation. This run cannot resume."}</strong>
+            <details className="dreaming-disclosure"><summary>{pl ? "Zmiany od przygotowania" : "Changes since preparation"}</summary><ul className="dreaming-evidence-list">{detail.memory.conflict.changes.map(change => <li key={change.field}>{{ guideId: "Field Guide", notesId: "Viewer Notes", guideCapacity: pl ? "Pojemność Field Guide" : "Field Guide capacity", notesCapacity: pl ? "Pojemność Viewer Notes" : "Viewer Notes capacity" }[change.field]} · {change.expected ?? "—"} → {change.observed ?? "—"}</li>)}</ul></details>
+          </div>}
+          {review && <section className="dreaming-review-section" aria-label={pl ? "Postęp przeglądu" : "Review progress"}>
+            <div className="dreaming-subheading"><strong>{pl ? "Przegląd doświadczeń" : "Experience review"}</strong><span>{pl ? "Tura" : "Turn"} {Math.min(review.turn + (review.state === "done" ? 0 : 1), 4)}/4</span></div>
+            <p role="status" className="dreaming-stage-message">{review.state === "done" ? (pl ? "Gotowy" : "Complete") : review.state === "failed" ? (pl ? "Brak poprawnego wyniku" : "No valid result") : review.state === "uncertain" ? (pl ? "Niepewny wynik wywołania" : "Uncertain dispatch") : running ? (pl ? "W toku" : "Running") : (pl ? "Wstrzymany" : "Paused")}{review.failureReason && ` · ${failureLabel(review.failureReason)}`} · {review.state === "failed" ? (pl ? "Wykorzystane próby" : "Attempts used") : (pl ? "Próba" : "Attempt")} {review.slot + 1}/2</p>
+            {review.failureReason && <details className="dreaming-disclosure"><summary>{pl ? "Kod błędu" : "Error code"}</summary><code>{review.failureReason} · {review.state === "failed" ? (pl ? "Wykorzystane próby" : "Attempts used") : (pl ? "Próba" : "Attempt")} {review.slot + 1}/2</code></details>}
+            {review.reads.length > 0 && <details className="dreaming-disclosure"><summary>{pl ? "Odczyty słownika" : "Lexicon reads"} ({review.reads.flatMap(read => read.results).length})</summary><ul className="dreaming-evidence-list">{review.reads.flatMap(read => read.results.map(item => <li key={`${read.turn}:${item.id}`}>{read.turn} · {item.id} · {{ read: pl ? "odczytano" : "read", already_read: pl ? "wcześniej odczytano" : "already read", unknown_id: pl ? "nieznane ID" : "unknown ID", too_large: pl ? "przekroczony limit odczytu" : "read limit exceeded" }[item.status]}</li>))}</ul></details>}
+            {review.result && <><div className="dreaming-review-summary"><SafeMarkdown content={review.result.summary} /></div><details className="dreaming-disclosure"><summary>{pl ? "Sesje uwzględnione w przeglądzie" : "Reviewed sessions"} ({review.result.sourceIds.length})</summary><ul className="dreaming-evidence-list">{review.result.sourceIds.map(id => <li key={id}><code>{id}</code></li>)}</ul></details></>}
+          </section>}
+          {memory && <section aria-label={pl ? "Rozliczenie pamięci" : "Memory settlement"}>
+            <div className="dreaming-subheading"><strong>{pl ? "Pamięć Viewera" : "Viewer memory"}</strong></div>
+            <p role="status" className="dreaming-stage-message">{{ pending: running ? (pl ? "Aktualizacja pamięci…" : "Updating memory…") : (pl ? "Aktualizacja wstrzymana" : "Memory update paused"), uncertain: pl ? "Niepewny wynik wywołania" : "Uncertain dispatch", conflict: pl ? "Konflikt wersji lub pojemności" : "Version or capacity conflict", complete: pl ? "Pamięć rozliczona" : "Memory settled", partial: pl ? "Zakończono częściowo" : "Partially complete", failed: pl ? "Zachowano oba dokumenty po nieudanych próbach" : "Both documents preserved after failed attempts" }[memory.state]}{memory.stage && ` · ${operationLabel(memory.stage)}`}</p>
+            <div className="dreaming-memory-cards">{(["field_guide", "viewer_notes"] as const).map(stage => {
+              const result = memory.results[stage];
+              const rationale = settledRationale(stage);
+              return <div key={stage} className={`dreaming-document is-${phaseState(stage)}`}>
+                {stage === "field_guide" ? <BookOpen size={20} aria-hidden="true" /> : <NotebookPen size={20} aria-hidden="true" />}<div><strong>{operationLabel(stage)}</strong><small>{result ? resultLabels[result.status] : memory.conflict?.stage === stage ? resultLabels.conflict : memory.stage === stage && running ? (pl ? "W toku" : "In progress") : (pl ? "Oczekuje" : "Pending")}</small>{rationale && <p className="dreaming-rationale"><small>{pl ? "Uzasadnienie Viewera" : "Viewer rationale"}</small>{rationale}</p>}</div>
+              </div>;
+            })}</div>
+          </section>}
+          {detail && !running && <details className="dreaming-disclosure"><summary>{pl ? "Zapisane próby i zużycie" : "Recorded attempts and usage"} ({detail.run.attempts.length})</summary>
+            <dl className="dreaming-technical"><div><dt>{pl ? "ID przebiegu" : "Run ID"}</dt><dd>{detail.run.id}</dd></div><div><dt>{pl ? "Rewizja" : "Revision"}</dt><dd>{detail.run.revision}</dd></div>{(["field_guide", "viewer_notes"] as const).map(stage => memory?.results[stage]?.versionId && <div key={stage}><dt>{operationLabel(stage)} ID</dt><dd>{memory?.results[stage]?.versionId}</dd></div>)}</dl>
+            <ul className="dreaming-evidence-list">{detail.run.attempts.map(attempt => {
+              const outcome = attempt.outcome;
+              const receipt = outcome?.kind === "response_received" ? outcome.receipt : undefined;
+              const evidence = outcome?.kind === "failed" ? outcome.evidence : receipt?.evidence;
+              const decision = outcome?.kind === "resolved_unknown" ? outcome.decision : undefined;
+              const rejection = outcome?.kind === "response_received" && outcome.validation?.kind === "rejected" ? outcome.validation.reason : outcome?.kind === "failed" ? outcome.reason : undefined;
+              return <li key={`${attempt.operation}:${attempt.turn}:${attempt.slot}`}><strong>{operationLabel(attempt.operation)} · {attempt.turn + 1}/{attempt.slot + 1}</strong> · {rejection ? `${failureLabel(rejection)} (${rejection})` : outcome ? attemptLabels[outcome.kind] : (pl ? "Zarezerwowana" : "Reserved")}
+                {attempt.operation !== "review" && outcome?.kind === "response_received" && outcome.validation?.kind === "rejected" && review?.result && <p className="dreaming-diagnostic-text"><small>{pl ? "Weryfikacja obecnym walidatorem: " : "Current validator diagnostic: "}{dreamingMemoryRejectionDetail(detail.run, attempt.operation, outcome.receipt.text, review.result.sourceIds)}</small></p>}
+                <br />{pl ? "Wejście / wyjście" : "Input / output"} {evidence?.usage?.inputTokens ?? receipt?.inputTokens ?? "—"} / {evidence?.usage?.outputTokens ?? receipt?.outputTokens ?? "—"}{decision && <small> · {decision.reason}</small>}</li>;
+            })}</ul>
+          </details>}
+        </section>}
+        {saved && <details className="dreaming-card dreaming-disclosure"><summary>{pl ? "Zapisano przygotowany przebieg" : "Prepared run saved"}</summary><code>{saved}</code></details>}
+      </div>
+
+      <aside className="dreaming-card dreaming-history" aria-label={pl ? "Historia Dreaming" : "Dreaming history"}>
+        <div className="dreaming-card-heading"><History size={19} aria-hidden="true" /><div><h3>{pl ? "Historia Dreaming" : "Dreaming history"}</h3><p>{pl ? "Zapisane przebiegi Viewera" : "Saved runs for this Viewer"}</p></div><span className="dreaming-history-count">{visibleHistory.length}</span></div>
+        {historyError && <p role="alert">{pl ? "Nie udało się odczytać historii." : "Could not load Dreaming history."}</p>}
+        {!visibleHistory.length && !historyError && <div className="dreaming-empty"><History size={26} aria-hidden="true" /><p>{pl ? "Brak zapisanych przebiegów." : "No saved runs."}</p><small>{pl ? "Historia pojawi się po rozpoczęciu Dreaming." : "History appears after starting Dreaming."}</small></div>}
+        {visibleHistory.length > 0 && <ul className="dreaming-history-list">{visibleHistory.map(row => <li key={row.run.id} className={openedRunId === row.run.id ? "is-selected" : undefined}>
+          <div className="dreaming-history-top"><strong>{new Date(row.run.createdAt).toLocaleString(interfaceLanguage)}</strong><span className={`dreaming-status is-${row.state === "complete" ? "success" : row.state === "failed" ? "error" : row.state === "running" ? "active" : row.state === "cancelled" || row.state === "legacy" ? "idle" : "warning"}`}>{statusLabels[row.state]}</span></div>
+          <small>{row.run.snapshot.language.toUpperCase()} · {new Set(row.run.snapshot.sources.map(source => source.sessionId)).size} {pl ? "sesji" : "sessions"} · {row.run.snapshot.preparation?.lexicon.mode === "full" ? (pl ? "Pełny słownik" : "Full lexicon") : row.run.snapshot.preparation?.lexicon.mode === "concepts" ? (pl ? "Pojęcia" : "Concepts") : (pl ? "Starszy format" : "Legacy format")}</small>
+          <div className="dreaming-history-actions"><button className="secondary-button" disabled={busy || running} onClick={() => void savedAction("open", row.run)}>{pl ? "Otwórz" : "Open"}</button><button className="secondary-button" disabled={busy || running} onClick={() => void savedAction("export", row.run)}><Download size={15} aria-hidden="true" />{pl ? "Eksportuj" : "Export"}</button></div>
+        </li>)}</ul>}
+      </aside>
+    </div>
   </section>;
 }

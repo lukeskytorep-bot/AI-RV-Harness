@@ -57,7 +57,12 @@ it("requires a fresh PL/EN confirmation after a conflicting Start", async () => 
       viewers={[{ id: "viewer", modelDisplayName: "Viewer" } as AiIdentity]}
       sessionLanguage="en" interfaceLanguage="en" timeoutMs={120_000}
     />));
+    expect(host.querySelector('ol[aria-label="Dreaming stages"]')?.children).toHaveLength(3);
+    expect(host.querySelector('aside[aria-label="Dreaming history"]')).not.toBeNull();
+    expect(host.querySelector('section[aria-label="Dreaming setup"]')).not.toBeNull();
     await click("Dry run");
+    expect(host.querySelector('section[aria-label="Dry run result"]')).not.toBeNull();
+    expect([...host.querySelectorAll("details")].every(item => !item.open)).toBe(true);
     expect(host.textContent).toContain("First English guide");
     expect(button("Start").disabled).toBe(true);
     await click("Use guide PL");
