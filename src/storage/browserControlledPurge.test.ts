@@ -1,5 +1,6 @@
+import { AtomicDreamingMemoryStorage } from "./browser/dreamingMemoryStorage";
 import { dreamingHypothesisKey } from "./browser/dreamingHypothesisKeys";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { previewBrowserPermanentDelete, purgeBrowserPermanentDelete } from "./browser/controlledPurge";
 import { DREAMING_RUN_PREFIX } from "./browser/dreamingRunStore";
 import { browserChatMessageProviderStateFreshKey, browserChatMessageProviderStateResetKey } from "./providerContinuationState";
@@ -18,8 +19,9 @@ const set = (storage: Storage, key: string, value: unknown) => storage.setItem(k
 const get = <T>(storage: Storage, key: string): T => JSON.parse(storage.getItem(key) ?? "null") as T;
 
 describe("Browser controlled purge", () => {
-  it("purges an archived Workspace subtree while preserving foreign Viewer Notes provenance", () => {
-    const storage = new MemoryStorage();
+  it.each([false, true])("purges an archived Workspace subtree and preserves foreign Viewer Notes (atomic=%s)", atomic => {
+    const base = new MemoryStorage();
+    const storage = atomic ? new AtomicDreamingMemoryStorage(base).storage : base;
     set(storage, "rvh.dev.profiles", [{ id: "p1", name: "P1" }, { id: "p2", name: "P2" }]);
     set(storage, "rvh.dev.workspaces", [{ id: "w1", profileId: "p1", name: "W1", archivedAt: "2026-09-10" }]);
     set(storage, "rvh.dev.chat_threads", [{ id: "c1", workspaceId: "w1", mode: "conversation", title: "C1" }]);
@@ -49,14 +51,24 @@ describe("Browser controlled purge", () => {
     const directV2 = `${DREAMING_RUN_PREFIX}direct-v2`;
     const derivedV2 = `${DREAMING_RUN_PREFIX}derived-v2`;
     const foreignV2 = `${DREAMING_RUN_PREFIX}foreign-v2`;
-    set(storage, directV2, { scope: runScope, snapshot: { version: 2, language: "pl", modelRoute: "provider:m", sources: [{ sessionId: "s1" }] } });
+    set(storage, directV2, { scope: runScope, snapshot: { version: 2, language: "pl", modelRoute: "provider:m", sources: [{ sessionId: "s1" }] }, settlementSha256: "a".repeat(64) });
     set(storage, derivedV2, { scope: runScope, snapshot: { version: 2, language: "pl", modelRoute: "provider:m", sources: [{ sessionId: "s2" }] } });
     set(storage, foreignV2, { scope: runScope, snapshot: { version: 2, language: "en", modelRoute: "provider:m", sources: [{ sessionId: "s2" }] } });
 
     const preview = previewBrowserPermanentDelete(storage, "workspace", "w1");
     expect(preview.viewerNotesPreserved).toBe(1);
     expect(preview.counts.rvSessions).toBe(1);
+    const writes = vi.spyOn(base, "setItem");
     purgeBrowserPermanentDelete(storage, "workspace", "w1");
+    if (atomic) {
+      const publications = writes.mock.calls.filter(([key]) => key === "rvh.dev.atomic_memory.v1");
+      expect(publications.length).toBeGreaterThan(0);
+      for (const [, value] of publications) {
+        const records = JSON.parse(value) as Record<string, string | null>;
+        expect(records[directV2] === null).toBe(records[catalogKey] === null);
+        expect(records[derivedV2] === null).toBe(records[catalogKey] === null);
+      }
+    }
 
     expect(get<unknown[]>(storage, "rvh.dev.workspaces")).toEqual([]);
     expect(get<unknown[]>(storage, "rvh.dev.chat_messages")).toEqual([]);

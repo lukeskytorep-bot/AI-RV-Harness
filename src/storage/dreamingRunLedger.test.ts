@@ -1,3 +1,5 @@
+import { dreamingHypothesisKey } from "./browser/dreamingHypothesisKeys";
+import type { DreamingV2SettlementRow } from "./dreamingV2";
 import { canonicalDreamingJson, makeHypothesisCatalog, readCanonicalDreamingJson, type DreamingV2Attempt, type DreamingV2Snapshot, type HypothesisRevision } from "../dreaming/v2StorageContract";
 import { DreamingV2Repository } from "./dreamingV2";
 import { SqliteDreamingV2Store } from "./sqlite/dreamingV2Store";
@@ -892,6 +894,11 @@ async function v2Snapshot(): Promise<DreamingV2Snapshot> {
 
 function sqliteV2() {
   const fixture = sqlite();
+  fixture.source.exec(`
+    INSERT INTO ai_identities(id,profile_id,credential_fingerprint,credential_display,provider_config_id,provider,
+      model_id,model_route,model_display_name,role,first_used_at,last_used_at,created_at,updated_at)
+      VALUES('other-viewer','p','other-fp','hint','other-pc','custom_openai','m','provider:m','Model','viewer','t','t','t','t');
+  `);
   const open = (database?: DatabaseSync) => {
     const db = database ?? new DatabaseSync(fixture.path);
     if (!database) cleanup.push(() => db.close());
@@ -906,7 +913,7 @@ function browserV2() {
     const atomic = new AtomicDreamingMemoryStorage(fixture.storage);
     const runs = new BrowserDreamingRunStore(atomic.storage, async () => true, fixture.locks, () => true, atomic);
     return new DreamingV2Repository(new BrowserDreamingV2Store(atomic, runs,
-      requested => requested.profileId === scope.profileId && requested.viewerId === scope.viewerId
+      requested => requested.profileId === scope.profileId && [scope.viewerId, "other-viewer"].includes(requested.viewerId)
         && requested.modelRoute === v2Scope.modelRoute, () => true, fixture.locks));
   };
   return { ...fixture, open };
@@ -919,7 +926,8 @@ const hypothesis: HypothesisRevision = {
 };
 
 async function stageV2(runs: DreamingV2Repository, id: string, revisions: HypothesisRevision[]) {
-  const frozen = await v2Snapshot();
+  const { catalog } = await runs.history(v2Scope);
+  const frozen = { ...await v2Snapshot(), hypotheses: catalog };
   await runs.create(v2Scope, id, frozen);
   const lease = await runs.claim(v2Scope, id, "test-owner");
   const evidence = revisions.map(item => ({
@@ -1007,10 +1015,14 @@ it("retains V2 SQLite state after backup and purges the forgotten source without
   expect((await recovered.history(v2Scope)).catalog.active).toEqual([hypothesis]);
   expect((await recovered.get(v2Scope, "run"))?.snapshotSha256).toBe(staged.current.snapshotSha256);
   expect(() => fixture.source.exec("UPDATE dreaming_hypothesis_settlements SET payload = '{}'")).toThrow("immutable");
+  expect(() => fixture.source.exec("DELETE FROM dreaming_hypothesis_settlements")).toThrow("requires a run purge");
+  expect(() => fixture.source.exec("DELETE FROM dreaming_hypothesis_checkpoints")).toThrow("requires a run purge");
+  expect(() => fixture.source.exec("DELETE FROM dreaming_runs WHERE id = 'run'")).toThrow("requires controlled purge");
   fixture.source.exec("INSERT INTO controlled_purge_context (id, reason, started_at) VALUES (1, 'test', 't'); DELETE FROM session_events WHERE id='e';");
   expect((await fixture.open().history(v2Scope)).rows).toEqual([]);
   expect(await fixture.open().get(v2Scope, "run")).toBeNull();
   expect(await legacy.get(scope, "legacy")).toBeNull();
+  expect(fixture.source.prepare("SELECT COUNT(*) AS remaining FROM dreaming_hypothesis_checkpoints").get()?.remaining).toBe(0);
 }, persistedExecutionTimeoutMs);
 
 it("does not publish a half-settlement when Browser atomic storage is full", async () => {
@@ -1063,4 +1075,126 @@ it("recovers a committed Browser V2 settlement after an acknowledgement is lost"
   const result = await fixture.open().settle(v2Scope, "run", staged.lease, staged.current.revision, staged.plan);
   expect(result.resultRevision).toBe(1);
   expect((await fixture.open().history(v2Scope)).rows).toHaveLength(1);
+});
+
+function removeSqliteHistory(database: DatabaseSync, runIds: string[], loseCheckpoints = false) {
+  function remove(table: "settlements" | "checkpoints", guard: string) {
+    const query = database.prepare("SELECT sql FROM sqlite_master WHERE name = ?").get(guard)?.sql;
+    if (typeof query !== "string") throw new Error("Missing corruption-test guard.");
+    // Mimic damage that bypasses ordinary SQL, then restore the required schema.
+    database.exec(`DROP TRIGGER ${guard}`);
+    const deletion = database.prepare(`DELETE FROM dreaming_hypothesis_${table} WHERE run_id = ?`);
+    for (const id of runIds) deletion.run(id);
+    database.exec(query);
+  }
+  remove("settlements", "dreaming_v2_settlement_delete_guard");
+  if (loseCheckpoints) remove("checkpoints", "dreaming_v2_checkpoint_delete_guard");
+}
+
+async function truncateBrowserHistory(storage: Storage, prefixLength: number) {
+  const atomic = new AtomicDreamingMemoryStorage(storage);
+  const key = dreamingHypothesisKey(v2Scope);
+  if (!prefixLength) {
+    atomic.storage.removeItem(key);
+    return;
+  }
+  const { rows } = JSON.parse(atomic.storage.getItem(key)!) as { rows: DreamingV2SettlementRow[] };
+  rows.splice(prefixLength);
+  // A physically valid prefix can retain a valid envelope hash.
+  atomic.storage.setItem(key, canonicalDreamingJson({ rows, sha256: await sha256Text(canonicalDreamingJson(rows)) }));
+}
+
+describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dreaming V2 history protection", (_name, setup) => {
+  it.each(["first settlement", "no_change", "retained later snapshot", "valid prefix"] as const)(
+    "fails closed after losing %s history", async scenario => {
+      const fixture = setup();
+      const { open } = fixture;
+      await open().create(v2Scope, "unclaimed", await v2Snapshot());
+      const active = await stageV2(open(), "active", []);
+      const first = await stageV2(open(), "first", scenario === "no_change" ? [] : [hypothesis]);
+      const firstRow = await open().settle(v2Scope, "first", first.lease, first.current.revision, first.plan);
+      if (scenario === "retained later snapshot") {
+        const { catalog } = await open().history(v2Scope);
+        await open().create(v2Scope, "witness", { ...await v2Snapshot(), hypotheses: catalog });
+      }
+      const idToLose = scenario === "valid prefix" ? "tail" : "first";
+      if (scenario === "valid prefix") {
+        const tail = await stageV2(open(), "tail", []);
+        await open().settle(v2Scope, "tail", tail.lease, tail.current.revision, tail.plan);
+      }
+      if ("source" in fixture) {
+        removeSqliteHistory(fixture.source, [idToLose], scenario === "retained later snapshot");
+      } else {
+        await truncateBrowserHistory(fixture.storage, scenario === "valid prefix" ? 1 : 0);
+        if (scenario === "retained later snapshot") {
+          const atomic = new AtomicDreamingMemoryStorage(fixture.storage);
+          const key = `rvh.dev.dreaming_run:${first.current.id}`;
+          const { integrity: _integrity, settlementSha256: _checkpoint, ...run } = JSON.parse(atomic.storage.getItem(key)!);
+          atomic.storage.setItem(key, JSON.stringify({ ...run, integrity: await sha256Text(JSON.stringify(run)) }));
+        }
+      }
+      const reopened = open();
+      const incomplete = /Incomplete Dreaming V2 hypothesis history/;
+      await expect(reopened.history(v2Scope)).rejects.toThrow(incomplete);
+      await expect(reopened.get(v2Scope, "active")).rejects.toThrow(incomplete);
+      await expect(reopened.create(v2Scope, "cannot-create", await v2Snapshot())).rejects.toThrow(incomplete);
+      await expect(reopened.claim(v2Scope, "unclaimed", "owner")).rejects.toThrow(incomplete);
+      await expect(reopened.saveAttempts(v2Scope, "active", active.lease, active.current.revision,
+        [...active.current.attempts, { ...slot0, turn: 1, contractSha256, ownerEpoch: active.lease.epoch, outcome: null }]))
+        .rejects.toThrow(incomplete);
+      await expect(reopened.settle(v2Scope, "active", active.lease, active.current.revision, active.plan)).rejects.toThrow(incomplete);
+      await expect(reopened.settle(v2Scope, "first", first.lease, first.current.revision, first.plan)).rejects.toThrow(incomplete);
+      expect((await reopened.history({ ...v2Scope, language: "en" })).catalog.revision).toBe(0);
+      expect((await reopened.history({ ...v2Scope, viewerId: "other-viewer" })).catalog.revision).toBe(0);
+      if ("source" in fixture) {
+        const saved = fixture.source.prepare("SELECT snapshot_json FROM dreaming_runs WHERE id = 'unclaimed'").get();
+        expect(saved?.snapshot_json).toBe(canonicalDreamingJson(await v2Snapshot()));
+        expect(fixture.source.prepare("SELECT COUNT(*) AS runs FROM dreaming_runs WHERE id = 'cannot-create'").get()?.runs).toBe(0);
+        const io = sqliteIo(fixture.source);
+        const rawStore = new SqliteDreamingV2Store(io);
+        await expect(rawStore.insert({ ...active.current, id: "cannot-insert-directly",
+          revision: 0, owner: null, ownerEpoch: 0, expiresAt: 0, phase: "paused", attempts: [] })).rejects.toThrow(incomplete);
+        await expect(rawStore.replace({ ...active.current, revision: active.current.revision + 1 },
+          active.current)).rejects.toThrow(incomplete);
+        await expect(rawStore.settle(active.current, { ...firstRow, runId: "active" })).rejects.toThrow(incomplete);
+      }
+    }, persistedExecutionTimeoutMs);
+});
+
+it("rejects a SQLite backup missing a V2 receipt even when its schema is intact", async () => {
+  const fixture = sqliteV2();
+  const first = await stageV2(fixture.open(), "settled", []);
+  await fixture.open().settle(v2Scope, "settled", first.lease, first.current.revision, first.plan);
+  const damagedPath = `${fixture.path}.damaged`;
+  await backup(fixture.source, damagedPath);
+  const damaged = new DatabaseSync(damagedPath);
+  cleanup.push(() => damaged.close());
+  removeSqliteHistory(damaged, ["settled"]);
+  await expect(fixture.open(damaged).history(v2Scope)).rejects.toThrow("Incomplete Dreaming V2 hypothesis history");
+  expect((await fixture.open().history(v2Scope)).rows).toHaveLength(1);
+});
+
+it("adds checkpoints to intact 045 settlements while preserving their original receipt and snapshot bytes", async () => {
+  const fixture = sqliteV2();
+  const staged = await stageV2(fixture.open(), "settled", []);
+  const row = await fixture.open().settle(v2Scope, "settled", staged.lease, staged.current.revision, staged.plan);
+  // Remove only the objects introduced by 046 to reproduce the deployed 045 schema.
+  fixture.source.exec(`
+    DROP TRIGGER dreaming_v2_record_checkpoint;
+    DROP TRIGGER dreaming_v2_checkpoint_immutable;
+    DROP TRIGGER dreaming_v2_checkpoint_delete_guard;
+    DROP TRIGGER dreaming_v2_settlement_delete_guard;
+    DROP TRIGGER dreaming_v2_run_delete_guard;
+    DROP TRIGGER dreaming_v2_check_history_before_insert;
+    DROP TRIGGER dreaming_v2_check_history_before_progress;
+    DROP TRIGGER dreaming_v2_check_history_before_settlement;
+    DROP VIEW dreaming_v2_incomplete_history;
+    DROP TABLE dreaming_hypothesis_checkpoints;
+  `);
+  const before = fixture.source.prepare("SELECT snapshot_json, progress_json FROM dreaming_runs WHERE id = 'settled'").get();
+  const migration = migrations.find(item => item.file.startsWith("046_"))!;
+  fixture.source.exec(migration.sql);
+  expect(fixture.source.prepare("SELECT snapshot_json, progress_json FROM dreaming_runs WHERE id = 'settled'").get()).toEqual(before);
+  expect(fixture.source.prepare("SELECT payload_sha256 FROM dreaming_hypothesis_checkpoints WHERE run_id = 'settled'").get()?.payload_sha256).toBe(row.sha256);
+  expect(await fixture.open().settle(v2Scope, "settled", staged.lease, staged.current.revision, staged.plan)).toEqual(row);
 });

@@ -77,6 +77,7 @@ export interface DreamingV2Snapshot extends Omit<DreamingSnapshot, "version" | "
 export interface DreamingV2Run extends Omit<DreamingRun, "snapshot" | "attempts"> {
   snapshot: DreamingV2Snapshot;
   attempts: DreamingV2Attempt[];
+  settlementSha256?: string;
 }
 
 export function isDreamingHash(value: unknown): value is string {

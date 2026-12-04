@@ -30,11 +30,27 @@ export class SqliteDreamingV2Store implements DreamingV2Store {
     return run?.snapshot.modelRoute === scope.modelRoute && run.snapshot.language === scope.language ? run : null;
   }
 
-  history(scope: HypothesisScope): Promise<DreamingV2SettlementRow[]> {
-    return this.io.select(
-      "SELECT run_id AS runId, payload, payload_sha256 AS sha256, base_revision AS baseRevision, base_sha256 AS baseSha256, result_revision AS resultRevision, result_sha256 AS resultSha256, created_at AS createdAt FROM dreaming_hypothesis_history WHERE profile_id = $1 AND viewer_id = $2 AND model_route = $3 AND language = $4 ORDER BY sequence",
+  async history(scope: HypothesisScope): Promise<DreamingV2SettlementRow[]> {
+    const [result] = await this.io.select<{ incomplete: number; rowsJson: string }[]>(
+      `SELECT EXISTS (
+        SELECT 1 FROM dreaming_v2_incomplete_history
+        WHERE profile_id = $1 AND viewer_id = $2 AND model_route = $3 AND language = $4
+      ) AS incomplete, (
+        SELECT json_group_array(json_object(
+          'runId', run_id, 'payload', payload, 'sha256', payload_sha256,
+          'baseRevision', base_revision, 'baseSha256', base_sha256,
+          'resultRevision', result_revision, 'resultSha256', result_sha256, 'createdAt', created_at
+        ))
+        FROM (
+          SELECT * FROM dreaming_hypothesis_history
+          WHERE profile_id = $1 AND viewer_id = $2 AND model_route = $3 AND language = $4
+          ORDER BY sequence
+        )
+      ) AS rowsJson`,
       [scope.profileId, scope.viewerId, scope.modelRoute, scope.language],
     );
+    if (!result || result.incomplete) throw new Error("Incomplete Dreaming V2 hypothesis history.");
+    return JSON.parse(result.rowsJson) as DreamingV2SettlementRow[];
   }
 
   insert(run: DreamingV2Run, evidence?: DreamingGuideEvidence) {

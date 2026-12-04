@@ -1406,6 +1406,20 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
             return Err("backup database is missing Dreaming V2 storage objects".to_string());
         }
     }
+    if migration_version >= 46 {
+        let objects = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name = 'dreaming_hypothesis_checkpoints') OR (type = 'view' AND name = 'dreaming_v2_incomplete_history') OR (type = 'trigger' AND name IN ('dreaming_v2_check_history_before_insert','dreaming_v2_check_history_before_progress','dreaming_v2_check_history_before_settlement','dreaming_v2_record_checkpoint','dreaming_v2_checkpoint_immutable','dreaming_v2_checkpoint_delete_guard','dreaming_v2_settlement_delete_guard','dreaming_v2_run_delete_guard'))",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .map_err(|error| format!("backup database migration 046 schema check failed: {error}"))?;
+        if objects != 10 {
+            return Err("backup database is missing Dreaming V2 history protection".to_string());
+        }
+        let mut transaction = connection.begin().await.map_err(|error| error.to_string())?;
+        crate::dreaming_v2_storage::validate_restore_history(&mut transaction).await?;
+        transaction.commit().await.map_err(|error| error.to_string())?;
+    }
     Ok(migration_version)
 }
 
@@ -1621,7 +1635,7 @@ mod tests {
         let database = directory.join(DATABASE_FILE_NAME);
         create_database_through(&database, MIGRATION_SPECS.len()).await;
 
-        assert_eq!(CURRENT_MIGRATION_VERSION, 45);
+        assert_eq!(CURRENT_MIGRATION_VERSION, 46);
         validate_current_database(&database)
             .await
             .expect("migration-028 database should pass live validation");

@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use sqlx::{Sqlite, Transaction};
+use sqlx::{Sqlite, SqliteConnection, Transaction};
 use std::collections::HashSet;
 
 fn digest(text: &str) -> String {
@@ -235,12 +235,25 @@ impl Catalog {
 }
 
 async fn load_catalog(
-    transaction: &mut Transaction<'_, Sqlite>,
+    connection: &mut SqliteConnection,
     profile: &str,
     viewer: &str,
     route: &str,
     language: &str,
 ) -> Result<Catalog, String> {
+    let incomplete: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM dreaming_v2_incomplete_history WHERE profile_id = $1 AND viewer_id = $2 AND model_route = $3 AND language = $4)",
+    )
+    .bind(profile)
+    .bind(viewer)
+    .bind(route)
+    .bind(language)
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(|error| error.to_string())?;
+    if incomplete {
+        return Err("Incomplete Dreaming V2 hypothesis history".to_string());
+    }
     let rows = sqlx::query_as::<_, (String, String, i64, String, i64, String)>(
         "SELECT payload, payload_sha256, base_revision, base_sha256, result_revision, result_sha256 FROM dreaming_hypothesis_history WHERE profile_id = $1 AND viewer_id = $2 AND model_route = $3 AND language = $4 ORDER BY sequence",
     )
@@ -248,7 +261,7 @@ async fn load_catalog(
     .bind(viewer)
     .bind(route)
     .bind(language)
-    .fetch_all(&mut **transaction)
+    .fetch_all(connection)
     .await
     .map_err(|e| e.to_string())?;
     let mut catalog = Catalog::default();
@@ -264,6 +277,23 @@ async fn load_catalog(
         }
     }
     Ok(catalog)
+}
+
+/// Backup and restore use one read transaction so the checkpoint and journal
+/// cannot be inspected on opposite sides of a concurrent settlement.
+pub(crate) async fn validate_restore_history(
+    transaction: &mut Transaction<'_, Sqlite>,
+) -> Result<(), String> {
+    let scopes = sqlx::query_as::<_, (String, String, String, String)>(
+        "SELECT DISTINCT profile_id, viewer_id, json_extract(snapshot_json, '$.modelRoute'), json_extract(snapshot_json, '$.language') FROM dreaming_runs WHERE json_extract(snapshot_json, '$.version') = 2",
+    )
+    .fetch_all(&mut **transaction)
+    .await
+    .map_err(|error| error.to_string())?;
+    for (profile, viewer, route, language) in scopes {
+        load_catalog(transaction, &profile, &viewer, &route, &language).await?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn validate_new_catalog(
@@ -382,6 +412,7 @@ mod tests {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::raw_sql(
             "CREATE TABLE dreaming_runs (id TEXT, profile_id TEXT, viewer_id TEXT, snapshot_json TEXT, snapshot_sha256 TEXT, progress_json TEXT);
+             CREATE TABLE dreaming_v2_incomplete_history (profile_id TEXT, viewer_id TEXT, model_route TEXT, language TEXT);
              CREATE TABLE dreaming_hypothesis_history (sequence INTEGER, profile_id TEXT, viewer_id TEXT, model_route TEXT, language TEXT,
                payload TEXT, payload_sha256 TEXT, base_revision INTEGER, base_sha256 TEXT, result_revision INTEGER, result_sha256 TEXT);",
         ).execute(&pool).await.unwrap();
@@ -410,6 +441,42 @@ mod tests {
         sqlx::query("INSERT INTO dreaming_hypothesis_history VALUES (1,'p','v','route','pl',$1,'corrupted',0,$2,0,$2)")
             .bind(payload).bind(base).execute(&mut *transaction).await.unwrap();
         assert!(super::validate_settlement(&mut transaction, &args).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn restore_rejects_lost_no_change_history_with_real_checkpoint_schema() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE dreaming_runs (id TEXT PRIMARY KEY, profile_id TEXT, viewer_id TEXT, snapshot_json TEXT, progress_json TEXT);
+             CREATE TABLE dreaming_hypothesis_settlements (
+               sequence INTEGER PRIMARY KEY, run_id TEXT, payload TEXT, payload_sha256 TEXT,
+               base_revision INTEGER, base_sha256 TEXT, result_revision INTEGER, result_sha256 TEXT
+             );
+             CREATE VIEW dreaming_hypothesis_history AS
+               SELECT h.*, r.profile_id, r.viewer_id, 'route' AS model_route, 'pl' AS language
+               FROM dreaming_hypothesis_settlements h JOIN dreaming_runs r ON r.id = h.run_id;",
+        ).execute(&pool).await.unwrap();
+        sqlx::raw_sql(include_str!("../migrations/046_dreaming_v2_history_checks.sql"))
+            .execute(&pool).await.unwrap();
+        let base = Catalog::default().hash().unwrap();
+        let snapshot = json!({"version":2, "modelRoute":"route", "language":"pl",
+            "hypotheses":{"revision":0, "sha256":base}});
+        sqlx::query("INSERT INTO dreaming_runs VALUES ('run','p','v',$1,'{}')")
+            .bind(snapshot.to_string()).execute(&pool).await.unwrap();
+        let delta = json!({"evidence": [], "revisions": []});
+        let payload = canonical(&json!({
+            "evidence": [], "revisions": [],
+            "receiptSha256": digest("raw"),
+            "planSha256": digest(&canonical(&delta).unwrap()),
+        })).unwrap();
+        sqlx::query("INSERT INTO dreaming_hypothesis_settlements VALUES (1,'run',$1,$2,0,$3,0,$3)")
+            .bind(&payload).bind(digest(&payload)).bind(&base).execute(&pool).await.unwrap();
+        let mut transaction = pool.begin().await.unwrap();
+        super::validate_restore_history(&mut transaction).await.unwrap();
+        sqlx::raw_sql("DROP TRIGGER dreaming_v2_settlement_delete_guard; DELETE FROM dreaming_hypothesis_settlements;")
+            .execute(&mut *transaction).await.unwrap();
+        let error = super::validate_restore_history(&mut transaction).await.unwrap_err();
+        assert_eq!(error, "Incomplete Dreaming V2 hypothesis history");
     }
 
     #[test]

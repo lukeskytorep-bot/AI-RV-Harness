@@ -29,7 +29,7 @@ export class AtomicDreamingMemoryStorage {
     }
   }
 
-  private view(staged?: Records): Storage {
+  private view(staged?: Records) {
     const base = this.base;
     const records = () => staged ?? read(base);
     const keys = () => [...new Set([...Array.from({ length: base.length }, (_, i) => base.key(i)), ...Object.keys(records())])]
@@ -45,7 +45,7 @@ export class AtomicDreamingMemoryStorage {
       next[key] = value;
       if (!staged) this.publish(next);
     };
-    const view: Storage = {
+    const view: Storage & { removeDreamingKeys: (keys: readonly string[]) => void } = {
       get length() { return keys().length; },
       key: (index) => keys()[index] ?? null,
       getItem: (key) => {
@@ -54,6 +54,15 @@ export class AtomicDreamingMemoryStorage {
       },
       setItem: (key, value) => update(key, value),
       removeItem: (key) => update(key, null),
+      removeDreamingKeys: keysToRemove => {
+        if (keysToRemove.length === 0) return;
+        const next = records();
+        for (const key of keysToRemove) {
+          if (!managed(key)) throw new Error("Unexpected key in Dreaming purge.");
+          next[key] = null;
+        }
+        if (!staged) this.publish(next);
+      },
       clear: () => { throw new Error("Use the existing profile deletion workflow."); },
     };
     return new Proxy(view, {
@@ -62,7 +71,23 @@ export class AtomicDreamingMemoryStorage {
     });
   }
 
-  get storage(): Storage {
+  /** Capture all managed keys from one publication, with the legacy fallback. */
+  snapshot(): ReadonlyMap<string, string> {
+    const records = read(this.base);
+    const values = new Map<string, string>();
+    for (let index = 0; index < this.base.length; index++) {
+      const key = this.base.key(index);
+      if (key === null || !managed(key) || Object.hasOwn(records, key)) continue;
+      const value = this.base.getItem(key);
+      if (value !== null) values.set(key, value);
+    }
+    for (const [key, value] of Object.entries(records)) {
+      if (value !== null) values.set(key, value);
+    }
+    return values;
+  }
+
+  get storage() {
     return this.view();
   }
 

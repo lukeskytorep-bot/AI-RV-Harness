@@ -51,6 +51,7 @@ const K = {
 } as const;
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem"> & Partial<Pick<Storage, "length" | "key">>;
+type DreamingPurgeStorage = StorageLike & { removeDreamingKeys?: (keys: readonly string[]) => void };
 type IdRecord = { id: string };
 type SessionSnapshotRecord = { sessionId: string; snapshot: unknown; hash: string };
 type RevealRecord = { sessionId: string; reveal: unknown; acceptedAt: string };
@@ -313,12 +314,13 @@ function assertDeletable(preview: DeletionPreview): void {
   if (preview.blockedReason) throw new Error(preview.blockedReason);
 }
 
-function atomicWrite(storage: StorageLike, changes: Map<string, unknown>, removals: readonly string[] = []): void {
+function atomicWrite(storage: StorageLike, changes: Map<string, unknown>, removals: readonly string[] = [], after?: () => void): void {
   const previous = new Map<string, string | null>();
   for (const key of [...changes.keys(), ...removals]) previous.set(key, storage.getItem(key));
   try {
     for (const [key, value] of changes) storage.setItem(key, JSON.stringify(value));
     for (const key of removals) storage.removeItem(key);
+    after?.();
   } catch (cause) {
     for (const [key, value] of previous) {
       if (value === null) storage.removeItem(key);
@@ -328,7 +330,7 @@ function atomicWrite(storage: StorageLike, changes: Map<string, unknown>, remova
   }
 }
 
-export function purgeBrowserPermanentDelete(storage: StorageLike, kind: PurgeEntityKind, id: string, expectedArchiveRevision?:number): void | Promise<void> {
+export function purgeBrowserPermanentDelete(storage: DreamingPurgeStorage, kind: PurgeEntityKind, id: string, expectedArchiveRevision?:number): void | Promise<void> {
   if(kind==="telepathic_series")return purgeBrowserTelepathicSeries(storage,id,expectedArchiveRevision);
   const preview = previewBrowserPermanentDelete(storage, kind, id);
   assertDeletable(preview);
@@ -433,5 +435,12 @@ export function purgeBrowserPermanentDelete(storage: StorageLike, kind: PurgeEnt
     if (affectedV2.has(catalogKey) && !dreamingKeys.includes(key)) dreamingKeys.push(key);
   }
   dreamingKeys.push(...affectedV2);
-  atomicWrite(storage, changes, [...providerStateResetArtifacts, ...evaluationKeys, ...dreamingKeys]);
+  const removeDreamingKeys = storage.removeDreamingKeys?.bind(storage);
+  if (removeDreamingKeys) {
+    // At publication, the run (including its checkpoint) and history disappear together.
+    atomicWrite(storage, changes, [...providerStateResetArtifacts, ...evaluationKeys],
+      () => removeDreamingKeys(dreamingKeys));
+  } else {
+    atomicWrite(storage, changes, [...providerStateResetArtifacts, ...evaluationKeys, ...dreamingKeys]);
+  }
 }

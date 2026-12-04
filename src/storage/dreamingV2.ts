@@ -59,6 +59,7 @@ export async function replayHypothesisHistory(rows: DreamingV2SettlementRow[]) {
   let catalog = await makeHypothesisCatalog(0, [], []);
   const knownIds = new Set<string>();
   const runIds = new Set<string>();
+  const revisions = new Map([[catalog.revision, catalog.sha256]]);
   for (const row of rows) {
     const plan = readCanonicalDreamingJson<HypothesisSettlement>(row.payload);
     if (runIds.has(row.runId) || !isDreamingHash(plan.receiptSha256)
@@ -77,8 +78,9 @@ export async function replayHypothesisHistory(rows: DreamingV2SettlementRow[]) {
     if (row.resultRevision !== catalog.revision || row.resultSha256 !== catalog.sha256) {
       throw new Error("Invalid Dreaming hypothesis settlement hash.");
     }
+    revisions.set(catalog.revision, catalog.sha256);
   }
-  return { catalog, knownIds };
+  return { catalog, knownIds, revisions };
 }
 
 function assertLease(run: DreamingV2Run, lease: DreamingLease, now: number) {
@@ -100,6 +102,7 @@ export class DreamingV2Repository {
     if (!await this.store.authorize(scope)) return null;
     const run = await this.store.get(scope, id);
     if (!run) return null;
+    await this.history(scope);
     if (run.id !== id || canonicalDreamingJson(hypothesisScope(run)) !== canonicalDreamingJson(scope)
       || !Number.isSafeInteger(run.revision) || run.revision < 0
       || !Number.isSafeInteger(run.ownerEpoch) || run.ownerEpoch < 0

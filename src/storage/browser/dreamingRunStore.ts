@@ -53,8 +53,8 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
     return matches.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)).map(run => run.id);
   }
 
-  private async read<Run extends DreamingRun | DreamingV2Run>(scope: DreamingScope, id: string, version: 1 | 2) {
-    const data = this.storage.getItem(dreamingRunStorageKey(id));
+  private async read<Run extends DreamingRun | DreamingV2Run>(scope: DreamingScope, id: string, version: 1 | 2, storage: Pick<Storage, "getItem"> = this.storage) {
+    const data = storage.getItem(dreamingRunStorageKey(id));
     if (data === null) return null;
     const { integrity, ...run } = JSON.parse(data) as Run & { integrity?: string };
     if (run.snapshot.version !== version || run.scope.profileId !== scope.profileId || run.scope.viewerId !== scope.viewerId) return null;
@@ -68,8 +68,8 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
     return (await this.read<DreamingRun>(scope, id, 1))?.run ?? null;
   }
 
-  async getV2(scope: DreamingScope, id: string): Promise<DreamingV2Run | null> {
-    const stored = await this.read<DreamingV2Run>(scope, id, 2);
+  async getV2(scope: DreamingScope, id: string, storage?: Pick<Storage, "getItem">): Promise<DreamingV2Run | null> {
+    const stored = await this.read<DreamingV2Run>(scope, id, 2, storage);
     if (stored && !stored.integrity) throw new Error("Missing Dreaming V2 run integrity.");
     return stored?.run ?? null;
   }
@@ -138,13 +138,19 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
     });
   }
 
+  /** Called by V2 settlement inside the same locked atomic transaction as its history write. */
+  checkpointV2(run: DreamingV2Run, sha256: string, storage: Storage): Promise<boolean> {
+    return this.save({ ...run, settlementSha256: sha256 }, storage);
+  }
+
   async replaceV2(run: DreamingV2Run, expectedRevision: number, canWrite: () => Promise<boolean>): Promise<boolean> {
     return this.exclusive(async () => {
       const current = await this.getV2(run.scope, run.id);
       if (!current || current.revision !== expectedRevision || run.revision !== expectedRevision + 1
         || current.snapshotSha256 !== run.snapshotSha256 || !await canWrite()) return false;
       assertDreamingAttemptTransition(current.attempts, run.attempts);
-      return this.save({ ...run, snapshot: current.snapshot, createdAt: current.createdAt });
+      return this.save({ ...run, snapshot: current.snapshot, createdAt: current.createdAt,
+        settlementSha256: current.settlementSha256 });
     });
   }
 

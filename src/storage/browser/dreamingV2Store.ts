@@ -1,11 +1,11 @@
 import { sha256Text } from "../../application/sha256";
-import { canonicalDreamingJson, hypothesisScope, type DreamingV2Run, type HypothesisScope } from "../../dreaming/v2StorageContract";
+import { canonicalDreamingJson, hypothesisScope, isDreamingHash, type DreamingV2Run, type HypothesisScope } from "../../dreaming/v2StorageContract";
 import type { DreamingGuideEvidence } from "../../dreaming/preparationContract";
 import { replayHypothesisHistory, type DreamingV2SettlementRow, type DreamingV2Store } from "../dreamingV2";
 import { BrowserAiCenterRepository } from "./aiCenterRepository";
 import { BrowserFieldGuideRepository } from "./fieldGuideRepository";
 import type { AtomicDreamingMemoryStorage } from "./dreamingMemoryStorage";
-import { BrowserDreamingRunStore, withBrowserDreamingWrites } from "./dreamingRunStore";
+import { BrowserDreamingRunStore, DREAMING_RUN_PREFIX, withBrowserDreamingWrites } from "./dreamingRunStore";
 import { dreamingHypothesisKey } from "./dreamingHypothesisKeys";
 
 export class BrowserDreamingV2Store implements DreamingV2Store {
@@ -27,8 +27,32 @@ export class BrowserDreamingV2Store implements DreamingV2Store {
   }
 
   async history(scope: HypothesisScope): Promise<DreamingV2SettlementRow[]> {
-    const raw = this.atomic.storage.getItem(dreamingHypothesisKey(scope));
-    if (raw === null) return [];
+    const snapshot = this.atomic.snapshot();
+    const raw = snapshot.get(dreamingHypothesisKey(scope));
+    const rows = raw === undefined ? [] : await this.decodeRows(raw);
+    const { revisions } = await replayHypothesisHistory(rows);
+    const checkpoints = new Map(rows.map(row => [row.runId, row.sha256]));
+    const storage = { getItem: (key: string) => snapshot.get(key) ?? null };
+    for (const [key, value] of snapshot) {
+      if (!key.startsWith(DREAMING_RUN_PREFIX)) continue;
+      const candidate = JSON.parse(value) as DreamingV2Run;
+      if (candidate.snapshot.version !== 2 || candidate.snapshot.language !== scope.language
+        || candidate.snapshot.modelRoute !== scope.modelRoute) continue;
+      const run = await this.runs.getV2(scope, key.slice(DREAMING_RUN_PREFIX.length), storage);
+      if (!run) continue;
+      const frozen = run.snapshot.hypotheses;
+      if (revisions.get(frozen.revision) !== frozen.sha256
+        || run.settlementSha256 !== checkpoints.get(run.id)
+        || (run.settlementSha256 !== undefined && !isDreamingHash(run.settlementSha256))) {
+        throw new Error("Incomplete Dreaming V2 hypothesis history.");
+      }
+      checkpoints.delete(run.id);
+    }
+    if (checkpoints.size !== 0) throw new Error("Incomplete Dreaming V2 hypothesis history.");
+    return rows;
+  }
+
+  private async decodeRows(raw: string): Promise<DreamingV2SettlementRow[]> {
     const envelope = JSON.parse(raw) as { rows: DreamingV2SettlementRow[]; sha256: string };
     const { rows, sha256 } = envelope;
     if (!Array.isArray(rows) || canonicalDreamingJson(envelope) !== raw || await sha256Text(canonicalDreamingJson(rows)) !== sha256) {
@@ -88,7 +112,8 @@ export class BrowserDreamingV2Store implements DreamingV2Store {
             || (en?.activeVersion?.contentSha256 ?? null) !== memory.guideHashes.en))) return false;
         rows.push(row);
         const sha256 = await sha256Text(canonicalDreamingJson(rows));
-        if (current.expiresAt <= Date.now() || !this.routeAvailable(current)) return false;
+        if (current.expiresAt <= Date.now() || !this.routeAvailable(current)
+          || !await this.runs.checkpointV2(current, row.sha256, storage)) return false;
         storage.setItem(dreamingHypothesisKey(scope), canonicalDreamingJson({ rows, sha256 }));
         return true;
       });
