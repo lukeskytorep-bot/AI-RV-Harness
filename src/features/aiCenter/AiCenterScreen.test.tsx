@@ -61,7 +61,11 @@ describe("AiCenterScreen", () => {
         monitorPanel={null}
         onProfileChange={vi.fn()}
       />);
-      expect(html).toContain(`<details><summary>${help}</summary>`);
+      const helpSummaries = Array.from(
+        html.matchAll(/<details\b[^>]*>\s*<summary\b[^>]*>([^<]*)<\/summary>/g),
+        match => match[1],
+      );
+      expect(helpSummaries).toContain(help);
       expect(html).toContain(dryRun);
       expect(html).toContain("10</option>");
       expect(html).toContain("20</option>");
