@@ -19,6 +19,7 @@ export interface DreamingV2SettlementRow {
 }
 
 export interface DreamingV2Store {
+  listIds(scope: HypothesisScope): Promise<string[]>;
   authorize(scope: HypothesisScope): Promise<boolean>;
   get(scope: HypothesisScope, id: string): Promise<DreamingV2Run | null>;
   history(scope: HypothesisScope): Promise<DreamingV2SettlementRow[]>;
@@ -96,6 +97,12 @@ export class DreamingV2Repository {
     const rows = await this.store.history(scope);
     const { catalog } = await replayHypothesisHistory(rows);
     return { rows, catalog };
+  }
+
+  async list(scope: HypothesisScope) {
+    await this.history(scope);
+    const runs = await Promise.all((await this.store.listIds(scope)).map(id => this.get(scope, id)));
+    return runs.filter(run => run !== null);
   }
 
   async get(scope: HypothesisScope, id: string) {

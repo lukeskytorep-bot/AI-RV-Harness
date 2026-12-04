@@ -439,7 +439,34 @@ impl DatabaseWriteOperation {
                   WHERE m.run_id = $2 AND m.profile_id = $3 AND m.viewer_id = $7
                 ) b
                 WHERE NOT EXISTS (SELECT 1 FROM dreaming_memory_settlements WHERE run_id = b.run_id AND stage = $1)"#,
-            Self::DreamingV2UpdateRun => "UPDATE dreaming_runs SET revision = revision + 1, progress_json = $1 WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5 AND json_extract(snapshot_json, '$.version') = 2",
+            Self::DreamingV2UpdateRun => "UPDATE dreaming_runs SET revision = revision + 1, progress_json = $1
+WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5
+  AND json_extract(snapshot_json, '$.version') = 2
+  AND (
+    json_extract(snapshot_json, '$.preparation.resources.preparationProtocol') IS NOT 1
+    OR json_array_length($1, '$.attempts') <= json_array_length(progress_json, '$.attempts')
+    OR EXISTS (
+      SELECT 1 FROM dreaming_memory_bases b
+      LEFT JOIN field_guide_settings pl ON pl.ai_identity_id = b.viewer_id AND pl.language = 'pl'
+      LEFT JOIN field_guide_settings en ON en.ai_identity_id = b.viewer_id AND en.language = 'en'
+      LEFT JOIN field_guide_versions pl_version ON pl_version.id = pl.active_version_id
+      LEFT JOIN field_guide_versions en_version ON en_version.id = en.active_version_id
+      LEFT JOIN field_guide_versions guide ON guide.id = b.guide_id
+      LEFT JOIN ai_note_versions notes ON notes.id = b.notes_id
+      WHERE b.run_id = $2
+        AND pl.active_version_id IS json_extract(b.snapshot_json, '$.preparation.memory.guideBases.pl')
+        AND en.active_version_id IS json_extract(b.snapshot_json, '$.preparation.memory.guideBases.en')
+        AND pl_version.content_sha256 IS json_extract(b.snapshot_json, '$.preparation.memory.guideHashes.pl')
+        AND en_version.content_sha256 IS json_extract(b.snapshot_json, '$.preparation.memory.guideHashes.en')
+        AND b.notes_id IS json_extract(b.snapshot_json, '$.viewerNotesVersionId')
+        AND b.guide_capacity = json_extract(b.snapshot_json, '$.preparation.memory.fieldGuide.capacityTokens')
+        AND b.notes_capacity = json_extract(b.snapshot_json, '$.preparation.memory.viewerNotes.capacityTokens')
+        AND (b.guide_id IS NULL OR (guide.content_sha256 = json_extract(b.snapshot_json, '$.preparation.memory.fieldGuide.sha256')
+          AND guide.content = json_extract(b.snapshot_json, '$.preparation.memory.fieldGuide.content')))
+        AND (b.notes_id IS NULL OR (notes.content_sha256 = json_extract(b.snapshot_json, '$.preparation.memory.viewerNotes.sha256')
+          AND notes.content = json_extract(b.snapshot_json, '$.preparation.memory.viewerNotes.content')))
+    )
+  )",
             Self::DreamingV2Settle => "INSERT INTO dreaming_hypothesis_settlements (run_id, run_revision, owner, owner_epoch, payload, payload_sha256, base_revision, base_sha256, result_revision, result_sha256, created_at) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11 FROM dreaming_runs WHERE id = $1 AND profile_id = $12 AND viewer_id = $13 AND json_extract(snapshot_json, '$.modelRoute') = $14 AND json_extract(snapshot_json, '$.language') = $15",
             Self::DreamingUpdateRun => "UPDATE dreaming_runs SET revision = revision + 1, progress_json = $1 WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5 AND json_extract(snapshot_json, '$.version') = 1 AND EXISTS (SELECT 1 FROM profiles WHERE id = $3 AND archived_at IS NULL) AND (json_type(progress_json, '$.memoryConflict') IS NULL OR (json_extract(progress_json, '$.memoryConflict') IS json_extract($1, '$.memoryConflict') AND json_array_length(progress_json, '$.attempts') = json_array_length($1, '$.attempts')))",
             Self::ContinuationClearChatCaptureMarker01 => "UPDATE chat_messages SET metadata_json = json_remove(metadata_json, '$.continuationCaptureInvalid') WHERE thread_id = $1 AND role = 'assistant' AND CASE WHEN json_valid(metadata_json) THEN json_type(metadata_json, '$.continuationCaptureInvalid') IS NOT NULL ELSE 0 END",
@@ -1651,7 +1678,7 @@ mod tests {
             DatabaseWriteOperation::DreamingV2Settle,
             DatabaseWriteOperation::TelepathicReleaseSeriesLease01,            DatabaseWriteOperation::WorkspacesConversationsInsertWorkspaces01,            DatabaseWriteOperation::WorkspacesConversationsUpdateWorkspaces01,            DatabaseWriteOperation::WorkspacesConversationsUpdateWorkspaces02,            DatabaseWriteOperation::WorkspacesConversationsUpdateWorkspaces03,            DatabaseWriteOperation::WorkspacesConversationsUpdateWorkspaces04,            DatabaseWriteOperation::WorkspacesConversationsInsertChatThreads01,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads01,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads02,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads03,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads04,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads05,            DatabaseWriteOperation::WorkspacesConversationsInsertChatMessages01,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatMessageMetadata01,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads06,            DatabaseWriteOperation::ContinuationInsertChatMessageProviderState01,            DatabaseWriteOperation::ContinuationDeleteChatMessageProviderState01,            DatabaseWriteOperation::ContinuationClearChatCaptureMarker01,            DatabaseWriteOperation::ContinuationInsertSessionEventProviderState01,            DatabaseWriteOperation::SqliteUpdateWorkspaces01,            DatabaseWriteOperation::SqliteUpdateProfiles01,            DatabaseWriteOperation::SqliteUpdateProfiles02,            DatabaseWriteOperation::SqliteUpdateWorkspaces02,            DatabaseWriteOperation::SqliteInsertWorkspaceSources01,            DatabaseWriteOperation::SqliteDeleteWorkspaceSources01,            DatabaseWriteOperation::SqliteInsertChatThreadSources01,            DatabaseWriteOperation::SqliteInsertProtocols01,            DatabaseWriteOperation::SqliteInsertProtocolVersions01
         ];
-        assert_eq!(operations.len(), 128);
+        assert_eq!(operations.len(), 130);
         for operation in operations {
             assert!(!operation.sql().trim().is_empty());
             assert!(!operation.sql().contains("{"));

@@ -12,12 +12,16 @@ import type { ProviderChatResponse, ProviderMessage } from "../providers/types";
 import { runWithStreamingRepetitionGuard } from "../sessions/streamingRepetitionGuard";
 import { isTauriRuntime } from "../storage";
 import type { AppRepository } from "../storage/repository";
-import { assertDreamingReviewPlan } from "./review";
+import { assertDreamingReviewPlan, dreamingReviewProgress, type DreamingReviewRun } from "./review";
 import { assertDreamingText, type DreamingAttemptKey, type DreamingLease, type DreamingRun, type DreamingScope } from "./run";
 import { learningObjectOutputAllowance } from "../providers/operationResourceProfiles";
+import { dreamingReplyFailure } from "./responseJson";
+import { buildDreamingV2Messages, DREAMING_V2_DIAGNOSTIC_UNITS, DREAMING_V2_PREPARATION_PROTOCOL,
+  dreamingV2Output, dreamingV2PathId, measureDreamingV2Messages } from "./v2Messages";
+import { canonicalDreamingJson, type DreamingV2Run, type HypothesisScope } from "./v2StorageContract";
 
 
-async function currentReviewRoute(repository: AppRepository, run: DreamingRun) {
+async function currentReviewRoute(repository: AppRepository, run: DreamingReviewRun) {
   const { route } = assertDreamingReviewPlan(run);
   const [profiles, configs, models] = await Promise.all([
     repository.listProfiles(), repository.listProviderConfigs(), repository.listProviderModels(),
@@ -205,4 +209,123 @@ export async function dispatchDreamingAttempt(
   } else {
     await store.record(scope, runId, lease, key, receipt.outcome);
   }
+}
+
+async function assertCurrentV2Documents(repository: AppRepository, run: DreamingV2Run) {
+  const { viewerId } = run.scope;
+  const { memory } = run.snapshot.preparation;
+  const [pl, en, notes] = await Promise.all([
+    repository.getExistingFieldGuideBundle(viewerId, "pl"),
+    repository.getExistingFieldGuideBundle(viewerId, "en"),
+    repository.getExistingViewerNoteBundle(viewerId),
+  ]);
+  const guide = run.snapshot.fieldGuideLanguage === "pl" ? pl : en;
+  for (const [language, bundle] of [["pl", pl], ["en", en]] as const) {
+    const active = bundle?.activeVersion;
+    if ((bundle?.settings.activeVersionId ?? null) !== memory.guideBases[language]
+      || (active?.id ?? null) !== memory.guideBases[language]
+      || (active ? await sha256Text(active.content) : null) !== memory.guideHashes?.[language]) {
+      throw new Error("Dreaming V2 Field Guide changed after preparation.");
+    }
+  }
+  if ((guide?.settings.capacityTokens ?? 2048) !== memory.fieldGuide.capacityTokens
+    || (notes?.settings.capacityTokens ?? 1024) !== memory.viewerNotes.capacityTokens
+    || (notes?.settings.activeVersionId ?? null) !== memory.viewerNotes.versionId
+    || (notes?.activeVersion?.id ?? null) !== memory.viewerNotes.versionId
+    || (notes?.activeVersion && await sha256Text(notes.activeVersion.content) !== memory.viewerNotes.sha256)) {
+    throw new Error("Dreaming V2 document base changed after preparation.");
+  }
+}
+
+interface DreamingV2ReservationInput {
+  repository: AppRepository;
+  scope: HypothesisScope;
+  runId: string;
+  expectedRevision: number;
+  lease: DreamingLease;
+  key: { operation: "review" | "reflection" | "reconsideration"; turn: number; slot: 0 | 1 };
+  acceptedReflection?: string;
+  diagnostic?: string;
+}
+
+function stableJson(value: unknown) {
+  return canonicalDreamingJson(JSON.parse(JSON.stringify(value)));
+}
+
+/** Rebuild the exact request from durable state before consuming a slot. */
+export async function reservePreparedDreamingV2Attempt(input: DreamingV2ReservationInput) {
+  const { repository, scope, runId, lease, expectedRevision, key } = input;
+  const store = repository.dreamingV2;
+  const run = await store.get(scope, runId);
+  if (!run || run.revision !== expectedRevision || run.owner !== lease.owner || run.ownerEpoch !== lease.epoch
+    || run.phase !== "running" || run.expiresAt <= Date.now() || run.memoryConflict || run.settlementSha256) {
+    throw new Error("Dreaming V2 lease or revision changed.");
+  }
+  const { resources, route } = run.snapshot.preparation;
+  if (resources.preparationProtocol !== DREAMING_V2_PREPARATION_PROTOCOL) throw new Error("Unverified Dreaming V2 preparation.");
+  const { catalog } = await store.history(scope);
+  if (catalog.sha256 !== run.snapshot.hypotheses.sha256 || catalog.revision !== run.snapshot.hypotheses.revision) {
+    throw new Error("Dreaming V2 hypothesis catalog changed.");
+  }
+  const review = dreamingReviewProgress(run);
+  const prior = run.attempts.at(-1);
+  const sameTurn = prior?.operation === key.operation && prior.turn === key.turn;
+  if (key.operation === "review" ? review.state !== "ready" || review.unvalidated
+    || review.turn !== key.turn || review.slot !== key.slot
+    : review.state !== "done" || key.turn !== 0 || (key.slot === 0 && sameTurn)) {
+    throw new Error("Dreaming V2 phase or slot is unavailable.");
+  }
+  if (key.operation === "reflection" && run.attempts.some(attempt => attempt.operation === "reconsideration")) {
+    throw new Error("Dreaming V2 Reflection has already ended.");
+  }
+  const reflection = run.attempts.find(attempt => attempt.operation === "reflection"
+    && attempt.outcome?.kind === "response_received" && attempt.outcome.validation?.kind === "accepted")?.outcome;
+  if (key.operation === "reconsideration"
+    && (reflection?.kind !== "response_received" || !input.acceptedReflection
+      || await sha256Text(input.acceptedReflection) !== reflection.validation?.acceptedSha256)) {
+    throw new Error("Dreaming V2 needs the complete accepted Reflection.");
+  }
+  const budget = resources.budgets.find(item => item.phasePath === dreamingV2PathId({
+    operation: key.operation, turn: key.turn, batch: key.operation === "review" ? review.batch : 0,
+  }) && item.slot === key.slot);
+  const maximum = dreamingV2Output(run.snapshot, key.operation, key.slot);
+  if (!budget?.verified || budget.requestedOutputTokens !== maximum || budget.settings.requested.maxOutputTokens !== maximum
+    || budget.requestBytes === undefined || budget.replayUnits === undefined) throw new Error("Unverified Dreaming V2 payload budget.");
+  const raw = key.slot === 1 && sameTurn && prior?.outcome?.kind === "response_received" ? prior.outcome.receipt.text : undefined;
+  const reason = key.slot === 1 && sameTurn && prior?.slot === 0 ? dreamingReplyFailure(prior.outcome) : undefined;
+  if ((key.slot === 1 && !reason) || (raw !== undefined && raw.length > budget.replayUnits)
+    || (input.diagnostic?.length ?? 0) > DREAMING_V2_DIAGNOSTIC_UNITS) {
+    throw new Error("Dreaming V2 cannot replay the complete previous response within the frozen budget.");
+  }
+  const messages = buildDreamingV2Messages(run.snapshot, key.operation, key.slot, {
+    review, acceptedReflection: input.acceptedReflection, previous: { raw, reason, diagnostic: input.diagnostic },
+  });
+  const measured = measureDreamingV2Messages(messages);
+  if (!measured.fitsTransport || measured.requestBytes > budget.requestBytes || measured.inputTokens > budget.inputTokens) {
+    throw new Error("Dreaming V2 payload exceeds the frozen input or transport budget.");
+  }
+
+  const current = await currentReviewRoute(repository, run);
+  if (stableJson(current.model.capabilities) !== stableJson(route.capabilities)) throw new Error("Dreaming V2 model capabilities changed.");
+  const { config, model, viewer } = current;
+  const capabilities = config.provider === "openrouter" ? { ...model.capabilities, maxOutputTokens: undefined } : model.capabilities;
+  const settings = resolveGenerationSettings(capabilities, budget.settings.requested, { provider: config.provider });
+  if (settings.effective.maxOutputTokens !== maximum || stableJson(settings.effective) !== stableJson(budget.settings.effective)
+    || (config.provider === "openrouter" && !budget.routing?.only?.length)) throw new Error("Dreaming V2 provider settings changed.");
+  const capacity = await preflightProviderCapacity({
+    config, model, settings, requestedOutputTokens: maximum, inputTokens: measured.inputTokens,
+    credentialScope: viewer.credentialFingerprint, endpointScope: viewer.normalizedBaseUrl ?? "",
+    ...(config.provider === "openrouter" ? { requireFreshDiscovery: true, existingRouting: budget.routing,
+      discover: id => discoverOpenRouterModelEndpoints(config, id) } : {}),
+  });
+  if (!capacity.verified) throw new Error("Dreaming V2 provider capacity is no longer verified.");
+  await assertCurrentV2Documents(repository, run);
+  if (stableJson(await currentReviewRoute(repository, run)) !== stableJson(current)) {
+    throw new Error("Dreaming V2 provider route changed during preflight.");
+  }
+  const contractSha256 = await sha256Text(stableJson({ snapshotSha256: run.snapshotSha256, key, messages, settings, routing: capacity.routing }));
+  await store.saveAttempts(scope, runId, lease, expectedRevision, [...run.attempts, {
+    operation: key.operation, turn: key.turn, slot: key.slot, ownerEpoch: lease.epoch, contractSha256, outcome: null,
+  }]);
+  return { messages, config, modelId: model.modelId, settings, routing: capacity.routing, timeout: budget.timeout, contractSha256 };
 }

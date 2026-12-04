@@ -21,6 +21,18 @@ export class BrowserDreamingV2Store implements DreamingV2Store {
     return (scope.language === "pl" || scope.language === "en") && this.scopeAvailable(scope);
   }
 
+  async listIds(scope: HypothesisScope) {
+    const matches: DreamingV2Run[] = [];
+    for (const [key, raw] of this.atomic.snapshot()) {
+      if (!key.startsWith(DREAMING_RUN_PREFIX)) continue;
+      const run = JSON.parse(raw) as DreamingV2Run;
+      if (run.snapshot.version === 2 && run.scope.profileId === scope.profileId
+        && run.scope.viewerId === scope.viewerId && run.snapshot.modelRoute === scope.modelRoute
+        && run.snapshot.language === scope.language) matches.push(run);
+    }
+    return matches.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)).map(run => run.id);
+  }
+
   async get(scope: HypothesisScope, id: string) {
     const run = await this.runs.getV2(scope, id);
     return run?.snapshot.modelRoute === scope.modelRoute && run.snapshot.language === scope.language ? run : null;
@@ -73,10 +85,36 @@ export class BrowserDreamingV2Store implements DreamingV2Store {
       if (!this.routeAvailable(run)) return false;
       const rows = await this.history(hypothesisScope(run));
       const { catalog } = await replayHypothesisHistory(rows);
-      const newGenerationAccess = run.ownerEpoch !== previous.ownerEpoch || run.attempts.length > previous.attempts.length;
+      const reserving = run.attempts.length > previous.attempts.length;
+      if (reserving && run.snapshot.preparation.resources.preparationProtocol === 1
+        && !await this.memoryMatches(run, this.atomic.storage)) return false;
+      const newGenerationAccess = run.ownerEpoch !== previous.ownerEpoch || reserving;
       return !newGenerationAccess || (!rows.some(row => row.runId === run.id)
         && catalog.revision === run.snapshot.hypotheses.revision && catalog.sha256 === run.snapshot.hypotheses.sha256);
     });
+  }
+
+  private async memoryMatches(run: DreamingV2Run, storage: Storage) {
+    const scope = hypothesisScope(run);
+    const guideRepository = new BrowserFieldGuideRepository({ storage });
+    const [pl, en, notes] = await Promise.all([
+      guideRepository.getExistingFieldGuideBundle(scope.viewerId, "pl"),
+      guideRepository.getExistingFieldGuideBundle(scope.viewerId, "en"),
+      new BrowserAiCenterRepository({ storage }).getExistingViewerNoteBundle(scope.viewerId),
+    ]);
+    const guide = run.snapshot.fieldGuideLanguage === "pl" ? pl : en;
+    const { memory } = run.snapshot.preparation;
+    return !((pl?.settings.activeVersionId ?? null) !== memory.guideBases.pl
+      || (en?.settings.activeVersionId ?? null) !== memory.guideBases.en
+      || (guide?.settings.capacityTokens ?? 2048) !== memory.fieldGuide.capacityTokens
+      || (notes?.settings.capacityTokens ?? 1024) !== memory.viewerNotes.capacityTokens
+      || (notes?.settings.activeVersionId ?? null) !== memory.viewerNotes.versionId
+      || (guide?.activeVersion && (guide.activeVersion.contentSha256 !== memory.fieldGuide.sha256
+        || guide.activeVersion.content !== memory.fieldGuide.content))
+      || (notes?.activeVersion && (notes.activeVersion.contentSha256 !== memory.viewerNotes.sha256
+        || notes.activeVersion.content !== memory.viewerNotes.content))
+      || (memory.guideHashes && ((pl?.activeVersion?.contentSha256 ?? null) !== memory.guideHashes.pl
+        || (en?.activeVersion?.contentSha256 ?? null) !== memory.guideHashes.en)));
   }
 
   async settle(run: DreamingV2Run, row: DreamingV2SettlementRow) {
@@ -91,25 +129,7 @@ export class BrowserDreamingV2Store implements DreamingV2Store {
       if (rows.some(existing => existing.runId === run.id)) return false;
       await replayHypothesisHistory([...rows, row]);
       return this.atomic.transaction(async storage => {
-        const guideRepository = new BrowserFieldGuideRepository({ storage });
-        const [pl, en, notes] = await Promise.all([
-          guideRepository.getExistingFieldGuideBundle(scope.viewerId, "pl"),
-          guideRepository.getExistingFieldGuideBundle(scope.viewerId, "en"),
-          new BrowserAiCenterRepository({ storage }).getExistingViewerNoteBundle(scope.viewerId),
-        ]);
-        const guide = run.snapshot.fieldGuideLanguage === "pl" ? pl : en;
-        const { memory } = run.snapshot.preparation;
-        if ((pl?.settings.activeVersionId ?? null) !== memory.guideBases.pl
-          || (en?.settings.activeVersionId ?? null) !== memory.guideBases.en
-          || (guide?.settings.capacityTokens ?? 2048) !== memory.fieldGuide.capacityTokens
-          || (notes?.settings.capacityTokens ?? 1024) !== memory.viewerNotes.capacityTokens
-          || (notes?.settings.activeVersionId ?? null) !== memory.viewerNotes.versionId
-          || (guide?.activeVersion && (guide.activeVersion.contentSha256 !== memory.fieldGuide.sha256
-            || guide.activeVersion.content !== memory.fieldGuide.content))
-          || (notes?.activeVersion && (notes.activeVersion.contentSha256 !== memory.viewerNotes.sha256
-            || notes.activeVersion.content !== memory.viewerNotes.content))
-          || (memory.guideHashes && ((pl?.activeVersion?.contentSha256 ?? null) !== memory.guideHashes.pl
-            || (en?.activeVersion?.contentSha256 ?? null) !== memory.guideHashes.en))) return false;
+        if (!await this.memoryMatches(run, storage)) return false;
         rows.push(row);
         const sha256 = await sha256Text(canonicalDreamingJson(rows));
         if (current.expiresAt <= Date.now() || !this.routeAvailable(current)

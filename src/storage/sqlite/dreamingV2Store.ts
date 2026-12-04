@@ -25,6 +25,14 @@ export class SqliteDreamingV2Store implements DreamingV2Store {
     return rows.length === 1 && (scope.language === "pl" || scope.language === "en");
   }
 
+  async listIds(scope: HypothesisScope) {
+    const rows = await this.io.select<{ id: string }[]>(
+      "SELECT id FROM dreaming_runs WHERE profile_id = $1 AND viewer_id = $2 AND json_extract(snapshot_json, '$.version') = 2 AND json_extract(snapshot_json, '$.modelRoute') = $3 AND json_extract(snapshot_json, '$.language') = $4 ORDER BY created_at DESC, id",
+      [scope.profileId, scope.viewerId, scope.modelRoute, scope.language],
+    );
+    return rows.map(row => row.id);
+  }
+
   async get(scope: HypothesisScope, id: string): Promise<DreamingV2Run | null> {
     const run = await this.runs.getV2(scope, id);
     return run?.snapshot.modelRoute === scope.modelRoute && run.snapshot.language === scope.language ? run : null;

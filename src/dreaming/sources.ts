@@ -10,7 +10,7 @@ export type DreamingSourceCount = 10 | 20 | 30;
 export type DreamingSourceExclusion = "incomplete" | "other_workflow" | "binding" | "missing_reveal" | "missing_review" | "inconsistent_review";
 
 export async function selectDreamingSources(
-  repository: AppRepository, viewer: AiIdentity, language: "pl" | "en", limit: DreamingSourceCount,
+  repository: AppRepository, viewer: AiIdentity, language: "pl" | "en", limit: DreamingSourceCount, strict = false,
 ) {
   const [workspaces, ...training] = await Promise.all([
     repository.listWorkspaces(viewer.profileId), repository.listTrainingRuns(), repository.listArchivedTrainingRuns(),
@@ -42,7 +42,8 @@ export async function selectDreamingSources(
       || (guide ?? notes) !== viewer.id || (notes ?? viewer.id) !== viewer.id
       || snapshot.modelRoute !== viewer.modelRoute || snapshot.modelId !== viewer.modelId
       || snapshot.provider !== viewer.provider || snapshot.providerConfigId !== viewer.providerConfigId
-      || snapshot.sessionLanguage !== language) { reject("binding"); continue; }
+      || snapshot.sessionLanguage !== language
+      || (strict && !owned.some(workspace => workspace.id === session.workspaceId))) { reject("binding"); continue; }
     if (!await repository.getReveal(session.id)) { reject("missing_reveal"); continue; }
     const events = await repository.listSessionEvents(session.id);
     if (events.some(event => event.eventType === "RV_USER_FINISHED")) { reject("incomplete"); continue; }
@@ -55,7 +56,7 @@ export async function selectDreamingSources(
     const isTraining = trainingSessions.has(session.id);
     const reviewCheckpoint = isTraining ? latestPostRevealReviewCheckpoints(events).viewer : null;
     const automatic = isTraining ? findCompletedAutomaticViewerReviewRecord(session.postRevealTranscript, language) : null;
-    if ((viewerTurns.length > 0 && (viewerTurns.length !== reviews.length
+    if (((strict || viewerTurns.length > 0) && (viewerTurns.length !== reviews.length
       || viewerTurns.some((turn, index) => turn.content !== reviews[index].content)))
       || (reviewCheckpoint && reviewCheckpoint.status !== "completed")
       || checkpoint?.postRevealReviewFailure

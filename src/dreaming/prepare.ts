@@ -63,7 +63,7 @@ function estimate(texts: string[]): number {
   return estimateProviderInputTokens(messages).estimatedInputTokens;
 }
 
-function splitSources(ids: string[], weights: number[], parts: number) {
+export function splitDreamingSources(ids: string[], weights: number[], parts: number) {
   const sums = [0];
   for (const weight of weights) sums.push(sums.at(-1)! + weight);
   let best: { batches: string[][]; largest: number } | undefined;
@@ -84,7 +84,7 @@ function splitSources(ids: string[], weights: number[], parts: number) {
   return best;
 }
 
-export async function prepareDreaming(input: DreamingPreparationInput) {
+export async function readDreamingPreparationInputs(input: DreamingPreparationInput, strictSources = false) {
   const { repository, profile, viewerId, language } = input;
   const scope = { profileId: profile.id, viewerId };
   const [identities, configs, models] = await Promise.all([
@@ -96,14 +96,13 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
   if (profile.archivedAt || !config || !model) throw new Error("The selected Dreaming Viewer is unavailable.");
   const viewer = await requireExistingViewerIdentity({ repository, profileId: profile.id, identityId: viewerId, providerConfig: config, model });
   const [selection, pl, en, notes, pinned, baselines] = await Promise.all([
-    selectDreamingSources(repository, viewer, language, input.requestedSessions),
+    selectDreamingSources(repository, viewer, language, input.requestedSessions, strictSources),
     repository.getExistingFieldGuideBundle(viewerId, "pl"),
     repository.getExistingFieldGuideBundle(viewerId, "en"),
     repository.getExistingViewerNoteBundle(viewerId),
     repository.dreaming.commonGuideLanguage(scope),
     repository.listFieldGuideLegacyBaselines(profile.id),
   ]);
-  const sourceHistory = await classifyDreamingSourceHistory(selection.sources, await repository.dreaming.list(scope));
   for (const version of [pl?.activeVersion, en?.activeVersion]) {
     if (version && await sha256Text(version.content) !== version.contentSha256) {
       throw new Error("Dreaming Field Guide content hash mismatch.");
@@ -116,6 +115,23 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
     document(notes?.activeVersion, notes?.settings.capacityTokens ?? 1024),
   ]);
   const lexicon = fieldPerceptionLexicon(language);
+  const memory = {
+    fieldGuide, viewerNotes,
+    guideBases: { pl: pl?.settings.activeVersionId ?? null, en: en?.settings.activeVersionId ?? null },
+    guideHashes: { pl: pl?.activeVersion?.contentSha256 ?? null, en: en?.activeVersion?.contentSha256 ?? null },
+  };
+  const unresolvedLegacyGuide = !guide?.activeVersion && !profile.cleanStart
+    && baselines.some(item => item.resolutionStatus === "unresolved" && !isExactLegacyFactoryViewerEditable(item.originalContent));
+  return { scope, viewer, config, model, selection, choice, guides: { pl: pl?.activeVersion, en: en?.activeVersion },
+    memory, lexicon, unresolvedLegacyGuide };
+}
+
+export async function prepareDreaming(input: DreamingPreparationInput) {
+  const { repository, profile, language } = input;
+  const { scope, viewer, config, model, selection, choice, guides, memory, lexicon, unresolvedLegacyGuide }
+    = await readDreamingPreparationInputs(input);
+  const { fieldGuide, viewerNotes } = memory;
+  const sourceHistory = await classifyDreamingSourceHistory(selection.sources, await repository.dreaming.list(scope));
   const controllerInstruction = instruction(language, selection.selected, input.lexiconMode);
   const baselineTokens = estimate([controllerInstruction, fieldGuide.content, viewerNotes.content, lexicon.content]) + CONTROLLER_RESERVE_TOKENS;
   const sourceTokens = selection.selected.map(id => estimate([JSON.stringify(
@@ -156,16 +172,11 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
   // With multiple batches, reserve one of the four turns for synthesis.
   for (let count = 2; count < DREAMING_MAX_REVIEW_TURNS && selection.selected.length >= count
     && budgets.filter(budget => budget.operation !== "review").every(fits) && !budgets.every(fits); count++) {
-    const split = splitSources(selection.selected, sourceTokens, count);
+    const split = splitDreamingSources(selection.selected, sourceTokens, count);
     if (!split) continue;
     const candidateBudgets = await pathBudgets(split.largest);
     if (candidateBudgets.every(fits)) { batches = split.batches; budgets = candidateBudgets; }
   }
-  const memory = {
-    fieldGuide, viewerNotes,
-    guideBases: { pl: pl?.settings.activeVersionId ?? null, en: en?.settings.activeVersionId ?? null },
-    guideHashes: { pl: pl?.activeVersion?.contentSha256 ?? null, en: en?.activeVersion?.contentSha256 ?? null },
-  };
   const renderedContract = [
     controllerInstruction,
     JSON.stringify({
@@ -203,12 +214,12 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
   const blockers: ("sources" | "guide_choice" | "legacy_guide" | "capacity" | "snapshot_size")[] = [];
   if (!selection.selected.length) blockers.push("sources");
   if (choice.needsChoice) blockers.push("guide_choice");
-  if (!guide?.activeVersion && !profile.cleanStart && baselines.some(item => item.resolutionStatus === "unresolved" && !isExactLegacyFactoryViewerEditable(item.originalContent))) blockers.push("legacy_guide");
+  if (unresolvedLegacyGuide) blockers.push("legacy_guide");
   if (!budgets.every(fits)) blockers.push("capacity");
   if (selection.selected.length) {
     try { assertDreamingSnapshot(snapshot); } catch { blockers.push("snapshot_size"); }
   }
-  return { scope, selection, choice, guides: { pl: pl?.activeVersion, en: en?.activeVersion }, snapshot, preparation, blockers };
+  return { scope, selection, choice, guides, snapshot, preparation, blockers };
 }
 
 export async function startPreparedDreaming(input: DreamingPreparationInput, preview: Awaited<ReturnType<typeof prepareDreaming>>) {

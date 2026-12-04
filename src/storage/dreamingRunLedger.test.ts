@@ -963,6 +963,31 @@ async function stageV2(runs: DreamingV2Repository, id: string, revisions: Hypoth
 }
 
 describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dreaming V2 storage", (_name, setup) => {
+  it("fences a prepared V2 reservation after the Notes capacity changes", async () => {
+    const fixture = setup();
+    const runs = fixture.open();
+    const frozen = await v2Snapshot();
+    frozen.preparation.resources.preparationProtocol = 1;
+    const reserve = async (id: string) => {
+      const current = (await runs.get(v2Scope, id))!;
+      return runs.saveAttempts(v2Scope, id, { owner: current.owner!, epoch: current.ownerEpoch }, current.revision,
+        [{ operation: "review", turn: 0, slot: 0, ownerEpoch: current.ownerEpoch, contractSha256, outcome: null }]);
+    };
+    for (const id of ["unchanged", "changed"]) {
+      await runs.create(v2Scope, id, frozen);
+      await runs.claim(v2Scope, id, "test-owner");
+    }
+    await reserve("unchanged");
+    if ("source" in fixture) {
+      fixture.source.exec("INSERT INTO ai_note_settings (ai_identity_id, capacity_tokens, updated_at) VALUES ('v', 2048, 't')");
+    } else {
+      fixture.storage.setItem("rvh.dev.ai_identities", JSON.stringify([{ id: "v", profileId: "p", role: "viewer" }]));
+      fixture.storage.setItem("rvh.dev.ai_note_settings", JSON.stringify([{ aiIdentityId: "v", capacityTokens: 2048 }]));
+    }
+    await expect(reserve("changed")).rejects.toThrow();
+    expect((await fixture.open().get(v2Scope, "changed"))?.attempts).toEqual([]);
+  });
+
   it("reopens receipts, publishes a catalog once and rejects a competing stale catalog", async () => {
     const { open } = setup();
     const runs = open();

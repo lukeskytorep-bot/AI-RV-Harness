@@ -60,6 +60,14 @@ export interface HypothesisSettlement {
   evidence: HypothesisEvidence[];
 }
 
+export interface DreamingV2PathBudget extends Omit<DreamingPathBudget, "operation"> {
+  operation: DreamingV2Operation;
+  phasePath?: string;
+  requestBytes?: number;
+  replayUnits?: number;
+  refusal?: "capacity" | "transport";
+}
+
 export interface DreamingV2Snapshot extends Omit<DreamingSnapshot, "version" | "preparation"> {
   version: 2;
   preparation: Omit<DreamingPreparation, "version" | "resources"> & {
@@ -68,7 +76,8 @@ export interface DreamingV2Snapshot extends Omit<DreamingSnapshot, "version" | "
     reconsiderationProtocol: 2;
     resources: Omit<DreamingPreparation["resources"], "reviewProtocol" | "budgets"> & {
       reviewProtocol: 1;
-      budgets: Array<Omit<DreamingPathBudget, "operation"> & { operation: DreamingV2Operation }>;
+      preparationProtocol?: 1;
+      budgets: DreamingV2PathBudget[];
     };
   };
   hypotheses: HypothesisCatalog;

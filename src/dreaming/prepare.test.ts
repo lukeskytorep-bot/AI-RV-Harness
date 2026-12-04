@@ -21,6 +21,11 @@ import { executeDreamingReview } from "./reviewExecution";
 import { executeDreamingMemory } from "./memoryExecution";
 import { dreamingExport } from "../exports/dreaming";
 
+import { prepareDreamingV2, startPreparedDreamingV2 } from "./prepareV2";
+import { reservePreparedDreamingV2Attempt } from "./attemptExecution";
+import { buildDreamingV2Messages, dreamingV2Paths, forecastDreamingV2Messages } from "./v2Messages";
+import { canonicalDreamingJson, makeHypothesisCatalog, type DreamingV2Run } from "./v2StorageContract";
+
 vi.mock("../providers/native", async importOriginal => ({
   ...await importOriginal<typeof import("../providers/native")>(),
   discoverOpenRouterModelEndpoints: vi.fn(),
@@ -63,6 +68,7 @@ function fixtures(provider: ProviderConfig["provider"] = "openai") {
     ]);
   };
   const store = {
+    listProfiles: async () => [profile],
     listAiIdentities: async () => [identity],
     listProviderConfigs: async () => [config],
     listProviderModels: async () => [model],
@@ -364,4 +370,139 @@ describe("DREAM-6 transport acceptance matrix", () => {
         estimatedInput: measured.reduce((sum, item) => sum + item.input, 0), steps: measured, elapsedMs: Math.round(performance.now() - started) }));
     }
   }, 15_000);
+});
+
+describe("D2-2 Dreaming V2 preparation", () => {
+  function v2Fixture(language: "pl" | "en", requestedSessions: 10 | 20 | 30, lexiconMode: "full" | "concepts") {
+    const fixture = fixtures();
+    fixture.model.capabilities.contextTokens = 512_000;
+    const history = vi.fn(async () => ({ catalog: await makeHypothesisCatalog(0, [], []) }));
+    const create = vi.fn();
+    const get = vi.fn();
+    const saveAttempts = vi.fn();
+    const repository = { ...fixture.store, dreamingV2: { history, list: async () => [], create, get, saveAttempts } } as unknown as AppRepository;
+    const input = { ...fixture.input, language, requestedSessions, lexiconMode, repository };
+    for (let index = 0; index < requestedSessions; index++) fixture.addSession(`s${index}`, "2026-11-25", language);
+    return { ...fixture, input, history, createV2: create, get, saveAttempts };
+  }
+
+  it.each((["pl", "en"] as const).flatMap(language =>
+    ([10, 20, 30] as const).flatMap(requestedSessions =>
+      (["full", "concepts"] as const).map(lexiconMode => ({ language, requestedSessions, lexiconMode }))),
+  ))("freezes $language $requestedSessions $lexiconMode measured slots", async options => {
+    const { input, createV2 } = v2Fixture(options.language, options.requestedSessions, options.lexiconMode);
+    const preview = await prepareDreamingV2(input);
+    expect(preview.blockers).toEqual([]);
+    expect(preview.snapshot.sources).toHaveLength(options.requestedSessions);
+    expect(preview.snapshotSha256).toBe(await sha256Text(canonicalDreamingJson(preview.snapshot)));
+    expect(JSON.stringify(preview.snapshot)).not.toMatch(/blind only|monitor only/);
+    const budgets = preview.snapshot.preparation.resources.budgets;
+    const paths = dreamingV2Paths(preview.snapshot);
+    expect(budgets).toHaveLength(paths.length * 2);
+    expect(paths.filter(path => path.operation === "review")).toHaveLength(options.lexiconMode === "full" ? 1 : 4);
+    expect(budgets.every(row => row.verified)).toBe(true);
+    expect(budgets.filter(row => row.slot === 1).every(row => row.replayUnits! >= 32768 * 8)).toBe(true);
+    expect(createV2).not.toHaveBeenCalled();
+    await startPreparedDreamingV2(input, preview);
+    expect(createV2).toHaveBeenCalledExactlyOnceWith(preview.scope, expect.any(String), preview.snapshot, { en: null, pl: null });
+    expect(providerChatAttempt).not.toHaveBeenCalled();
+  });
+
+  it("reports inadequate capacity without dropping any eligible evidence", async () => {
+    const { input, model, createV2 } = v2Fixture("pl", 30, "concepts");
+    model.capabilities.contextTokens = 64_000;
+    const preview = await prepareDreamingV2(input);
+    expect(preview.blockers).toContain("capacity");
+    expect(preview.snapshot.sources).toHaveLength(30);
+    expect(preview.snapshot.preparation.resources.budgets).toContainEqual(expect.objectContaining({
+      operation: "reconsideration", slot: 1, verified: false, refusal: "capacity",
+    }));
+    await expect(startPreparedDreamingV2(input, preview)).rejects.toThrow();
+    expect(createV2).not.toHaveBeenCalled();
+  });
+
+  it("requires an exact post-Reveal transcript and the full source window", async () => {
+    const { input, sessions } = v2Fixture("en", 10, "full");
+    sessions[0].postRevealTranscript = "";
+    const preview = await prepareDreamingV2(input);
+    expect(preview.blockers).toContain("sources");
+    expect(preview.selection.excluded).toContainEqual({ sessionId: "s0", reason: "inconsistent_review" });
+  });
+
+  it("requires a fresh Dry Run when the hypothesis catalog changes", async () => {
+    const { input, history, createV2 } = v2Fixture("pl", 10, "full");
+    const approved = await prepareDreamingV2(input);
+    history.mockResolvedValue({ catalog: await makeHypothesisCatalog(1, [], []) });
+    await expect(startPreparedDreamingV2(input, approved)).rejects.toThrow();
+    expect(createV2).not.toHaveBeenCalled();
+  });
+
+  it("measures both slots for two Review batches, the additional READ turn and synthesis", async () => {
+    const { input } = v2Fixture("en", 10, "concepts");
+    const { snapshot, selection } = await prepareDreamingV2(input);
+    snapshot.preparation.resources.sourceBatches = [selection.selected.slice(0, 5), selection.selected.slice(5)];
+    const paths = dreamingV2Paths(snapshot).filter(path => path.operation === "review");
+    expect(paths.map(({ turn, batch }) => [turn, batch])).toEqual([[0, 0], [1, 0], [1, 1], [2, 1], [2, 2], [3, 2]]);
+    for (const path of paths) {
+      expect(forecastDreamingV2Messages(snapshot, path, 1).requestBytes)
+        .toBeGreaterThan(forecastDreamingV2Messages(snapshot, path, 0).requestBytes);
+    }
+    const synthesis = forecastDreamingV2Messages(snapshot, paths.at(-1)!, 0);
+    const payload = JSON.parse(synthesis.messages[1].content.split("INPUT DATA (JSON):\n")[1]);
+    expect(payload).toMatchObject({ synthesis: true, batchResults: [expect.any(Object), expect.any(Object)], readResults: [expect.any(Object)] });
+  });
+
+  it("passes the exact accepted inputs to their stages and keeps hypotheses out of Review", async () => {
+    const { input } = v2Fixture("en", 10, "full");
+    const { snapshot, selection } = await prepareDreamingV2(input);
+    snapshot.hypotheses = await makeHypothesisCatalog(1, [{
+      id: "h1", title: "Test", statement: "Observation", scopeOfClaim: "This profile", nextCheck: "A new source",
+      reason: "Initial observation", revision: 1, lifecycle: "open", assessment: "new",
+    }], []);
+    const data = {
+      review: { state: "done", turn: 0, batch: 0, slot: 0, reads: [], summaries: [], suppliedSessions: new Set<string>(),
+        result: { summary: "review", sourceIds: selection.selected } } as const,
+      acceptedReflection: '{"summary":"reflection"}', acceptedPlan: '{"summary":"plan"}', settledGuide: "Field Guide\r\n",
+    };
+    const review = { ...data.review, reads: [], summaries: [] };
+    const build = (operation: "review" | "reflection" | "reconsideration" | "viewer_notes") =>
+      buildDreamingV2Messages(snapshot, operation, 0, { ...data, review });
+    expect(JSON.parse(build("review")[1].content.split("INPUT DATA (JSON):\n")[1])).not.toHaveProperty("hypotheses");
+    expect(JSON.parse(build("reflection")[2].content.split("JSON DATA:\n")[1])).toHaveProperty("hypotheses", snapshot.hypotheses);
+    expect(build("reconsideration").at(-1)?.content).toBe(`Accepted Reflection:\n${data.acceptedReflection}`);
+    expect(build("viewer_notes").at(-2)?.content).toBe(`Approved plan:\n${data.acceptedPlan}`);
+    expect(build("viewer_notes").at(-1)?.content).toBe(`Settled Field Guide:\n${data.settledGuide}`);
+  });
+
+  it("replays the complete rejected receipt and consumes no slot for an oversized receipt or route change", async () => {
+    const { input, model, get, saveAttempts } = v2Fixture("en", 10, "full");
+    const preview = await prepareDreamingV2(input);
+    const previous = 'BEGIN\n' + '"Żółć 🧪\n'.repeat(2_000) + '\nEND';
+    const contractSha256 = "a".repeat(64);
+    const receipt = { text: previous, rawSha256: await sha256Text(previous), contractSha256 };
+    const run: DreamingV2Run = {
+      id: "run", scope: preview.scope, snapshot: preview.snapshot, snapshotSha256: preview.snapshotSha256!,
+      createdAt: "t", revision: 5, ownerEpoch: 1, owner: "owner", expiresAt: Date.now() + 30_000, phase: "running",
+      attempts: [{
+        operation: "review", turn: 0, slot: 0, ownerEpoch: 1, contractSha256,
+        outcome: { kind: "response_received", receipt, validation: { kind: "rejected", reason: "invalid_json" } },
+      }],
+    };
+    get.mockResolvedValue(run);
+    const request = { repository: input.repository, scope: preview.scope, runId: run.id, expectedRevision: 5,
+      lease: { owner: "owner", epoch: 1 }, key: { operation: "review", turn: 0, slot: 1 } } as const;
+    const prepared = await reservePreparedDreamingV2Attempt({ ...request, diagnostic: "JSON could not be decoded at root." });
+    expect(prepared.messages.at(-1)?.content).toBe(`Full previous answer:\n${previous}`);
+    expect(saveAttempts).toHaveBeenCalledTimes(1);
+    saveAttempts.mockClear();
+    receipt.text = "X".repeat(300_000);
+    receipt.rawSha256 = await sha256Text(receipt.text);
+    await expect(reservePreparedDreamingV2Attempt(request)).rejects.toThrow("complete previous response");
+    receipt.text = previous;
+    receipt.rawSha256 = await sha256Text(previous);
+    model.capabilities.contextTokens = 64_000;
+    await expect(reservePreparedDreamingV2Attempt(request)).rejects.toThrow("capabilities changed");
+    expect(saveAttempts).not.toHaveBeenCalled();
+    expect(providerChatAttempt).not.toHaveBeenCalled();
+  });
 });

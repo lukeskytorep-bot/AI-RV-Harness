@@ -4,6 +4,10 @@ import { DREAMING_LEXICON_INDEX_VERSION, indexDreamingLexicon, MAX_READ_IDS, MAX
 import { DREAMING_MAX_REVIEW_TURNS, mayRetryDreamingAttempt, type DreamingAttempt, type DreamingRun } from "./run";
 import { decodeDreamingJson, dreamingJsonInstruction, dreamingReplyFailure, dreamingRetryInstruction, type DreamingReplyFailure } from "./responseJson";
 
+import type { DreamingV2Attempt, DreamingV2Run } from "./v2StorageContract";
+
+export type DreamingReviewRun = DreamingRun | DreamingV2Run;
+
 export interface DreamingReviewResult {
   summary: string;
   sourceIds: string[];
@@ -22,11 +26,11 @@ export interface DreamingReviewProgress {
   result?: DreamingReviewResult;
   reads: Array<{ turn: number; results: LexiconRead[]; noProgress: boolean }>;
   suppliedSessions: Set<string>;
-  unvalidated?: DreamingAttempt;
+  unvalidated?: DreamingAttempt | DreamingV2Attempt;
   failureReason?: DreamingReplyFailure | "turn_limit";
 }
 
-export function assertDreamingReviewPlan(run: DreamingRun) {
+export function assertDreamingReviewPlan(run: Pick<DreamingReviewRun, "snapshot">) {
   const preparation = run.snapshot.preparation;
   const resources = preparation?.resources;
   const selectedIds = new Set(run.snapshot.sources.map(source => source.sessionId));
@@ -34,7 +38,7 @@ export function assertDreamingReviewPlan(run: DreamingRun) {
   const assigned = batches?.flat() ?? [];
   if (!preparation || resources?.reviewProtocol !== 1 || resources.lexiconIndexVersion !== DREAMING_LEXICON_INDEX_VERSION
     || resources.fullSessionRead !== false || resources.maxReviewTurns !== DREAMING_MAX_REVIEW_TURNS
-    || resources.maxDispatches !== (DREAMING_MAX_REVIEW_TURNS + 2) * 2 || resources.slotsPerOperation !== 2
+    || resources.maxDispatches !== (DREAMING_MAX_REVIEW_TURNS + (run.snapshot.version === 2 ? 4 : 2)) * 2 || resources.slotsPerOperation !== 2
     || resources.maxReviewResultTokens !== 2048 || !Number.isFinite(resources.timeoutMs)
     || !batches?.length || batches.length >= DREAMING_MAX_REVIEW_TURNS || batches.some(batch => !batch.length)
     || assigned.length !== selectedIds.size || new Set(assigned).size !== selectedIds.size
@@ -67,7 +71,7 @@ export function parseDreamingReviewReply(text: string, context: ReturnType<typeo
   throw new Error("Dreaming review reply violates its action or source contract.");
 }
 
-export function nextDreamingReviewTurn(run: DreamingRun, progress: Pick<DreamingReviewProgress, "batch" | "turn">) {
+export function nextDreamingReviewTurn(run: Pick<DreamingReviewRun, "snapshot" | "attempts">, progress: Pick<DreamingReviewProgress, "batch" | "turn">) {
   const preparation = assertDreamingReviewPlan(run);
   const { sourceBatches, maxReviewTurns, maxReviewResultTokens } = preparation.resources;
   const synthesis = sourceBatches.length > 1 && progress.batch === sourceBatches.length;
@@ -81,7 +85,7 @@ export function nextDreamingReviewTurn(run: DreamingRun, progress: Pick<Dreaming
 }
 
 /** Rebuild the review checkpoint from immutable, accepted receipts, including after a restart. */
-export function dreamingReviewProgress(run: DreamingRun): DreamingReviewProgress {
+export function dreamingReviewProgress(run: DreamingReviewRun): DreamingReviewProgress {
   const preparation = assertDreamingReviewPlan(run);
   const index = preparation.lexicon.mode === "concepts" ? indexDreamingLexicon(preparation.lexicon, run.snapshot.language) : [];
   const known = new Set<string>();
@@ -138,7 +142,7 @@ export function dreamingReviewProgress(run: DreamingRun): DreamingReviewProgress
   return progress;
 }
 
-export function buildDreamingReviewMessages(run: DreamingRun, progress: DreamingReviewProgress): ProviderMessage[] {
+export function buildDreamingReviewMessages(run: Pick<DreamingReviewRun, "snapshot" | "attempts">, progress: DreamingReviewProgress): ProviderMessage[] {
   const preparation = assertDreamingReviewPlan(run);
   const turn = nextDreamingReviewTurn(run, progress);
   const pl = run.snapshot.language === "pl";
@@ -155,7 +159,7 @@ export function buildDreamingReviewMessages(run: DreamingRun, progress: Dreaming
     preparation.resources.controllerInstruction,
     pl ? "Uwzględnij wszystkie przypisane ID sesji. Zapisz krótki wniosek roboczy." : "Cover every assigned session ID. Write a concise working result.",
     action, '{"version":1,"action":"DONE","summary":"...","sourceIds":["session-id"]}',
-    progress.slot === 1 ? dreamingRetryInstruction(pl, dreamingReplyFailure(run.attempts.at(-1)?.outcome)) : "",
+    progress.slot === 1 && run.snapshot.version === 1 ? dreamingRetryInstruction(pl, dreamingReplyFailure(run.attempts.at(-1)?.outcome)) : "",
   ].filter(Boolean).join("\n\n");
   const history = preparation.resources.sourceHistory ?? {};
   const data = {

@@ -1,10 +1,10 @@
 import { sha256Text } from "../application/sha256";
 import type { DreamingSourceHistory } from "./preparationContract";
-import { dreamingReviewProgress } from "./review";
-import type { DreamingRun, DreamingSource } from "./run";
+import { dreamingReviewProgress, type DreamingReviewRun } from "./review";
+import type { DreamingSource } from "./run";
 
 /** Classify against the most recent prior delivery of the same stable source. */
-export async function classifyDreamingSourceHistory(sources: DreamingSource[], history: DreamingRun[]) {
+export async function classifyDreamingSourceHistory(sources: DreamingSource[], history: DreamingReviewRun[]) {
   const prior = new Map<string, string>();
   const key = (source: DreamingSource) => JSON.stringify([source.sessionId, source.eventId]);
   for (const run of [...history].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))) {
