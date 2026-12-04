@@ -1,3 +1,5 @@
+import { DreamingV2Repository } from "./dreamingV2";
+import { SqliteDreamingV2Store } from "./sqlite/dreamingV2Store";
 import { SqliteDreamingMemoryStore } from "./sqlite/dreamingMemoryStore";
 import { SqliteDreamingRunStore } from "./sqlite/dreamingRunStore";
 import { DreamingRuns } from "./dreamingRuns";
@@ -37,6 +39,11 @@ export class SqliteRepository implements AppRepository {
   get dreaming() {
     const io = { select: selectDatabaseReadonly, write: (query: string, values: unknown[]) => this.executeWrite(query, values) };
     return new DreamingRuns(new SqliteDreamingRunStore(io), Date.now, new SqliteDreamingMemoryStore(io));
+  }
+
+  get dreamingV2() {
+    const io = { select: selectDatabaseReadonly, write: (query: string, values: unknown[]) => this.executeWrite(query, values) };
+    return new DreamingV2Repository(new SqliteDreamingV2Store(io));
   }
 
   get nativeConnections() { return new SqliteNativeConnectionsRepository({select:(q,v)=>selectDatabaseReadonly(q,v??[]),executeTransaction:s=>this.executeTransaction(s)}); }

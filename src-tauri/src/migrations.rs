@@ -228,6 +228,11 @@ pub(crate) const MIGRATION_SPECS: &[MigrationSpec] = &[
         description: "dreaming_preparation",
         sql: include_str!("../migrations/044_dreaming_preparation.sql"),
     },
+    MigrationSpec {
+        version: 45,
+        description: "dreaming_v2_storage",
+        sql: include_str!("../migrations/045_dreaming_v2_storage.sql"),
+    },
 ];
 
 pub(crate) const CURRENT_MIGRATION_VERSION: i64 =
@@ -250,13 +255,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_is_contiguous_and_current_version_is_044() {
+    fn registry_is_contiguous_and_current_version_is_045() {
         let versions = MIGRATION_SPECS
             .iter()
             .map(|migration| migration.version)
             .collect::<Vec<_>>();
-        assert_eq!(versions, (1_i64..=44).collect::<Vec<_>>());
-        assert_eq!(CURRENT_MIGRATION_VERSION, 44);
+        assert_eq!(versions, (1_i64..=45).collect::<Vec<_>>());
+        assert_eq!(CURRENT_MIGRATION_VERSION, 45);
         assert_eq!(registered_migrations().len(), MIGRATION_SPECS.len());
     }
 }

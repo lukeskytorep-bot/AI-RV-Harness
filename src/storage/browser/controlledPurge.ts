@@ -1,3 +1,5 @@
+import { dreamingHypothesisKey } from "./dreamingHypothesisKeys";
+import { hypothesisScope, type DreamingV2Run } from "../../dreaming/v2StorageContract";
 import { DREAMING_GUIDE_PREFIX, DREAMING_RUN_PREFIX } from "./dreamingRunStore";
 import type { DreamingRun } from "../../dreaming/run";
 import type { AiIdentity, ViewerNoteActivationEvent, ViewerNoteReflectionRun, ViewerNoteSettings, ViewerNoteVersion } from "../../aiCenter/types";
@@ -409,15 +411,27 @@ export function purgeBrowserPermanentDelete(storage: StorageLike, kind: PurgeEnt
   ]);
   const evaluationKeys=Object.keys(storage).filter(key=>[...scope.researchIds].some(id=>key.startsWith(`rvh.research.evaluation.v1:${id}:`)));
   const dreamingKeys = [...scope.aiIdentityIds].map(id => DREAMING_GUIDE_PREFIX + id);
+  const affectedV2 = new Set<string>();
+  const v2Runs: Array<{ key: string; catalogKey: string }> = [];
   for (let index = 0; index < (storage.length ?? 0); index++) {
     const key = storage.key?.(index);
     if (!key?.startsWith(DREAMING_RUN_PREFIX)) continue;
     const raw = storage.getItem(key);
     if (raw === null) continue;
     // Refuse rather than leave an unreadable copy of a purged session's text.
-    const run = JSON.parse(raw) as DreamingRun;
-    if (scope.profileIds.has(run.scope.profileId)
-      || run.snapshot.sources.some(source => scope.sessionIds.has(source.sessionId))) dreamingKeys.push(key);
+    const run = JSON.parse(raw) as DreamingRun | DreamingV2Run;
+    const affected = scope.profileIds.has(run.scope.profileId) || scope.aiIdentityIds.has(run.scope.viewerId)
+      || run.snapshot.sources.some(source => scope.sessionIds.has(source.sessionId));
+    if (run.snapshot.version === 2) {
+      const catalogKey = dreamingHypothesisKey(hypothesisScope(run as DreamingV2Run));
+      v2Runs.push({ key, catalogKey });
+      if (affected) affectedV2.add(catalogKey);
+    }
+    if (affected) dreamingKeys.push(key);
   }
+  for (const { key, catalogKey } of v2Runs) {
+    if (affectedV2.has(catalogKey) && !dreamingKeys.includes(key)) dreamingKeys.push(key);
+  }
+  dreamingKeys.push(...affectedV2);
   atomicWrite(storage, changes, [...providerStateResetArtifacts, ...evaluationKeys, ...dreamingKeys]);
 }

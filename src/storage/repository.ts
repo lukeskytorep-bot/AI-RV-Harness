@@ -18,6 +18,7 @@ import type { TelepathicSeriesState } from "../telepathicExchange/types";
 
 
 export interface AppRepository extends WorkspaceSourcesRepository, CustomProtocolsRepository {
+  readonly dreamingV2: import("./dreamingV2").DreamingV2Repository;
   readonly dreaming: import("./dreamingRuns").DreamingRuns;
   readonly nativeConnections: import("./contracts/nativeConnectionsRepository").NativeConnectionsRepository;
   listResearchEvaluations(projectId: string): Promise<import("../research/evaluationTypes").ResearchEvaluation[]>;

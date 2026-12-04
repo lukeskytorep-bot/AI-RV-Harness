@@ -1,3 +1,6 @@
+import { BrowserDreamingV2Store } from "./browser/dreamingV2Store";
+import { DreamingV2Repository } from "./dreamingV2";
+import type { DreamingV2Run, HypothesisScope } from "../dreaming/v2StorageContract";
 import { AtomicDreamingMemoryStorage } from "./browser/dreamingMemoryStorage";
 import { BrowserDreamingMemoryStore } from "./browser/dreamingMemoryStore";
 import { BrowserDreamingRunStore, withBrowserDreamingWrites } from "./browser/dreamingRunStore";
@@ -48,14 +51,31 @@ function write<T>(key: string, value: T): void {
 
 export class BrowserRepository implements AppRepository {
   get dreaming() {
-    const canExecute = (run: DreamingRun) => this.canExecuteDreaming(run);
+    const canExecute = (run: DreamingRun | DreamingV2Run) => this.canExecuteDreaming(run);
     const runs = new BrowserDreamingRunStore(
       this.atomicMemory.storage, run => this.checkDreamingSources(run), globalThis.navigator?.locks, canExecute, this.atomicMemory,
     );
     return new DreamingRuns(runs, Date.now, new BrowserDreamingMemoryStore(this.atomicMemory, runs, canExecute));
   }
 
-  private canExecuteDreaming(run: DreamingRun): boolean {
+  get dreamingV2() {
+    const canExecute = (run: DreamingRun | DreamingV2Run) => this.canExecuteDreaming(run);
+    const runs = new BrowserDreamingRunStore(
+      this.atomicMemory.storage, run => this.checkDreamingSources(run), globalThis.navigator?.locks, canExecute, this.atomicMemory,
+    );
+    return new DreamingV2Repository(new BrowserDreamingV2Store(this.atomicMemory, runs,
+      scope => this.hasDreamingViewer(scope), canExecute));
+  }
+
+  private hasDreamingViewer({ profileId, viewerId, modelRoute }: HypothesisScope): boolean {
+    const profiles = read<Profile[]>(PROFILES_KEY, []);
+    const identities = read<Awaited<ReturnType<AppRepository["listAiIdentities"]>>>("rvh.dev.ai_identities", []);
+    return profiles.some(profile => profile.id === profileId && !profile.archivedAt)
+      && identities.some(identity => identity.id === viewerId && identity.profileId === profileId
+        && identity.role === "viewer" && identity.modelRoute === modelRoute && identity.routeStatus === "available");
+  }
+
+  private canExecuteDreaming(run: DreamingRun | DreamingV2Run): boolean {
     const { profileId, viewerId } = run.scope;
     const profiles = read<Profile[]>(PROFILES_KEY, []);
     const identities = read<Awaited<ReturnType<AppRepository["listAiIdentities"]>>>("rvh.dev.ai_identities", []);
@@ -69,7 +89,7 @@ export class BrowserRepository implements AppRepository {
           && route.normalizedBaseUrl === (identity.normalizedBaseUrl ?? null))));
   }
 
-  private async checkDreamingSources(run: DreamingRun): Promise<boolean> {
+  private async checkDreamingSources(run: DreamingRun | DreamingV2Run): Promise<boolean> {
     const { profileId, viewerId } = run.scope;
     const sources = new Map<string, DreamingRun["snapshot"]["sources"]>();
     for (const source of run.snapshot.sources) {

@@ -138,7 +138,7 @@ export function assertDreamingAttemptKey(key: DreamingAttemptKey) {
   }
 }
 
-export function sameDreamingTurn(left: DreamingAttemptKey, right: DreamingAttemptKey): boolean {
+export function sameDreamingTurn(left: { operation: string; turn: number }, right: { operation: string; turn: number }): boolean {
   return left.operation === right.operation && left.turn === right.turn;
 }
 
@@ -183,7 +183,9 @@ export function assertDreamingOutcome(outcome: DreamingAttemptOutcome | null): v
   throw new Error("Invalid Dreaming attempt outcome.");
 }
 
-export function assertDreamingAttemptTransition(previous: DreamingAttempt[], next: DreamingAttempt[]): void {
+type DreamingStoredAttempt = Omit<DreamingAttempt, "operation"> & { operation: string };
+
+export function assertDreamingAttemptTransition(previous: DreamingStoredAttempt[], next: DreamingStoredAttempt[]): void {
   if (next.length < previous.length || next.length > previous.length + 1
     || (next.length > previous.length && next.at(-1)?.outcome !== null)) {
     throw new Error("Dreaming reservations are append-only.");

@@ -1,3 +1,4 @@
+import { dreamingHypothesisKey } from "./browser/dreamingHypothesisKeys";
 import { describe, expect, it } from "vitest";
 import { previewBrowserPermanentDelete, purgeBrowserPermanentDelete } from "./browser/controlledPurge";
 import { DREAMING_RUN_PREFIX } from "./browser/dreamingRunStore";
@@ -39,6 +40,19 @@ describe("Browser controlled purge", () => {
     set(storage, purgedDream, { scope: { profileId: "p1" }, snapshot: { sources: [{ sessionId: "s1" }] } });
     set(storage, retainedDream, { scope: { profileId: "p2" }, snapshot: { sources: [{ sessionId: "s2" }] } });
 
+    const hypothesisScope = { profileId: "p2", viewerId: "ai2", modelRoute: "provider:m", language: "pl" } as const;
+    const runScope = { profileId: hypothesisScope.profileId, viewerId: hypothesisScope.viewerId };
+    const catalogKey = dreamingHypothesisKey(hypothesisScope);
+    const foreignCatalogKey = dreamingHypothesisKey({ ...hypothesisScope, language: "en" });
+    set(storage, catalogKey, { rows: [] });
+    set(storage, foreignCatalogKey, { rows: [] });
+    const directV2 = `${DREAMING_RUN_PREFIX}direct-v2`;
+    const derivedV2 = `${DREAMING_RUN_PREFIX}derived-v2`;
+    const foreignV2 = `${DREAMING_RUN_PREFIX}foreign-v2`;
+    set(storage, directV2, { scope: runScope, snapshot: { version: 2, language: "pl", modelRoute: "provider:m", sources: [{ sessionId: "s1" }] } });
+    set(storage, derivedV2, { scope: runScope, snapshot: { version: 2, language: "pl", modelRoute: "provider:m", sources: [{ sessionId: "s2" }] } });
+    set(storage, foreignV2, { scope: runScope, snapshot: { version: 2, language: "en", modelRoute: "provider:m", sources: [{ sessionId: "s2" }] } });
+
     const preview = previewBrowserPermanentDelete(storage, "workspace", "w1");
     expect(preview.viewerNotesPreserved).toBe(1);
     expect(preview.counts.rvSessions).toBe(1);
@@ -53,6 +67,11 @@ describe("Browser controlled purge", () => {
     expect(get<unknown[]>(storage, "rvh.dev.session_events")).toEqual([]);
     expect(storage.getItem(purgedDream)).toBeNull();
     expect(storage.getItem(retainedDream)).not.toBeNull();
+    expect(storage.getItem(directV2)).toBeNull();
+    expect(storage.getItem(derivedV2)).toBeNull();
+    expect(storage.getItem(catalogKey)).toBeNull();
+    expect(storage.getItem(foreignV2)).not.toBeNull();
+    expect(storage.getItem(foreignCatalogKey)).not.toBeNull();
     expect(get<unknown[]>(storage, "rvh.dev.session_event_provider_state")).toEqual([]);
     const version = get<Array<Record<string, unknown>>>(storage, "rvh.dev.ai_note_versions")[0];
     expect(version.sourceSessionId).toBeUndefined();

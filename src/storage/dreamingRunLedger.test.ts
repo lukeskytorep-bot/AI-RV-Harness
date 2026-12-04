@@ -1,3 +1,7 @@
+import { canonicalDreamingJson, makeHypothesisCatalog, readCanonicalDreamingJson, type DreamingV2Attempt, type DreamingV2Snapshot, type HypothesisRevision } from "../dreaming/v2StorageContract";
+import { DreamingV2Repository } from "./dreamingV2";
+import { SqliteDreamingV2Store } from "./sqlite/dreamingV2Store";
+import { BrowserDreamingV2Store } from "./browser/dreamingV2Store";
 import { sha256Text } from "../application/sha256";
 import { fieldPerceptionLexicon } from "../aiCenter/fieldLexicon";
 import { executeDreamingMemory } from "../dreaming/memoryExecution";
@@ -26,7 +30,7 @@ import type { DreamingRunStore } from "./contracts/dreamingRepository";
 import { BrowserDreamingRunStore } from "./browser/dreamingRunStore";
 import { SqliteDreamingRunStore } from "./sqlite/dreamingRunStore";
 import { DreamingRuns } from "./dreamingRuns";
-import { DREAMING_SETTLEMENT_SQL, normalizeWriteSql, operationForWriteQuery } from "./databaseWriteOperations";
+import { DREAMING_SETTLEMENT_SQL, DREAMING_V2_UPDATE_SQL, DREAMING_V2_SETTLE_SQL, normalizeWriteSql, operationForWriteQuery } from "./databaseWriteOperations";
 
 const scope = { profileId: "p", viewerId: "v" };
 const snapshot: DreamingSnapshot = {
@@ -75,7 +79,7 @@ function sqliteIo(database: DatabaseSync) {
   return {
     select: async <T>(query: string, values: unknown[]) => database.prepare(query).all(bind(values)) as T,
     write: async (query: string, values: unknown[]) => {
-      expect(operationForWriteQuery(query)).toMatch(/^dreaming_(?:(?:insert|update)_run|settle_memory)$/);
+      expect(operationForWriteQuery(query)).toMatch(/^dreaming_(?:(?:insert|update)_run|settle_memory|v2_update_run|v2_settle)$/);
       return { rowsAffected: Number(database.prepare(query).run(bind(values)).changes) };
     },
   };
@@ -85,7 +89,7 @@ function attachSqlite(database: DatabaseSync) {
   return new SqliteDreamingRunStore(sqliteIo(database));
 }
 
-function sqlite(beforeSettlement?: (database: DatabaseSync) => void) {
+function sqlite(beforeSettlement?: (database: DatabaseSync) => void, beforeV2?: (database: DatabaseSync) => void) {
   const directory = mkdtempSync(join(tmpdir(), "rvh-dreaming-"));
   cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
   const path = join(directory, "app.sqlite");
@@ -116,6 +120,7 @@ function sqlite(beforeSettlement?: (database: DatabaseSync) => void) {
   `);
   for (const { file, sql } of migrations.slice(ledgerMigration)) {
     if (file.startsWith("043_")) beforeSettlement?.(source);
+    if (file.startsWith("045_")) beforeV2?.(source);
     source.exec(sql);
   }
   source.exec("COMMIT");
@@ -859,4 +864,203 @@ it("migrates existing Field Guide activations without changing their IDs, lineag
   ]);
   expect(source.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   expect(() => source.exec("DELETE FROM field_guide_activation_events")).toThrow("append-only");
+});
+
+it("shares canonical Dreaming V2 bytes with Rust and rejects ambiguous input", () => {
+  const raw = String.raw`{"2":"ż","10":"quote\"","\ud800\udc00":"ok","\ue000":-0}`;
+  const expected = readFileSync("tests/fixtures/dreaming-v2-canonical.json", "utf8").trimEnd();
+  expect(canonicalDreamingJson(JSON.parse(raw))).toBe(expected);
+  expect(canonicalDreamingJson(readCanonicalDreamingJson(expected))).toBe(expected);
+  expect(() => readCanonicalDreamingJson('{"10":1,"10":2}')).toThrow("Noncanonical");
+  expect(() => canonicalDreamingJson("\ud800")).toThrow("surrogate");
+  expect(canonicalDreamingJson({ safe: Number.MAX_SAFE_INTEGER, fraction: 0.125 })).toBe('{"fraction":0.125,"safe":9007199254740991}');
+});
+
+const v2Scope = { ...scope, modelRoute: snapshot.modelRoute, language: "pl" } as const;
+
+async function v2Snapshot(): Promise<DreamingV2Snapshot> {
+  const { preparation, ...base } = await preparedSnapshot();
+  return {
+    ...base, version: 2, hypotheses: await makeHypothesisCatalog(0, [], []),
+    preparation: {
+      ...preparation!, version: 2, reflectionProtocol: 2, reconsiderationProtocol: 2,
+      resources: { reviewProtocol: 1, maxDispatches: 16, maxReviewTurns: 4, maxReviewResultTokens: 2048,
+        sourceBatches: [["s"]], fullSessionRead: false, slotsPerOperation: 2, budgets: [], controllerInstruction: "Fixture" },
+    },
+  };
+}
+
+function sqliteV2() {
+  const fixture = sqlite();
+  const open = (database?: DatabaseSync) => {
+    const db = database ?? new DatabaseSync(fixture.path);
+    if (!database) cleanup.push(() => db.close());
+    return new DreamingV2Repository(new SqliteDreamingV2Store(sqliteIo(db)));
+  };
+  return { ...fixture, open };
+}
+
+function browserV2() {
+  const fixture = browser();
+  const open = () => {
+    const atomic = new AtomicDreamingMemoryStorage(fixture.storage);
+    const runs = new BrowserDreamingRunStore(atomic.storage, async () => true, fixture.locks, () => true, atomic);
+    return new DreamingV2Repository(new BrowserDreamingV2Store(atomic, runs,
+      requested => requested.profileId === scope.profileId && requested.viewerId === scope.viewerId
+        && requested.modelRoute === v2Scope.modelRoute, () => true, fixture.locks));
+  };
+  return { ...fixture, open };
+}
+
+const hypothesis: HypothesisRevision = {
+  id: "h1", revision: 1, title: "Possible pattern", statement: "Test a recurring feature.",
+  scopeOfClaim: "This profile and route.", nextCheck: "Independent sessions.", reason: "Initial observation.",
+  lifecycle: "open", assessment: "new",
+};
+
+async function stageV2(runs: DreamingV2Repository, id: string, revisions: HypothesisRevision[]) {
+  const frozen = await v2Snapshot();
+  await runs.create(v2Scope, id, frozen);
+  const lease = await runs.claim(v2Scope, id, "test-owner");
+  const evidence = revisions.map(item => ({
+    hypothesisId: item.id, sessionId: "s", eventId: "e", sourceSha256: frozen.sources[0].sha256!,
+    stance: "ambiguous" as const, reason: "Needs confirmation",
+  }));
+  const planSha256 = await sha256Text(canonicalDreamingJson({ evidence, revisions }));
+  const write = async (update: (attempts: DreamingV2Attempt[]) => void) => {
+    const current = (await runs.get(v2Scope, id))!;
+    update(current.attempts);
+    await runs.saveAttempts(v2Scope, id, lease, current.revision, current.attempts);
+  };
+  for (const operation of ["review", "reflection", "reconsideration"] as const) {
+    await write(attempts => attempts.push({ operation, turn: 0, slot: 0, ownerEpoch: lease.epoch, contractSha256, outcome: null }));
+    if (operation === "reflection") {
+      const current = (await runs.get(v2Scope, id))!;
+      await expect(runs.saveAttempts(v2Scope, id, lease, current.revision,
+        [...current.attempts, { ...current.attempts.at(-1)!, slot: 1 }])).rejects.toThrow();
+      await write(attempts => { attempts.at(-1)!.outcome = { kind: "failed", reason: "output_limit" }; });
+      await write(attempts => attempts.push({ operation, turn: 0, slot: 1, ownerEpoch: lease.epoch, contractSha256, outcome: null }));
+    }
+    const text = `raw ${operation} 🧪\n`;
+    const rawSha256 = await sha256Text(text);
+    await write(attempts => { attempts.at(-1)!.outcome = { kind: "response_received", receipt: { text, contractSha256, rawSha256 } }; });
+    await write(attempts => {
+      const outcome = attempts.at(-1)!.outcome;
+      if (outcome?.kind !== "response_received") throw new Error("Missing test receipt");
+      outcome.validation = { kind: "accepted", acceptedSha256: planSha256 };
+    });
+  }
+  return { lease, plan: { planSha256, receiptSha256: await sha256Text("raw reconsideration 🧪\n"), revisions, evidence },
+    current: (await runs.get(v2Scope, id))! };
+}
+
+describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dreaming V2 storage", (_name, setup) => {
+  it("reopens receipts, publishes a catalog once and rejects a competing stale catalog", async () => {
+    const { open } = setup();
+    const runs = open();
+    const first = await stageV2(runs, "first", [hypothesis]);
+    const second = await stageV2(runs, "second", [{ ...hypothesis, id: "h2" }]);
+    const restored = open();
+    expect((await restored.get(v2Scope, "first"))?.attempts).toEqual(first.current.attempts);
+    const tampered = structuredClone(first.current.attempts);
+    const received = tampered.at(-1)?.outcome;
+    if (received?.kind !== "response_received") throw new Error("Missing fixture receipt");
+    received.receipt.text = "replacement";
+    received.receipt.rawSha256 = await sha256Text("replacement");
+    await expect(restored.saveAttempts(v2Scope, "first", first.lease, first.current.revision, tampered)).rejects.toThrow();
+    await expect(restored.settle(v2Scope, "first", first.lease, first.current.revision, {
+      ...first.plan, revisions: [{ ...hypothesis, statement: "superseded plan" }],
+    })).rejects.toThrow("accepted plan");
+    const result = await restored.settle(v2Scope, "first", first.lease, first.current.revision, first.plan);
+    expect(await open().settle(v2Scope, "first", first.lease, first.current.revision, first.plan)).toEqual(result);
+    await expect(open().settle(v2Scope, "second", second.lease, second.current.revision, second.plan)).rejects.toThrow("catalog changed");
+    const { catalog, rows } = await open().history(v2Scope);
+    expect(rows).toHaveLength(1);
+    expect(catalog).toMatchObject({ revision: 1, active: [hypothesis] });
+    expect(await open().get({ ...v2Scope, language: "en" }, "first")).toBeNull();
+    expect((await open().history({ ...v2Scope, language: "en" })).catalog.revision).toBe(0);
+    await expect(open().history({ ...v2Scope, profileId: "other" })).rejects.toThrow("scope");
+  }, persistedExecutionTimeoutMs);
+
+  it("settles an empty plan without inventing a catalog revision", async () => {
+    const { open } = setup();
+    const staged = await stageV2(open(), "empty", []);
+    const row = await open().settle(v2Scope, "empty", staged.lease, staged.current.revision, staged.plan);
+    expect(row.resultRevision).toBe(0);
+    expect(row.resultSha256).toBe(row.baseSha256);
+    expect((await open().history(v2Scope)).rows).toHaveLength(1);
+  }, persistedExecutionTimeoutMs);
+});
+
+it("retains V2 SQLite state after backup and purges the forgotten source without breaking V1", async () => {
+  const fixture = sqliteV2();
+  const legacy = new DreamingRuns(fixture.reopen());
+  await legacy.create(scope, "legacy", snapshot);
+  const staged = await stageV2(fixture.open(), "run", [hypothesis]);
+  await fixture.open().settle(v2Scope, "run", staged.lease, staged.current.revision, staged.plan);
+  expect((await legacy.list(scope)).map(run => run.id)).toEqual(["legacy"]);
+  const path = `${fixture.path}.restored`;
+  await backup(fixture.source, path);
+  const restored = new DatabaseSync(path);
+  cleanup.push(() => restored.close());
+  const recovered = fixture.open(restored);
+  expect((await recovered.history(v2Scope)).catalog.active).toEqual([hypothesis]);
+  expect((await recovered.get(v2Scope, "run"))?.snapshotSha256).toBe(staged.current.snapshotSha256);
+  expect(() => fixture.source.exec("UPDATE dreaming_hypothesis_settlements SET payload = '{}'")).toThrow("immutable");
+  fixture.source.exec("INSERT INTO controlled_purge_context (id, reason, started_at) VALUES (1, 'test', 't'); DELETE FROM session_events WHERE id='e';");
+  expect((await fixture.open().history(v2Scope)).rows).toEqual([]);
+  expect(await fixture.open().get(v2Scope, "run")).toBeNull();
+  expect(await legacy.get(scope, "legacy")).toBeNull();
+}, persistedExecutionTimeoutMs);
+
+it("does not publish a half-settlement when Browser atomic storage is full", async () => {
+  const fixture = browserV2();
+  const staged = await stageV2(fixture.open(), "run", [hypothesis]);
+  fixture.failWrite(true);
+  await expect(fixture.open().settle(v2Scope, "run", staged.lease, staged.current.revision, staged.plan)).rejects.toThrow("Quota");
+  expect((await fixture.open().history(v2Scope)).rows).toEqual([]);
+  expect((await fixture.open().get(v2Scope, "run"))?.attempts).toEqual(staged.current.attempts);
+  fixture.failWrite(false);
+  await expect(fixture.open().settle(v2Scope, "run", staged.lease, staged.current.revision, staged.plan)).resolves.toMatchObject({ resultRevision: 1 });
+});
+
+it("keeps the fixed V2 registry SQL aligned across TypeScript and Rust", () => {
+  const native = readFileSync("src-tauri/src/database.rs", "utf8");
+  expect(native.match(/Self::DreamingV2UpdateRun => "([^"]+)",/)?.[1]).toBe(DREAMING_V2_UPDATE_SQL);
+  expect(native.match(/Self::DreamingV2Settle => "([^"]+)",/)?.[1]).toBe(DREAMING_V2_SETTLE_SQL);
+});
+
+it("upgrades 044 without rewriting a paused V1 snapshot or progress", async () => {
+  const raw = JSON.stringify(snapshot);
+  const hash = await sha256Text(raw);
+  const progress = JSON.stringify({ phase: "paused", owner: null, ownerEpoch: 0, expiresAt: 0, attempts: [] });
+  const { source, reopen } = sqlite(undefined, database => {
+    database.prepare("INSERT INTO dreaming_runs VALUES ('v1','p','v',0,?,?,'t',?)").run(raw, hash, progress);
+  });
+  const row = source.prepare("SELECT snapshot_json, snapshot_sha256, progress_json FROM dreaming_runs WHERE id = 'v1'").get();
+  expect(row).toEqual({ snapshot_json: raw, snapshot_sha256: hash, progress_json: progress });
+  const legacy = new DreamingRuns(reopen(), () => baseTime);
+  const lease = await legacy.claim(scope, "v1", "test");
+  const invalid = JSON.stringify({ owner: "test", ownerEpoch: lease.epoch, expiresAt: baseTime + 1,
+    phase: "running", attempts: [{ operation: "reflection", turn: 0, slot: 0, contractSha256, ownerEpoch: lease.epoch, outcome: null }] });
+  expect(() => source.prepare("UPDATE dreaming_runs SET revision = revision + 1, progress_json = ? WHERE id = 'v1'").run(invalid))
+    .toThrow("Unsupported Dreaming V1 reservation");
+  await legacy.reserve(scope, "v1", lease, slot0, contractSha256);
+});
+
+it("fences settlement after either SQLite memory capacity changes", async () => {
+  const fixture = sqliteV2();
+  const staged = await stageV2(fixture.open(), "run", [hypothesis]);
+  fixture.source.exec("INSERT INTO ai_note_settings (ai_identity_id, capacity_tokens, updated_at) VALUES ('v', 2048, 't')");
+  await expect(fixture.open().settle(v2Scope, "run", staged.lease, staged.current.revision, staged.plan)).rejects.toThrow("unauthorized");
+  expect((await fixture.open().history(v2Scope)).rows).toEqual([]);
+});
+
+it("recovers a committed Browser V2 settlement after an acknowledgement is lost", async () => {
+  const fixture = browserV2();
+  const staged = await stageV2(fixture.open(), "run", [hypothesis]);
+  fixture.loseAcknowledgement();
+  const result = await fixture.open().settle(v2Scope, "run", staged.lease, staged.current.revision, staged.plan);
+  expect(result.resultRevision).toBe(1);
+  expect((await fixture.open().history(v2Scope)).rows).toHaveLength(1);
 });

@@ -1,0 +1,420 @@
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use sqlx::{Sqlite, Transaction};
+use std::collections::HashSet;
+
+fn digest(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+
+// Catalogues and settlement plans contain safe integers only. Snapshot numbers
+// that include model settings are verified against their original UTF-8 bytes.
+fn canonical(value: &Value) -> Result<String, String> {
+    match value {
+        Value::Array(values) => {
+            let parts = values.iter().map(canonical).collect::<Result<Vec<_>, _>>()?;
+            Ok(format!("[{}]", parts.join(",")))
+        }
+        Value::Object(object) => {
+            let mut keys: Vec<_> = object.keys().collect();
+            keys.sort_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
+            let parts = keys
+                .into_iter()
+                .map(|key| Ok(format!("{}:{}", json!(key), canonical(&object[key])?)))
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok(format!("{{{}}}", parts.join(",")))
+        }
+        Value::Number(number) => match number.as_i64() {
+            Some(integer) if integer.unsigned_abs() <= 9_007_199_254_740_991 => Ok(integer.to_string()),
+            _ if number.as_f64() == Some(0.0) => Ok("0".to_string()),
+            _ => Err("Invalid Dreaming V2 catalogue integer".to_string()),
+        },
+        _ => Ok(value.to_string()),
+    }
+}
+
+fn parse(text: &str) -> Result<Value, String> {
+    serde_json::from_str(text).map_err(|_| "Invalid Dreaming V2 JSON".to_string())
+}
+
+fn list<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], String> {
+    value[key].as_array().map(Vec::as_slice).ok_or_else(|| "Missing Dreaming V2 records".to_string())
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
+    value[key].as_str().ok_or_else(|| "Missing Dreaming V2 text".to_string())
+}
+
+fn bind_text(values: &[Value], index: usize) -> Result<&str, String> {
+    values[index].as_str().ok_or_else(|| "Missing Dreaming V2 write argument".to_string())
+}
+
+fn is_hash(value: &Value) -> bool {
+    value.as_str().is_some_and(|s| {
+        s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+pub(crate) fn validate_insert(values: &[Value]) -> Result<(), String> {
+    let source = bind_text(values, 3)?;
+    let snapshot = parse(source)?;
+    if snapshot["version"] != 2 {
+        return Ok(());
+    }
+    let catalog = &snapshot["hypotheses"];
+    if source.len() > 2_000_000 || digest(source) != bind_text(values, 4)?
+        || catalog_hash(list(catalog, "active")?, list(catalog, "terminal")?)? != text(catalog, "sha256")?
+    {
+        return Err("Invalid Dreaming V2 snapshot hash".to_string());
+    }
+    for source in list(&snapshot, "sources")? {
+        if digest(text(source, "text")?) != text(source, "sha256")? {
+            return Err("Invalid Dreaming V2 source hash".to_string());
+        }
+    }
+    let preparation = &snapshot["preparation"];
+    for document in [
+        &preparation["memory"]["fieldGuide"],
+        &preparation["memory"]["viewerNotes"],
+        &preparation["lexicon"],
+    ] {
+        if digest(text(document, "content")?) != text(document, "sha256")? {
+            return Err("Invalid Dreaming V2 prepared document hash".to_string());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_progress(values: &[Value]) -> Result<(), String> {
+    let progress = parse(bind_text(values, 0)?)?;
+    for attempt in list(&progress, "attempts")? {
+        let outcome = &attempt["outcome"];
+        if !is_hash(&attempt["contractSha256"]) {
+            return Err("Invalid Dreaming V2 request hash".to_string());
+        }
+        if outcome["kind"] == "response_received" {
+            let receipt = &outcome["receipt"];
+            let raw = text(receipt, "text")?;
+            let validation = &outcome["validation"];
+            if empty_js_text(raw) || raw.len() > 2_000_000
+                || receipt["contractSha256"] != attempt["contractSha256"]
+                || digest(raw) != text(receipt, "rawSha256")?
+                || match validation["kind"].as_str() {
+                    Some("accepted") => !is_hash(&validation["acceptedSha256"]),
+                    Some("rejected") => !matches!(validation["reason"].as_str(), Some("capacity" | "invalid_json" | "invalid_schema"))
+                        || !validation["acceptedSha256"].is_null(),
+                    _ => !validation.is_null(),
+                }
+            {
+                return Err("Invalid Dreaming V2 receipt binding".to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn catalog_hash(active: &[Value], terminal: &[Value]) -> Result<String, String> {
+    let payload = canonical(&json!({ "active": active, "terminal": terminal }))?;
+    let units = payload.encode_utf16().count();
+    // Equivalent to ceil((units / 3.5 + 6) * 1.15) <= 8192.
+    if active.len() > 32 || terminal.len() > 16 || (units * 2 + 42) * 23 > 8192 * 140 {
+        return Err("Dreaming V2 catalogue capacity exceeded".to_string());
+    }
+    Ok(digest(&payload))
+}
+
+fn checked_plan(payload: &str, hash: &str) -> Result<Value, String> {
+    let plan = parse(payload)?;
+    if payload.len() > 2_000_000 || digest(payload) != hash || canonical(&plan)? != payload
+        || plan.as_object().map_or(0, |item| item.len()) != 4
+        || !is_hash(&plan["receiptSha256"])
+        || digest(&canonical(&json!({ "evidence": list(&plan, "evidence")?, "revisions": list(&plan, "revisions")? }))?)
+            != text(&plan, "planSha256")?
+    {
+        return Err("Invalid Dreaming V2 settlement data".to_string());
+    }
+    Ok(plan)
+}
+
+fn empty_js_text(text: &str) -> bool {
+    text.trim_matches(|c| matches!(c, '\u{0009}'..='\u{000D}' | '\u{0020}' | '\u{00A0}' | '\u{1680}'
+        | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}')).is_empty()
+}
+
+fn bounded(value: &Value, key: &str, length: usize) -> bool {
+    value[key].as_str().is_some_and(|s| !empty_js_text(s) && s.chars().count() <= length)
+}
+
+fn apply(
+    active: &mut Vec<Value>,
+    terminal: &mut Vec<Value>,
+    known: &mut HashSet<String>,
+    plan: &Value,
+) -> Result<bool, String> {
+    let revisions = list(plan, "revisions")?;
+    let visible: HashSet<String> = active.iter().chain(terminal.iter())
+        .filter_map(|item| item["id"].as_str().map(str::to_owned)).collect();
+    let mut ids = HashSet::new();
+    let mut created = 0;
+    for item in revisions {
+        let id = text(item, "id")?;
+        let revision = item["revision"].as_u64().unwrap_or_default();
+        let position = active.iter().position(|old| old["id"] == id);
+        let lifecycle = text(item, "lifecycle")?;
+        if !ids.insert(id) || !matches!(lifecycle, "open" | "rejected" | "archived")
+            || !matches!(item["assessment"].as_str(), Some("new" | "unchanged" | "strengthened" | "weakened" | "mixed" | "insufficient_evidence"))
+            || item.as_object().map_or(0, |object| object.len()) != 9 + usize::from(item.get("relatedHypothesisId").is_some())
+            || ![("id", 200), ("title", 120), ("statement", 1000), ("scopeOfClaim", 400), ("nextCheck", 600), ("reason", 800)]
+                .iter().all(|(key, size)| bounded(item, key, *size))
+            || item.get("relatedHypothesisId").is_some_and(|link| link.as_str().is_none_or(|id| empty_js_text(id) || id.chars().count() > 200))
+        {
+            return Err("Invalid Dreaming V2 hypothesis revision".to_string());
+        }
+        if let Some(position) = position {
+            if active[position]["revision"].as_u64().and_then(|n| n.checked_add(1)) != Some(revision)
+                || active[position].get("relatedHypothesisId") != item.get("relatedHypothesisId")
+            {
+                return Err("Stale Dreaming V2 hypothesis revision".to_string());
+            }
+            if lifecycle == "open" {
+                active[position] = item.clone();
+            } else {
+                active.remove(position);
+            }
+        } else {
+            created += 1;
+            if revision != 1 || created > 8 || !known.insert(id.to_owned())
+                || item["relatedHypothesisId"].as_str().is_some_and(|link| !visible.contains(link))
+            {
+                return Err("Invalid new Dreaming V2 hypothesis".to_string());
+            }
+            if lifecycle == "open" {
+                active.push(item.clone());
+            }
+        }
+        if lifecycle != "open" {
+            terminal.insert(0, json!({ "id": id, "revision": revision, "title": item["title"], "lifecycle": lifecycle }));
+        }
+    }
+    terminal.truncate(16);
+    let mut citations = HashSet::new();
+    for evidence in list(plan, "evidence")? {
+        let id = text(evidence, "hypothesisId")?;
+        let event = text(evidence, "eventId")?;
+        if !ids.contains(id) || !citations.insert((id, event))
+            || evidence.as_object().map_or(0, |object| object.len()) != 6
+            || !bounded(evidence, "reason", 400) || !bounded(evidence, "sessionId", 200)
+            || !bounded(evidence, "eventId", 200) || !is_hash(&evidence["sourceSha256"])
+            || !matches!(evidence["stance"].as_str(), Some("support" | "contradict" | "ambiguous"))
+        {
+            return Err("Invalid Dreaming V2 hypothesis evidence".to_string());
+        }
+    }
+    Ok(!revisions.is_empty())
+}
+
+#[derive(Default)]
+struct Catalog {
+    active: Vec<Value>,
+    terminal: Vec<Value>,
+    known: HashSet<String>,
+    revision: i64,
+}
+
+impl Catalog {
+    fn hash(&self) -> Result<String, String> {
+        catalog_hash(&self.active, &self.terminal)
+    }
+
+    fn apply(&mut self, plan: &Value) -> Result<(), String> {
+        if apply(&mut self.active, &mut self.terminal, &mut self.known, plan)? {
+            self.revision += 1;
+        }
+        Ok(())
+    }
+}
+
+async fn load_catalog(
+    transaction: &mut Transaction<'_, Sqlite>,
+    profile: &str,
+    viewer: &str,
+    route: &str,
+    language: &str,
+) -> Result<Catalog, String> {
+    let rows = sqlx::query_as::<_, (String, String, i64, String, i64, String)>(
+        "SELECT payload, payload_sha256, base_revision, base_sha256, result_revision, result_sha256 FROM dreaming_hypothesis_history WHERE profile_id = $1 AND viewer_id = $2 AND model_route = $3 AND language = $4 ORDER BY sequence",
+    )
+    .bind(profile)
+    .bind(viewer)
+    .bind(route)
+    .bind(language)
+    .fetch_all(&mut **transaction)
+    .await
+    .map_err(|e| e.to_string())?;
+    let mut catalog = Catalog::default();
+    let mut hash = catalog.hash()?;
+    for (payload, checksum, base_revision, base_hash, result_revision, result_hash) in rows {
+        if base_revision != catalog.revision || base_hash != hash {
+            return Err("Invalid Dreaming V2 settlement history".to_string());
+        }
+        catalog.apply(&checked_plan(&payload, &checksum)?)?;
+        hash = catalog.hash()?;
+        if result_revision != catalog.revision || result_hash != hash {
+            return Err("Invalid Dreaming V2 settlement history".to_string());
+        }
+    }
+    Ok(catalog)
+}
+
+pub(crate) async fn validate_new_catalog(
+    transaction: &mut Transaction<'_, Sqlite>,
+    values: &[Value],
+) -> Result<(), String> {
+    let snapshot = parse(bind_text(values, 3)?)?;
+    if snapshot["version"] != 2 {
+        return Ok(());
+    }
+    let catalog = load_catalog(transaction, bind_text(values, 1)?, bind_text(values, 2)?,
+        text(&snapshot, "modelRoute")?, text(&snapshot, "language")?).await?;
+    if snapshot["hypotheses"]["revision"].as_i64() != Some(catalog.revision)
+        || text(&snapshot["hypotheses"], "sha256")? != catalog.hash()? {
+        return Err("Stale Dreaming V2 catalogue".to_string());
+    }
+    Ok(())
+}
+
+pub(crate) async fn validate_existing_run(
+    transaction: &mut Transaction<'_, Sqlite>,
+    values: &[Value],
+) -> Result<(), String> {
+    let profile = bind_text(values, 2)?;
+    let viewer = bind_text(values, 3)?;
+    let stored = sqlx::query_as::<_, (String, String, String)>(
+        "SELECT snapshot_json, snapshot_sha256, progress_json FROM dreaming_runs WHERE id = $1 AND profile_id = $2 AND viewer_id = $3 AND json_extract(snapshot_json, '$.version') = 2",
+    )
+    .bind(bind_text(values, 1)?).bind(profile).bind(viewer)
+    .fetch_optional(&mut **transaction).await.map_err(|e| e.to_string())?;
+    if let Some((snapshot, hash, progress)) = stored {
+        if digest(&snapshot) != hash {
+            return Err("Invalid persisted Dreaming V2 snapshot".to_string());
+        }
+        let snapshot = parse(&snapshot)?;
+        validate_progress(&[Value::String(progress)])?;
+        load_catalog(transaction, profile, viewer, text(&snapshot, "modelRoute")?, text(&snapshot, "language")?).await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn validate_settlement(transaction: &mut Transaction<'_, Sqlite>, values: &[Value]) -> Result<(), String> {
+    let plan = checked_plan(bind_text(values, 4)?, bind_text(values, 5)?)?;
+    let profile = bind_text(values, 11)?;
+    let viewer = bind_text(values, 12)?;
+    let route = bind_text(values, 13)?;
+    let language = bind_text(values, 14)?;
+    let (snapshot, snapshot_sha256, progress) = sqlx::query_as::<_, (String, String, String)>(
+        "SELECT snapshot_json, snapshot_sha256, progress_json FROM dreaming_runs WHERE id = $1 AND profile_id = $2 AND viewer_id = $3 AND json_extract(snapshot_json, '$.version') = 2",
+    )
+    .bind(bind_text(values, 0)?).bind(profile).bind(viewer)
+    .fetch_one(&mut **transaction).await.map_err(|e| e.to_string())?;
+    if digest(&snapshot) != snapshot_sha256 {
+        return Err("Invalid persisted Dreaming V2 snapshot".to_string());
+    }
+    validate_progress(&[Value::String(progress)])?;
+    let mut catalog = load_catalog(transaction, profile, viewer, route, language).await?;
+    if values[6].as_i64() != Some(catalog.revision) || bind_text(values, 7)? != catalog.hash()? {
+        return Err("Stale Dreaming V2 catalogue".to_string());
+    }
+    catalog.apply(&plan)?;
+    if values[8].as_i64() != Some(catalog.revision) || bind_text(values, 9)? != catalog.hash()? {
+        return Err("Invalid Dreaming V2 resulting catalogue".to_string());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{canonical, checked_plan, digest, parse, validate_progress, Catalog};
+    use serde_json::json;
+
+    #[test]
+    fn canonical_storage_bytes_sort_index_keys_by_utf16() {
+        let raw = r#"{"2":"ż","10":"quote\"","\ud800\udc00":"ok","\ue000":-0}"#;
+        let expected = include_str!("../../tests/fixtures/dreaming-v2-canonical.json").trim_end();
+        assert_eq!(canonical(&parse(raw).unwrap()).unwrap(), expected);
+        assert!(parse(r#""\ud800""#).is_err());
+        assert_ne!(canonical(&parse(r#"{"10":1,"10":2}"#).unwrap()).unwrap(), r#"{"10":1,"10":2}"#);
+    }
+
+    #[test]
+    fn raw_receipt_hash_is_verified_before_progress_write() {
+        let hash = digest("raw Ż\n");
+        let text = json!({"attempts": [{
+            "contractSha256": hash,
+            "outcome": {"kind": "response_received", "receipt": {
+                "text": "raw Ż\n", "contractSha256": hash, "rawSha256": hash
+            }}
+        }]});
+        assert!(validate_progress(&[json!(text.to_string())]).is_ok());
+        let mut tampered = text;
+        tampered["attempts"][0]["outcome"]["receipt"]["text"] = json!("raw Ż\n");
+        assert!(validate_progress(&[json!(tampered.to_string())]).is_err());
+    }
+
+    #[test]
+    fn catalog_retains_order_and_rejects_reuse_of_archived_hypotheses() {
+        let mut catalog = Catalog::default();
+        let initial = json!({"id":"h","revision":1,"title":"Title","statement":"Statement",
+            "scopeOfClaim":"Scope","nextCheck":"Check","reason":"Reason","lifecycle":"open","assessment":"new"});
+        let first = json!({"revisions":[initial], "evidence":[]});
+        catalog.apply(&first).unwrap();
+        assert_eq!(catalog.revision, 1);
+        let mut archived = first.clone();
+        archived["revisions"][0]["revision"] = json!(2);
+        archived["revisions"][0]["lifecycle"] = json!("archived");
+        catalog.apply(&archived).unwrap();
+        assert!(catalog.active.is_empty());
+        assert_eq!(catalog.terminal[0]["id"], "h");
+        assert!(catalog.apply(&first).is_err());
+    }
+
+    #[tokio::test]
+    async fn rejects_forged_catalog_result_and_corrupt_persisted_history() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE dreaming_runs (id TEXT, profile_id TEXT, viewer_id TEXT, snapshot_json TEXT, snapshot_sha256 TEXT, progress_json TEXT);
+             CREATE TABLE dreaming_hypothesis_history (sequence INTEGER, profile_id TEXT, viewer_id TEXT, model_route TEXT, language TEXT,
+               payload TEXT, payload_sha256 TEXT, base_revision INTEGER, base_sha256 TEXT, result_revision INTEGER, result_sha256 TEXT);",
+        ).execute(&pool).await.unwrap();
+        let snapshot = r#"{"version":2}"#;
+        sqlx::query("INSERT INTO dreaming_runs VALUES ('run','p','v',$1,$2,$3)")
+            .bind(snapshot)
+            .bind(digest(snapshot))
+            .bind(r#"{"attempts":[]}"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let delta = json!({"evidence": [], "revisions": []});
+        let payload = canonical(&json!({
+            "evidence": [], "revisions": [],
+            "receiptSha256": digest("raw"),
+            "planSha256": digest(&canonical(&delta).unwrap()),
+        })).unwrap();
+        let base = Catalog::default().hash().unwrap();
+        let mut args = vec![json!("run"), json!(1), json!("owner"), json!(1), json!(payload), json!(digest(&payload)),
+            json!(0), json!(base), json!(0), json!(base), json!("t"), json!("p"), json!("v"), json!("route"), json!("pl")];
+        let mut transaction = pool.begin().await.unwrap();
+        super::validate_settlement(&mut transaction, &args).await.unwrap();
+        args[9] = json!(digest("forged result"));
+        assert!(super::validate_settlement(&mut transaction, &args).await.is_err());
+        args[9] = json!(base);
+        sqlx::query("INSERT INTO dreaming_hypothesis_history VALUES (1,'p','v','route','pl',$1,'corrupted',0,$2,0,$2)")
+            .bind(payload).bind(base).execute(&mut *transaction).await.unwrap();
+        assert!(super::validate_settlement(&mut transaction, &args).await.is_err());
+    }
+
+    #[test]
+    fn invalid_plan_hash_never_authorizes_a_settlement() {
+        let payload = r#"{"evidence":[],"planSha256":"wrong","receiptSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","revisions":[]}"#;
+        assert!(checked_plan(payload, &digest(payload)).is_err());
+    }
+}

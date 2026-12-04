@@ -74,6 +74,8 @@ describe("VIEWER-LEARNING-1 Field Guide boundaries", () => {
     // deletion bytes remain protected by the original hashes.
     expect(browserControlledPurge).toContain("...evaluationKeys, ...dreamingKeys");
     const legacyBrowserPurge = browserControlledPurge
+      .replace('import { dreamingHypothesisKey } from "./dreamingHypothesisKeys";\n', "")
+      .replace('import { hypothesisScope, type DreamingV2Run } from "../../dreaming/v2StorageContract";\n', "")
       .replace('import { DREAMING_GUIDE_PREFIX, DREAMING_RUN_PREFIX } from "./dreamingRunStore";\nimport type { DreamingRun } from "../../dreaming/run";\n', "")
       .replace(' & Partial<Pick<Storage, "length" | "key">>', "")
       .replace("  if(project.executionTermination)return true;\n", "")

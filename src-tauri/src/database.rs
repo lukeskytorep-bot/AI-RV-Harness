@@ -253,6 +253,10 @@ pub enum DatabaseWriteOperation {
     DreamingSettleMemory,
     #[serde(rename = "dreaming_update_run")]
     DreamingUpdateRun,
+    #[serde(rename = "dreaming_v2_update_run")]
+    DreamingV2UpdateRun,
+    #[serde(rename = "dreaming_v2_settle")]
+    DreamingV2Settle,
     #[serde(rename = "continuation_clear_chat_capture_marker_01")]
     ContinuationClearChatCaptureMarker01,
     #[serde(rename = "continuation_insert_session_event_provider_state_01")]
@@ -435,7 +439,9 @@ impl DatabaseWriteOperation {
                   WHERE m.run_id = $2 AND m.profile_id = $3 AND m.viewer_id = $7
                 ) b
                 WHERE NOT EXISTS (SELECT 1 FROM dreaming_memory_settlements WHERE run_id = b.run_id AND stage = $1)"#,
-            Self::DreamingUpdateRun => "UPDATE dreaming_runs SET revision = revision + 1, progress_json = $1 WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5 AND EXISTS (SELECT 1 FROM profiles WHERE id = $3 AND archived_at IS NULL) AND (json_type(progress_json, '$.memoryConflict') IS NULL OR (json_extract(progress_json, '$.memoryConflict') IS json_extract($1, '$.memoryConflict') AND json_array_length(progress_json, '$.attempts') = json_array_length($1, '$.attempts')))",
+            Self::DreamingV2UpdateRun => "UPDATE dreaming_runs SET revision = revision + 1, progress_json = $1 WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5 AND json_extract(snapshot_json, '$.version') = 2",
+            Self::DreamingV2Settle => "INSERT INTO dreaming_hypothesis_settlements (run_id, run_revision, owner, owner_epoch, payload, payload_sha256, base_revision, base_sha256, result_revision, result_sha256, created_at) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11 FROM dreaming_runs WHERE id = $1 AND profile_id = $12 AND viewer_id = $13 AND json_extract(snapshot_json, '$.modelRoute') = $14 AND json_extract(snapshot_json, '$.language') = $15",
+            Self::DreamingUpdateRun => "UPDATE dreaming_runs SET revision = revision + 1, progress_json = $1 WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5 AND json_extract(snapshot_json, '$.version') = 1 AND EXISTS (SELECT 1 FROM profiles WHERE id = $3 AND archived_at IS NULL) AND (json_type(progress_json, '$.memoryConflict') IS NULL OR (json_extract(progress_json, '$.memoryConflict') IS json_extract($1, '$.memoryConflict') AND json_array_length(progress_json, '$.attempts') = json_array_length($1, '$.attempts')))",
             Self::ContinuationClearChatCaptureMarker01 => "UPDATE chat_messages SET metadata_json = json_remove(metadata_json, '$.continuationCaptureInvalid') WHERE thread_id = $1 AND role = 'assistant' AND CASE WHEN json_valid(metadata_json) THEN json_type(metadata_json, '$.continuationCaptureInvalid') IS NOT NULL ELSE 0 END",
             Self::ContinuationInsertSessionEventProviderState01 => "INSERT INTO session_event_provider_state (session_event_id, format, format_version, transport, replay_fingerprint_json, payload_json, payload_sha256, payload_size_bytes, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             Self::SqliteUpdateWorkspaces01 => "UPDATE workspaces SET archived_at = $1, updated_at = $1 WHERE profile_id = $2 AND archived_at IS NULL",
@@ -571,7 +577,8 @@ impl DatabaseWriteOperation {
             Self::ContinuationDeleteChatMessageProviderState01 => 1,
             Self::DreamingInsertRun => 8,
             Self::DreamingSettleMemory => 7,
-            Self::DreamingUpdateRun => 5,
+            Self::DreamingUpdateRun | Self::DreamingV2UpdateRun => 5,
+            Self::DreamingV2Settle => 15,
             Self::ContinuationClearChatCaptureMarker01 => 1,
             Self::ContinuationInsertSessionEventProviderState01 => 9,
             Self::SqliteUpdateWorkspaces01 => 2,
@@ -609,6 +616,20 @@ pub(crate) async fn execute_statement_internal(
 )->Result<u64,String>{
     if statement.values.len() != statement.operation.expected_values() {
         return Err("database write operation received an invalid value count".to_string());
+    }
+    match statement.operation {
+        DatabaseWriteOperation::DreamingInsertRun => {
+            crate::dreaming_v2_storage::validate_insert(&statement.values)?;
+            crate::dreaming_v2_storage::validate_new_catalog(transaction, &statement.values).await?;
+        }
+        DatabaseWriteOperation::DreamingV2UpdateRun => {
+            crate::dreaming_v2_storage::validate_progress(&statement.values)?;
+            crate::dreaming_v2_storage::validate_existing_run(transaction, &statement.values).await?;
+        }
+        DatabaseWriteOperation::DreamingV2Settle => {
+            crate::dreaming_v2_storage::validate_settlement(transaction, &statement.values).await?;
+        }
+        _ => {}
     }
     let session_value_index = match statement.operation {
         DatabaseWriteOperation::SessionsUpdateRvSessions01 | DatabaseWriteOperation::SessionsUpdateRvSessions02 | DatabaseWriteOperation::SessionsUpdateRvSessions03 => Some(2),
@@ -1626,6 +1647,8 @@ mod tests {
             DatabaseWriteOperation::DreamingInsertRun,
             DatabaseWriteOperation::DreamingSettleMemory,
             DatabaseWriteOperation::DreamingUpdateRun,
+            DatabaseWriteOperation::DreamingV2UpdateRun,
+            DatabaseWriteOperation::DreamingV2Settle,
             DatabaseWriteOperation::TelepathicReleaseSeriesLease01,            DatabaseWriteOperation::WorkspacesConversationsInsertWorkspaces01,            DatabaseWriteOperation::WorkspacesConversationsUpdateWorkspaces01,            DatabaseWriteOperation::WorkspacesConversationsUpdateWorkspaces02,            DatabaseWriteOperation::WorkspacesConversationsUpdateWorkspaces03,            DatabaseWriteOperation::WorkspacesConversationsUpdateWorkspaces04,            DatabaseWriteOperation::WorkspacesConversationsInsertChatThreads01,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads01,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads02,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads03,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads04,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads05,            DatabaseWriteOperation::WorkspacesConversationsInsertChatMessages01,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatMessageMetadata01,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads06,            DatabaseWriteOperation::ContinuationInsertChatMessageProviderState01,            DatabaseWriteOperation::ContinuationDeleteChatMessageProviderState01,            DatabaseWriteOperation::ContinuationClearChatCaptureMarker01,            DatabaseWriteOperation::ContinuationInsertSessionEventProviderState01,            DatabaseWriteOperation::SqliteUpdateWorkspaces01,            DatabaseWriteOperation::SqliteUpdateProfiles01,            DatabaseWriteOperation::SqliteUpdateProfiles02,            DatabaseWriteOperation::SqliteUpdateWorkspaces02,            DatabaseWriteOperation::SqliteInsertWorkspaceSources01,            DatabaseWriteOperation::SqliteDeleteWorkspaceSources01,            DatabaseWriteOperation::SqliteInsertChatThreadSources01,            DatabaseWriteOperation::SqliteInsertProtocols01,            DatabaseWriteOperation::SqliteInsertProtocolVersions01
         ];
         assert_eq!(operations.len(), 128);
