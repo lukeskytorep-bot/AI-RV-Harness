@@ -59,3 +59,49 @@ reference reviews and version IDs with the evaluation.
 Save the JSON exports, run IDs and screenshots of the build/version and
 history views with the acceptance record. Keep the provider dashboard or
 logs used for time and billing with the same run IDs.
+
+## V2.1 comparison and acceptance
+
+Run the PL/EN test matrix with near-capacity memory and a near-capacity catalogue.
+
+```sh
+DREAMING_ACCEPTANCE_TRACE=1 npm test -- src/dreaming/prepare.test.ts -t 'near-limit catalogue' --disableConsoleIntercept
+npm test -- src/features/aiCenter/DreamingV2Results.dom.test.tsx src/storage/dreamingRunLedger.test.ts
+```
+
+The V2 matrix uses synthetic text with representative review length. Each row
+reports the rendered path, estimated input, planned output and serialized
+request size for its slot, including the second-slot reserve. Use Dry Run with
+the actual histories and model route before sending any live request. Compare
+estimated usage to provider receipts for each attempt, including failed
+attempts. Preserve unreported values as unknown in the run log.
+
+For a controlled V1/V2 comparison, restore the same starting database for each
+variant. Use the same language, Viewer, model route, settings, initial memory
+and source sessions. Run matched PL and EN experiments separately. Start with
+one matched pair of 10 sessions and agree on a spend limit using the route's
+pricing, output allowances and any existing provider-side controls. Expand to
+20 and 30 sessions and both lexicon modes after inspecting the first exports.
+Keep each run's exact source IDs, initial and resulting version IDs, attempt
+usage, time and model information with the export.
+
+Evaluate both the resulting documents and the V2 hypothesis history. Trace
+promoted claims to supporting reviews, check that contradicting and ambiguous
+evidence remains visible and verify that repeated use of one session is counted
+once as an independent source. Include a later run with deliberately
+contradictory evidence to check reconsideration. Assess outcomes on separate RV
+sessions with a fixed, blinded evaluation procedure. A successful Dreaming
+dispatch or a longer memory document alone does not demonstrate improved RV
+performance.
+
+On Windows, start with a disposable copy of a 050 database. Open it in the new
+desktop build, verify migration to 051 and check the existing profile, language,
+history, document versions and provenance. Verify an export plus backup and
+restore, then exercise controlled deletion on a separate copy. In two desktop
+windows, verify that a second window cannot use the active lease, that ownership
+can be recovered after expiry and that the previous writer cannot publish.
+Check STOP before dispatch, after dispatch with an unknown outcome, after a saved
+response and between document settlements. Reopen the app after each case and
+check the dispatch count, the saved state and the version references. For an
+unknown dispatch, check that the confirmation allows at most one available
+additional attempt and that the reason is retained in history.

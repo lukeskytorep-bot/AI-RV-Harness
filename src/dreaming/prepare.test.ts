@@ -3,7 +3,7 @@ import type { DreamingV2SettlementRow } from "../storage/dreamingV2";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prepareFieldGuideForSession } from "../aiCenter/fieldGuide";
 import { prepareViewerNotesForSession } from "../aiCenter/viewerNotes";
-import type { AiIdentity } from "../aiCenter/types";
+import type { AiIdentity, ViewerNoteBundle } from "../aiCenter/types";
 import type { FieldGuideBundle } from "../aiCenter/fieldGuideTypes";
 import { sha256Text } from "../application/sha256";
 import { normalizeModelDiscovery } from "../providers/capabilities";
@@ -81,7 +81,7 @@ function fixtures(provider: ProviderConfig["provider"] = "openai") {
     getReveal: async () => ({ source: "automatic_target" }),
     listSessionEvents: async (id: string) => events.get(id) ?? [],
     getExistingFieldGuideBundle: async (_id: string, language: "pl" | "en") => guides[language] ?? null,
-    getExistingViewerNoteBundle: async () => null,
+    getExistingViewerNoteBundle: async (): Promise<ViewerNoteBundle | null> => null,
     listFieldGuideLegacyBaselines: async () => [],
     dreaming: { commonGuideLanguage: async () => null, list: async () => [], create },
   };
@@ -406,6 +406,56 @@ describe("D2-2 Dreaming V2 preparation", () => {
     expect(createV2).not.toHaveBeenCalled();
     await startPreparedDreamingV2(input, preview);
     expect(createV2).toHaveBeenCalledExactlyOnceWith(preview.scope, expect.any(String), preview.snapshot, { en: null, pl: null });
+    expect(providerChatAttempt).not.toHaveBeenCalled();
+  });
+
+  it.each((["pl", "en"] as const).flatMap(language =>
+    ([10, 20, 30] as const).flatMap(requestedSessions =>
+      (["full", "concepts"] as const).map(lexiconMode => ({ language, requestedSessions, lexiconMode }))),
+  ))("measures $language $requestedSessions $lexiconMode with a near-limit catalogue", async options => {
+    const { input, history, events, sessions, store, setGuide } = v2Fixture(
+      options.language, options.requestedSessions, options.lexiconMode,
+    );
+    const pl = options.language === "pl";
+    const observation = pl ? "Porównaj zapisane wrażenia z wynikiem i odnotuj rozbieżności. "
+      : "Compare the recorded impressions to the outcome and note any differences. ";
+    const reviews = pl ? "Widoczna jest zmiana jasności, ale położenie pozostaje niepewne. "
+      : "The brightness changes, but the position remains uncertain. ";
+    for (const [index, session] of sessions.entries()) {
+      const review = `${index + 1}. ${reviews.repeat(85).slice(0, 4523)}`;
+      events.get(session.id)![0].content = review;
+      session.postRevealTranscript = serializePostRevealTurn("assistant", review);
+    }
+    await setGuide(options.language, observation.repeat(120).slice(0, 5950));
+    const notes = observation.repeat(60).slice(0, 2950);
+    const notesHash = await sha256Text(notes);
+    vi.spyOn(store, "getExistingViewerNoteBundle").mockResolvedValue({
+      settings: { capacityTokens: 1024, activeVersionId: "notes" },
+      activeVersion: { id: "notes", content: notes, contentSha256: notesHash },
+    } as ViewerNoteBundle);
+    const active = Array.from({ length: 32 }, (_, index) => ({
+      id: `h-${index}`, revision: 1, title: `Hypothesis ${index + 1}`,
+      statement: observation.repeat(12).slice(0, 165), scopeOfClaim: "This profile",
+      nextCheck: "Independent check", reason: "Observed", lifecycle: "open" as const, assessment: "new" as const,
+    }));
+    history.mockResolvedValue({ rows: [], catalog: await makeHypothesisCatalog(1, active, []) });
+    const preview = await prepareDreamingV2(input);
+    expect(preview.blockers, `Hypothesis context has ${preview.hypothesisContextTokens} tokens`).toEqual([]);
+    expect(preview.selection.selected).toHaveLength(options.requestedSessions);
+    expect(preview.hypothesisContextTokens).toBeGreaterThan(7600);
+    expect(preview.hypothesisContextTokens).toBeLessThanOrEqual(8192);
+    const { budgets } = preview.snapshot.preparation.resources;
+    expect(budgets).toHaveLength(dreamingV2Paths(preview.snapshot).length * 2);
+    for (const row of budgets) {
+      expect(row.verified).toBe(true);
+      expect(row.effectiveOutputTokens).toBe(row.requestedOutputTokens);
+      expect(row.requiredContext).toBe(row.inputTokens + row.requestedOutputTokens + 1024);
+      expect(row.requestBytes).toBeLessThan(8 * 1024 * 1024);
+      expect(row.refusal).toBeUndefined();
+      if (process.env.DREAMING_ACCEPTANCE_TRACE === "1") {
+        console.info("D2-6-MEASUREMENT", JSON.stringify({ ...options, hypothesisTokens: preview.hypothesisContextTokens, ...row }));
+      }
+    }
     expect(providerChatAttempt).not.toHaveBeenCalled();
   });
 

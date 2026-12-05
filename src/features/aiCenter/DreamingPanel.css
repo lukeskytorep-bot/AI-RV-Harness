@@ -149,13 +149,17 @@
 .dreaming-rationale { margin-top: 9px !important; padding-top: 7px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
 .dreaming-rationale > small { display: block; margin-bottom: 4px; font-weight: 680; }
 
-.dreaming-hypotheses { grid-column: 1 / -1; min-width: 0; }
+.dreaming-hypotheses { min-width: 0; }
 .dreaming-hypothesis-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 .dreaming-hypothesis-grid article, .dreaming-hypothesis-grid article > div { min-width: 0; overflow-wrap: anywhere; }
 .dreaming-hypothesis-grid .dreaming-disclosure { margin-top: 8px; }
 .dreaming-result-card pre { max-height: 22rem; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 .dreaming-hypotheses button[aria-pressed="true"] { border-color: var(--color-accent, currentColor); font-weight: 600; }
+
+@container dreaming-main (min-width: 600px) {
+  .dreaming-hypothesis-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

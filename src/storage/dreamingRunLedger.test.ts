@@ -1061,6 +1061,30 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
     await expect(open().claim(v2Scope, id, "after-cancel")).rejects.toThrow();
   }, persistedExecutionTimeoutMs);
 
+  it("exports the failed attempt's known usage after reopening", async () => {
+    const { open } = setup();
+    const id = "failed-usage";
+    const store = open();
+    await store.create(v2Scope, id, await v2Snapshot());
+    const lease = await store.claim(v2Scope, id, "usage");
+    const claimed = (await store.get(v2Scope, id))!;
+    const attempt: DreamingV2Attempt = { ...slot0, ownerEpoch: lease.epoch, contractSha256, outcome: null };
+    await store.saveAttempts(v2Scope, id, lease, claimed.revision, [attempt]);
+    const reserved = (await store.get(v2Scope, id))!;
+    const outcome: DreamingV2Attempt["outcome"] = {
+      kind: "failed", reason: "output_limit", evidence: {
+        version: 1, transportOutcome: "response_finished", boundary: "body_read", finishReason: "length",
+        usage: { outputTokens: 32768, costUsd: 0 },
+      },
+    };
+    await store.saveAttempts(v2Scope, id, lease, reserved.revision, [{ ...attempt, outcome }]);
+    await store.updateLease(v2Scope, id, lease, "stop");
+    const repository = { dreamingV2: open() } as unknown as AppRepository;
+    const exported = JSON.parse((await dreamingV2Export({ repository, scope: v2Scope, runId: id })).content);
+    expect(exported.attempts).toEqual([{ ...attempt, outcome }]);
+    expect(exported.attempts[0].outcome.evidence.usage).not.toHaveProperty("inputTokens");
+  }, persistedExecutionTimeoutMs);
+
   it("projects repeat assessments, earlier claims and a historical counterexample from independent runs", async () => {
     const fixture = setup();
     const { open } = fixture;

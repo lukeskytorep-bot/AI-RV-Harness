@@ -475,6 +475,8 @@ function DreamingPanelSession({ repository, profile, viewers, initialViewerId, s
       </ol>
       <details className="dreaming-disclosure">
         <summary>{pl ? "Jak działa Dreaming?" : "How does Dreaming work?"}</summary>
+        <p>{pl ? "Standard V1 przegląda zapisane doświadczenia i może uaktualnić pamięć Viewera. Refleksja V2 dodaje ocenę hipotez oraz decyzję, które z nich warto zapisać w pamięci. Przebiegi obu wariantów są dostępne w historii."
+          : "Standard V1 reviews saved experiences and can update Viewer memory. Reflection V2 also evaluates hypotheses and decides which to consolidate into memory. History shows runs from both variants."}</p>
         <p>{pl ? "Źródła: do 10, 20 lub 30 zakończonych sesji RV i klasycznego Training w wybranym języku. Wykorzystywane są wyłącznie wypowiedzi Viewera po Revealu. Słownik jest dostępny w całości lub poprzez odczyt wybranych pojęć." : "Sources: up to 10, 20 or 30 completed RV and classic Training sessions in the chosen language. Only the Viewer's post-Reveal responses are used. The lexicon is available in full or through selected concept reads."}</p>
         <p>{pl ? "Próba na sucho nie generuje odpowiedzi AI. Sprawdza źródła, pamięć i pojemność trasy. Gdy przewodniki PL i EN się różnią, wybierz wspólną wersję. Start zamraża przygotowanie. STOP wstrzymuje pracę; Wznów korzysta z zapisanego stanu. Anulowanie zachowuje dotychczasowe zapisy." : "Dry run does not generate an AI response. It checks sources, memory and route capacity. If PL and EN guides differ, select the shared version. Start freezes the preparation. STOP pauses work; Resume uses saved state. Cancellation retains existing records."}</p>
       </details>
@@ -602,6 +604,9 @@ function DreamingPanelSession({ repository, profile, viewers, initialViewerId, s
           </details>}
         </section>}
         {saved && <details className="dreaming-card dreaming-disclosure"><summary>{pl ? "Zapisano przygotowany przebieg" : "Prepared run saved"}</summary><code>{saved}</code></details>}
+      {repository.dreamingV2 && selectedViewerId && selectedModelRoute && !v2Error && hypotheses && <DreamingHypotheses repository={repository} scope={{ profileId: profile.id, viewerId: selectedViewerId, modelRoute: selectedModelRoute, language }}
+        key={JSON.stringify([profile.id, selectedViewerId, selectedModelRoute, language])}
+        pl={pl} catalogue={hypotheses.catalog} rows={hypotheses.rows} detail={v2Detail} variant={showingV2 ? 2 : 1} />}
       </div>
 
       <aside className="dreaming-card dreaming-history" aria-label={pl ? "Historia Dreaming" : "Dreaming history"}>
@@ -615,8 +620,7 @@ function DreamingPanelSession({ repository, profile, viewers, initialViewerId, s
           <div className="dreaming-history-actions"><button className="secondary-button" disabled={busy || running} onClick={() => void runAction("open", row)}>{pl ? "Otwórz" : "Open"}</button><button className="secondary-button" disabled={busy || running} onClick={() => void runAction("export", row)}><Download size={15} aria-hidden="true" />{pl ? "Eksportuj" : "Export"}</button></div>
         </li>)}</ul>}
       </aside>
-      {repository.dreamingV2 && selectedViewerId && !v2Error && hypotheses && <DreamingHypotheses repository={repository} key={`${selectedViewerId}:${language}`}
-        pl={pl} catalogue={hypotheses.catalog} rows={hypotheses.rows} detail={v2Detail} variant={showingV2 ? 2 : 1} />}
+
     </div>
   </section>;
 }

@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { memoryCompressionTarget } from "../../aiCenter/memoryValidation";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import type { inspectDreamingV2Run } from "../../dreaming/v2History";
 import {
-  readCanonicalDreamingJson, type DreamingV2Run, type HypothesisCatalog, type HypothesisSettlement,
+  readCanonicalDreamingJson, type DreamingV2Run, type HypothesisCatalog, type HypothesisSettlement, type HypothesisScope,
 } from "../../dreaming/v2StorageContract";
 import type { DreamingV2SettlementRow } from "../../storage/dreamingV2";
 import type { AppRepository } from "../../storage/repository";
@@ -125,6 +125,15 @@ export function DreamingV2Results({
       <summary>{pl ? "Zapisane próby i zużycie" : "Saved attempts and usage"} ({run.attempts.length}/16)</summary>
       <ol className="dreaming-evidence-list">{run.attempts.map(({ operation, turn, slot, outcome, contractSha256 }) => {
         const response = outcome?.kind === "response_received" ? outcome : undefined;
+        const usage = outcome?.kind === "failed" ? outcome.evidence?.usage : response?.receipt.evidence?.usage;
+        const inputTokens = usage?.inputTokens ?? response?.receipt.inputTokens;
+        const outputTokens = usage?.outputTokens ?? response?.receipt.outputTokens;
+        const unknown = pl ? "brak danych" : "not reported";
+        const failure = outcome?.kind === "failed" ? {
+          output_limit: pl ? "Osiągnięto limit wyjścia." : "Output limit reached.",
+          invalid_output: pl ? "Odpowiedź nie spełnia warunków." : "The response did not meet the requirements.",
+          provider_failure: pl ? "Wywołanie dostawcy nie powiodło się." : "The provider call failed.",
+        }[outcome.reason] : undefined;
         const validation = response?.validation;
         const normalization = validation?.kind === "accepted" ? validation.normalization : undefined;
         return <li key={`${operation}:${turn}:${slot}`}>
@@ -144,7 +153,15 @@ export function DreamingV2Results({
             </p>}
             {normalization && <code>{normalization.rawSha256} → {normalization.canonicalSha256}</code>}
             <code>{contractSha256}</code>
-            {response?.receipt.evidence?.usage && <pre>{JSON.stringify(response.receipt.evidence.usage, null, 2)}</pre>}
+            {failure && <p>{failure}</p>}
+            <dl className="dreaming-technical">
+              <dt>{pl ? "Tokeny wejścia" : "Input tokens"}</dt><dd>{inputTokens ?? unknown}</dd>
+              <dt>{pl ? "Tokeny wyjścia" : "Output tokens"}</dt><dd>{outputTokens ?? unknown}</dd>
+              {usage?.reasoningTokens !== undefined && <><dt>{pl ? "Tokeny rozumowania" : "Reasoning tokens"}</dt><dd>{usage.reasoningTokens}</dd></>}
+              {usage?.totalTokens !== undefined && <><dt>{pl ? "Razem tokenów" : "Total tokens"}</dt><dd>{usage.totalTokens}</dd></>}
+              <dt>{pl ? "Koszt (USD)" : "Cost (USD)"}</dt><dd>{usage?.costUsd ?? unknown}</dd>
+            </dl>
+            {usage?.nativeMetrics && <pre>{JSON.stringify(usage.nativeMetrics, null, 2)}</pre>}
             {response && <pre>{response.receipt.text}</pre>}
           </details>
         </li>;
@@ -153,16 +170,40 @@ export function DreamingV2Results({
   </section>;
 }
 
-export function DreamingHypotheses({ repository, pl, catalogue, rows, detail, variant }: {
-  repository: AppRepository; pl: boolean; catalogue: HypothesisCatalog; rows: DreamingV2SettlementRow[]; detail?: Detail; variant: 1 | 2;
+type SourceAvailability = "available" | "unavailable" | "read_failed";
+
+export function DreamingHypotheses({ repository, scope, pl, catalogue, rows, detail, variant }: {
+  repository: AppRepository; scope: HypothesisScope; pl: boolean; catalogue: HypothesisCatalog;
+  rows: DreamingV2SettlementRow[]; detail?: Detail; variant: 1 | 2;
 }) {
   const [resolved, setResolved] = useState(false);
-  const [availability, setAvailability] = useState<Record<string, boolean>>({});
-  const scope = detail?.run.scope.profileId;
+  const scopeKey = JSON.stringify([scope.profileId, scope.viewerId, scope.modelRoute, scope.language]);
+  const pending = useRef(new Map<string, symbol>());
+  const [checks, setChecks] = useState<{ key: string; repository: AppRepository; results: Map<string, SourceAvailability> }>();
+  const availability = checks?.key === scopeKey && checks.repository === repository ? checks.results : undefined;
+
+  useEffect(() => {
+    const current = new Map<string, symbol>();
+    pending.current = current;
+    return () => current.clear();
+  }, [scopeKey, repository]);
+
   async function checkSources(ids: string[]) {
-    const results = await Promise.allSettled(ids.map(async id => [id, (await repository.getRvSession(id))?.profileId === scope] as const));
-    setAvailability(previous => ({ ...previous,
-      ...Object.fromEntries(results.flatMap(result => result.status === "fulfilled" ? [result.value] : [])) }));
+    const active = pending.current;
+    const request = Symbol();
+    for (const id of ids) active.set(id, request);
+    const results = await Promise.allSettled(ids.map(async id => (await repository.getRvSession(id))?.profileId === scope.profileId));
+    const completed = results.flatMap((result, index): Array<[string, SourceAvailability]> => {
+      const id = ids[index];
+      if (active.get(id) !== request) return [];
+      active.delete(id);
+      return [[id, result.status === "rejected" ? "read_failed" : result.value ? "available" : "unavailable"]];
+    });
+    if (completed.length) setChecks(previous => {
+      const next = new Map(previous?.key === scopeKey && previous.repository === repository ? previous.results : []);
+      for (const [id, status] of completed) next.set(id, status);
+      return { key: scopeKey, repository, results: next };
+    });
   }
   const [limit, setLimit] = useState(8);
   const revisions = useMemo(() => rows.map(row => ({ ...row, result: readCanonicalDreamingJson<HypothesisSettlement>(row.payload) })), [rows]);
@@ -205,7 +246,7 @@ export function DreamingHypotheses({ repository, pl, catalogue, rows, detail, va
         {active && <p>{active.statement}</p>}
         {active && <p><strong>{pl ? "Do sprawdzenia" : "To investigate"}</strong> {active.nextCheck}</p>}
         <details className="dreaming-disclosure" onToggle={event => {
-          if (event.currentTarget.open && scope) {
+          if (event.currentTarget.open) {
             void checkSources([...new Set(evidence.slice(-12).map(item => item.sessionId))]);
           }
         }}><summary>{pl ? "Dowody i historia" : "Evidence and history"}</summary>
@@ -214,7 +255,8 @@ export function DreamingHypotheses({ repository, pl, catalogue, rows, detail, va
             const revision = row.result.revisions.find(item => item.id === entry.id)!;
             return <li key={`${row.runId}:${revision.revision}`}>{new Date(row.createdAt).toLocaleDateString(pl ? "pl" : "en")} · {assessments[revision.assessment]} · {revision.reason}</li>;
           })}</ul>
-          <ul className="dreaming-evidence-list">{evidence.slice(-12).reverse().map((item, index) => <li key={`${item.eventId}:${index}`}>{item.reason}{availability[item.sessionId] === false && <small>{pl ? "Źródło jest niedostępne." : "Source is unavailable."}</small>}</li>)}</ul>
+          <ul className="dreaming-evidence-list">{evidence.slice(-12).reverse().map((item, index) => <li key={`${item.eventId}:${index}`}>{item.reason}{availability?.get(item.sessionId) === "unavailable" && <small>{pl ? "Źródło jest niedostępne." : "Source is unavailable."}</small>}
+            {availability?.get(item.sessionId) === "read_failed" && <small>{pl ? "Nie udało się sprawdzić źródła." : "Could not check the source."}</small>}</li>)}</ul>
           <code>{entry.id}</code>
         </details>
       </div></article>;
