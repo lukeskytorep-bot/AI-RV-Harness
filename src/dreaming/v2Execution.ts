@@ -1,6 +1,7 @@
+import { readDreamingDocumentTask, validateDreamingV2Document } from "./v2Consolidation";
 import { DreamingCapacityError, formatDreamingV2Diagnostic } from "./v2Diagnostics";
 import { sha256Text } from "../application/sha256";
-import { dispatchDreamingV2Attempt, DreamingV2PreflightRefusal, type DreamingV2ExecutionInput } from "./attemptExecution";
+import { dispatchDreamingV2Attempt, DreamingV2MemoryConflict, DreamingV2PreflightRefusal, type DreamingV2ExecutionInput } from "./attemptExecution";
 import { dreamingReviewProgress, nextDreamingReviewTurn, parseDreamingReviewReply } from "./review";
 import { mayRetryDreamingAttempt, type DreamingLease } from "./run";
 import { decodeDreamingV2Json, DREAMING_V2_NORMALIZER_VERSION } from "./v2Json";
@@ -52,7 +53,8 @@ async function acceptedReflection(run: DreamingV2Run) {
 }
 
 async function acceptedPlan(run: DreamingV2Run) {
-  const prior = run.attempts.at(-1);
+  const prior = run.attempts.find(item => item.operation === "reconsideration"
+    && item.outcome?.kind === "response_received" && item.outcome.validation?.kind === "accepted");
   if (prior?.operation !== "reconsideration" || prior.outcome?.kind !== "response_received"
     || prior.outcome.validation?.kind !== "accepted") return undefined;
   const reflection = await acceptedReflection(run);
@@ -62,7 +64,7 @@ async function acceptedPlan(run: DreamingV2Run) {
   return { settlement: result.settlement, plan: result.plan, canonicalPlan: result.canonical };
 }
 
-/** Run the V2 analysis pipeline. Consolidation consumes its committed plan in D2-4. */
+/** Run or recover the analysis before activating any changes to Viewer documents. */
 export async function executeDreamingV2Analysis(input: DreamingV2ExecutionInput) {
   const { repository, scope, runId } = input;
   const store = repository.dreamingV2;
@@ -131,6 +133,97 @@ export async function executeDreamingV2Analysis(input: DreamingV2ExecutionInput)
     if (!(error instanceof DreamingV2PreflightRefusal)) throw error;
     await store.updateLease(scope, runId, lease, "stop", error.code);
     return { state: "failed", reason: error.code } as const;
+  } finally {
+    const current = await store.get(scope, runId);
+    if (current?.owner === lease.owner && current.ownerEpoch === lease.epoch && current.expiresAt > Date.now()) {
+      await store.updateLease(scope, runId, lease, "stop");
+    }
+  }
+}
+
+/** Complete a freshly prepared V2 run, restarting from its last durable document checkpoint. */
+export async function executeDreamingV2(input: DreamingV2ExecutionInput) {
+  const { repository, scope, runId, signal } = input;
+  const store = repository.dreamingV2;
+  const analysis = await executeDreamingV2Analysis(input);
+  if (analysis.state !== "settled") return analysis;
+  const load = async () => {
+    const run = await store.get(scope, runId);
+    if (!run) throw new Error("Dreaming V2 run disappeared.");
+    return run;
+  };
+  const initial = await load();
+  if (initial.snapshot.preparation.resources.consolidationProtocol !== 1) return analysis;
+  const hasCompletedWork = (run: DreamingV2Run) => analysis.settlement.revisions.length > 0
+    || Object.values(run.memoryV2 ?? {}).some(document => ["updated", "no_change"].includes(document.status));
+  const refused = (run: DreamingV2Run, reason: NonNullable<DreamingV2Run["preflightRefusal"]>) =>
+    ({ state: hasCompletedWork(run) ? "partial" : "failed", reason, documents: run.memoryV2 } as const);
+  if (initial.preflightRefusal) return refused(initial, initial.preflightRefusal);
+
+  const settled = (run: DreamingV2Run) => {
+    const { field_guide: guide, viewer_notes: notes } = run.memoryV2 ?? {};
+    if (guide?.status === "conflict" || notes?.status === "conflict") return { state: "conflict", documents: run.memoryV2 } as const;
+    if (!notes || !guide) return undefined;
+    const preserved = [guide, notes].some(document => document.status === "preserved");
+    const state = preserved ? hasCompletedWork(run) ? "partial" : "failed" : "completed";
+    return { state, documents: run.memoryV2 } as const;
+  };
+  const existing = settled(initial);
+  if (existing) return existing;
+  signal?.throwIfAborted();
+  const lease = await store.claim(scope, runId, crypto.randomUUID());
+  try {
+    for (;;) {
+      signal?.throwIfAborted();
+      const run = await load();
+      const result = settled(run);
+      if (result) return result;
+      const stage = run.memoryV2?.field_guide ? "viewer_notes" : "field_guide";
+      const { task } = await readDreamingDocumentTask(run, stage, analysis.canonicalPlan, run.memoryV2?.field_guide?.promotedKeys);
+      const finish = async (mode: "apply" | "preserve_exhausted" | "skip" | "conflict") => {
+        signal?.throwIfAborted();
+        await store.settleMemory(scope, runId, lease, stage, analysis.canonicalPlan, mode);
+      };
+      if (!task.maintenance.length && !task.promotions.length) {
+        await finish("skip");
+        continue;
+      }
+
+      const attempts = run.attempts.filter(attempt => attempt.operation === stage);
+      const prior = attempts.at(-1);
+      const outcome = prior?.outcome;
+      if (outcome === null || outcome?.kind === "dispatch_unknown") return { state: "uncertain" } as const;
+      if (outcome?.kind === "response_received") {
+        if (outcome.validation?.kind === "accepted") {
+          await finish("apply");
+          continue;
+        }
+        if (!outcome.validation) {
+          const first = attempts[0].outcome;
+          const previous = prior?.slot === 1 && first?.kind === "response_received" && first.validation?.kind === "rejected"
+            ? first.receipt.text : undefined;
+          const result = await validateDreamingV2Document(run, stage, task, outcome.receipt.text, previous);
+          signal?.throwIfAborted();
+          await recordValidation(input, run, lease, result.validation);
+          continue;
+        }
+      }
+      if (prior?.slot === 1) {
+        await finish("preserve_exhausted");
+        continue;
+      }
+      try {
+        await dispatchDreamingV2Attempt(input, lease, run, { operation: stage, turn: 0, slot: prior ? 1 : 0 },
+          undefined, rejectionDiagnostic(prior), analysis.canonicalPlan);
+      } catch (error) {
+        if (!(error instanceof DreamingV2MemoryConflict)) throw error;
+        await finish("conflict");
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof DreamingV2PreflightRefusal)) throw error;
+    await store.updateLease(scope, runId, lease, "stop", error.code);
+    return refused(await load(), error.code);
   } finally {
     const current = await store.get(scope, runId);
     if (current?.owner === lease.owner && current.ownerEpoch === lease.epoch && current.expiresAt > Date.now()) {

@@ -125,6 +125,7 @@ export type DatabaseWriteOperation =
   | "dreaming_update_run"
   | "dreaming_v2_update_run"
   | "dreaming_v2_settle"
+  | "dreaming_v2_settle_memory"
   | "continuation_clear_chat_capture_marker_01"
   | "continuation_insert_session_event_provider_state_01"
   | "sqlite_update_workspaces_01"
@@ -143,6 +144,8 @@ WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5
   AND (
     json_extract(snapshot_json, '$.preparation.resources.preparationProtocol') IS NOT 1
     OR json_array_length($1, '$.attempts') <= json_array_length(progress_json, '$.attempts')
+    OR (json_extract(snapshot_json, '$.preparation.resources.consolidationProtocol') IS 1
+      AND json_extract($1, '$.attempts[#-1].operation') IN ('field_guide', 'viewer_notes'))
     OR EXISTS (
       SELECT 1 FROM dreaming_memory_bases b
       LEFT JOIN field_guide_settings pl ON pl.ai_identity_id = b.viewer_id AND pl.language = 'pl'
@@ -166,6 +169,39 @@ WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5
     )
   )`;
 export const DREAMING_V2_SETTLE_SQL = "INSERT INTO dreaming_hypothesis_settlements (run_id, run_revision, owner, owner_epoch, payload, payload_sha256, base_revision, base_sha256, result_revision, result_sha256, created_at) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11 FROM dreaming_runs WHERE id = $1 AND profile_id = $12 AND viewer_id = $13 AND json_extract(snapshot_json, '$.modelRoute') = $14 AND json_extract(snapshot_json, '$.language') = $15";
+
+export const DREAMING_V2_MEMORY_SQL = `INSERT INTO dreaming_memory_settlements (run_id, stage, status, version_id, plan_json, created_at)
+SELECT run_id, $2, CASE result_status WHEN 'skipped' THEN 'no_change' ELSE result_status END,
+  CASE result_status WHEN 'updated' THEN $4 WHEN 'conflict' THEN NULL ELSE base_id END,
+  json_set($3,
+    '$.journal', CASE result_status WHEN 'updated' THEN json_extract($3, '$.journal') ELSE NULL END,
+    '$.promotions', CASE result_status WHEN 'updated' THEN json_extract($3, '$.promotions') ELSE json_array() END,
+    '$.result', json_object(
+      'status', result_status,
+      'versionId', CASE result_status WHEN 'updated' THEN $4 WHEN 'conflict' THEN NULL ELSE base_id END,
+      'documentSha256', CASE result_status WHEN 'updated' THEN json_extract($3, '$.contentSha256') ELSE base_hash END,
+      'journalSha256', CASE result_status WHEN 'updated' THEN json_extract($3, '$.journal.sha256') ELSE NULL END,
+      'blockedPromotionKeys', json_extract($3, '$.blockedPromotionKeys'),
+      'promotedKeys', json(CASE result_status WHEN 'updated' THEN
+        (SELECT json_group_array(json_extract(p.value, '$.key')) FROM json_each($3, '$.promotions') p)
+        ELSE '[]' END)
+    )
+  ), $5
+FROM (
+  SELECT b.run_id,
+    CASE $2 WHEN 'field_guide' THEN b.expected_guide_id ELSE b.expected_notes_id END AS base_id,
+    CASE $2 WHEN 'field_guide' THEN b.expected_guide_hash ELSE b.expected_notes_hash END AS base_hash,
+    CASE
+      WHEN NOT EXISTS (SELECT 1 FROM dreaming_v2_document_ready WHERE run_id = b.run_id)
+        OR json_extract($3, '$.mode') = 'conflict' THEN 'conflict'
+      WHEN json_extract($3, '$.mode') = 'skip' THEN 'skipped'
+      WHEN json_extract($3, '$.mode') = 'preserve_exhausted' THEN 'preserved'
+      WHEN json_type($3, '$.content') IS NOT 'text'
+        OR json_extract($3, '$.contentSha256') IS CASE $2 WHEN 'field_guide' THEN b.expected_guide_hash ELSE b.expected_notes_hash END THEN 'no_change'
+      ELSE 'updated'
+    END AS result_status
+  FROM dreaming_v2_document_state b WHERE b.run_id = $1 AND b.profile_id = $6 AND b.viewer_id = $7
+)`;
 
 export const DREAMING_SETTLEMENT_SQL = `INSERT INTO dreaming_memory_settlements (run_id, stage, status, version_id, plan_json, created_at)
 SELECT b.run_id, $1,
@@ -327,6 +363,7 @@ const WRITE_OPERATIONS = new Map<string, DatabaseWriteOperation>([
   ["INSERT INTO dreaming_runs (id, profile_id, viewer_id, revision, snapshot_json, snapshot_sha256, created_at, progress_json) SELECT $1,$2,$3,0,$4,$5,$6,$7 WHERE json_type($4, '$.preparation.memory.guideHashes') IS NULL OR (json_type($8) = 'object' AND NOT EXISTS (SELECT 1 FROM json_each($4, '$.preparation.memory.guideHashes') proof LEFT JOIN field_guide_settings settings ON settings.ai_identity_id = $3 AND settings.language = proof.key LEFT JOIN field_guide_versions version ON version.id = settings.active_version_id WHERE settings.active_version_id IS NOT json_extract($8, '$.' || proof.key || '.id') OR version.content_sha256 IS NOT proof.value OR version.content IS NOT json_extract($8, '$.' || proof.key || '.content'))) ON CONFLICT(id) DO NOTHING", "dreaming_insert_run"],
   [normalizeWriteSql(DREAMING_V2_UPDATE_SQL), "dreaming_v2_update_run"],
   [DREAMING_V2_SETTLE_SQL, "dreaming_v2_settle"],
+  [normalizeWriteSql(DREAMING_V2_MEMORY_SQL), "dreaming_v2_settle_memory"],
   [normalizeWriteSql(DREAMING_SETTLEMENT_SQL), "dreaming_settle_memory"],
   ["UPDATE dreaming_runs SET revision = revision + 1, progress_json = $1 WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5 AND json_extract(snapshot_json, '$.version') = 1 AND EXISTS (SELECT 1 FROM profiles WHERE id = $3 AND archived_at IS NULL) AND (json_type(progress_json, '$.memoryConflict') IS NULL OR (json_extract(progress_json, '$.memoryConflict') IS json_extract($1, '$.memoryConflict') AND json_array_length(progress_json, '$.attempts') = json_array_length($1, '$.attempts')))", "dreaming_update_run"],
   ["UPDATE chat_messages SET metadata_json = json_remove(metadata_json, '$.continuationCaptureInvalid') WHERE thread_id = $1 AND role = 'assistant' AND CASE WHEN json_valid(metadata_json) THEN json_type(metadata_json, '$.continuationCaptureInvalid') IS NOT NULL ELSE 0 END", "continuation_clear_chat_capture_marker_01"],

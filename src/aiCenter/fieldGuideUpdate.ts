@@ -1,4 +1,4 @@
-import { estimateFieldGuideTokens, FieldGuideCapacityError, parseFieldGuideUpdate, validateFieldGuideUpdateContent, type ParsedUpdate } from "./memoryValidation";
+import { memoryCompressionTarget, estimateFieldGuideTokens, FieldGuideCapacityError, parseFieldGuideUpdate, validateFieldGuideUpdateContent, type ParsedUpdate } from "./memoryValidation";
 import { assertTrainingLearningMessages, validateTrainingSessionTargetCode } from "../training/targetCode";
 import { withRvWorkflow } from "../application/workflowOwnership";
 import { assertLearningBudgetPolicy, type LearningBudgetPolicy } from "../providers/operationResourceProfiles";
@@ -269,7 +269,7 @@ export function renderFieldGuideCapacityRetry(
 ): string {
   const currentSize = estimateFieldGuideTokens(currentDocument);
   const rejectedSize = estimateFieldGuideTokens(rejectedFieldGuide);
-  const targetTokens = Math.floor(capacityTokens * 0.9);
+  const targetTokens = memoryCompressionTarget(capacityTokens);
   const overage = Math.max(0, rejectedSize - capacityTokens);
   const measurement = language === "pl" ? `Estymator Harness: znaki / 3,5 × 1,15. Przekroczenie: ${overage} tokenów.`
     : `Harness estimator: characters / 3.5 × 1.15. Overage: ${overage} tokens.`;

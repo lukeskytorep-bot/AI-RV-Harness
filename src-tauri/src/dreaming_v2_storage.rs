@@ -92,7 +92,7 @@ fn invalid_normalization(normalization: &Value, receipt: &Value) -> bool {
     let Some(operations) = normalization["operations"].as_array() else {
         return true;
     };
-    let allowed = ["bom", "outer_whitespace", "fence", "trailing_commas"];
+    let allowed = ["bom", "outer_whitespace", "fence", "trailing_commas", "document_alias"];
     let mut previous = None;
     for operation in operations {
         let Some(index) = allowed.iter().position(|name| Some(*name) == operation.as_str()) else {
@@ -259,6 +259,32 @@ impl Catalog {
     }
 }
 
+fn apply_promotions(catalog: &mut Catalog, plan: &Value) -> Result<(), String> {
+    let revisions = list(plan, "revisions")?;
+    if revisions.is_empty() || revisions.len() > 8 || !list(plan, "evidence")?.is_empty() {
+        return Err("Invalid Dreaming V2 promotion journal".to_string());
+    }
+    for item in revisions {
+        let id = text(item, "id")?;
+        let position = catalog.active.iter().position(|old| old["id"] == id)
+            .ok_or_else(|| "Dreaming V2 promotion has no open hypothesis".to_string())?;
+        let mut expected = catalog.active.remove(position);
+        let revision = expected["revision"].as_u64().and_then(|revision| revision.checked_add(1))
+            .ok_or_else(|| "Invalid Dreaming V2 promotion revision".to_string())?;
+        expected["lifecycle"] = json!("promoted");
+        expected["revision"] = json!(revision);
+        if &expected != item {
+            return Err("Dreaming V2 promotion modified the hypothesis".to_string());
+        }
+        catalog.terminal.insert(0, json!({
+            "id": id, "revision": revision, "title": item["title"], "lifecycle": "promoted"
+        }));
+    }
+    catalog.terminal.truncate(16);
+    catalog.revision += 1;
+    Ok(())
+}
+
 async fn load_catalog(
     connection: &mut SqliteConnection,
     profile: &str,
@@ -295,7 +321,14 @@ async fn load_catalog(
         if base_revision != catalog.revision || base_hash != hash {
             return Err("Invalid Dreaming V2 settlement history".to_string());
         }
-        catalog.apply(&checked_plan(&payload, &checksum)?)?;
+        let plan = checked_plan(&payload, &checksum)?;
+        // Settlements on the original journal could never contain promoted revisions.
+        // On schema 049 only immutable document settlements contribute this row shape.
+        if list(&plan, "revisions")?.iter().any(|item| item["lifecycle"] == "promoted") {
+            apply_promotions(&mut catalog, &plan)?;
+        } else {
+            catalog.apply(&plan)?;
+        }
         hash = catalog.hash()?;
         if result_revision != catalog.revision || result_hash != hash {
             return Err("Invalid Dreaming V2 settlement history".to_string());
@@ -386,6 +419,145 @@ pub(crate) async fn validate_settlement(transaction: &mut Transaction<'_, Sqlite
     Ok(())
 }
 
+pub(crate) async fn validate_document(transaction: &mut Transaction<'_, Sqlite>, values: &[Value]) -> Result<(), String> {
+    let invalid = || "Invalid Dreaming V2 document settlement".to_string();
+    let run_id = bind_text(values, 0)?;
+    let stage = bind_text(values, 1)?;
+    let plan = parse(bind_text(values, 2)?)?;
+    let profile = bind_text(values, 5)?;
+    let viewer = bind_text(values, 6)?;
+    let (snapshot, snapshot_hash, progress, guide_plan) = sqlx::query_as::<_, (String, String, String, Option<String>)>(
+        "SELECT b.snapshot_json, b.snapshot_sha256, b.progress_json, b.guide_plan FROM dreaming_v2_document_state b WHERE b.run_id = $1 AND b.profile_id = $2 AND b.viewer_id = $3",
+    )
+    .bind(run_id).bind(profile).bind(viewer)
+    .fetch_one(&mut **transaction).await.map_err(|error| error.to_string())?;
+    if digest(&snapshot) != snapshot_hash || !matches!(stage, "field_guide" | "viewer_notes") || plan["v2"] != 1 || plan["stage"] != stage {
+        return Err(invalid());
+    }
+    let snapshot = parse(&snapshot)?;
+    let route = text(&snapshot, "modelRoute")?;
+    let language = text(&snapshot, "language")?;
+    let progress = parse(&progress)?;
+    let attempts = list(&progress, "attempts")?;
+    let final_analysis = attempts.iter().find(|attempt| attempt["operation"] == "reconsideration"
+        && attempt["outcome"]["validation"]["kind"] == "accepted").ok_or_else(invalid)?;
+    let analysis_text = text(&plan, "analysisCanonical")?;
+    let analysis = parse(analysis_text)?;
+    if digest(analysis_text) != text(&final_analysis["outcome"]["validation"]["normalization"], "canonicalSha256")? {
+        return Err(invalid());
+    }
+
+    let guide_plan = guide_plan.as_deref().map(parse).transpose()?.unwrap_or(Value::Null);
+    let guide_keys = guide_plan["result"]["promotedKeys"].as_array();
+    let approved: Vec<&Value> = list(&analysis, "decisions")?.iter().filter(|decision| {
+        let promotion = &decision["promotion"];
+        decision["action"] == "PROMOTE" && promotion["destination"] == stage
+            && promotion["requiresGuideKeys"].as_array().is_some_and(|dependencies| {
+                dependencies.iter().all(|key| guide_keys.is_some_and(|keys| keys.contains(key)))
+            })
+    }).collect();
+    let maintenance: Vec<&Value> = list(&analysis, "maintenance")?.iter()
+        .filter(|item| item["destination"] == stage).collect();
+    let mode = text(&plan, "mode")?;
+    let promotions = list(&plan, "promotions")?;
+    let journal = &plan["journal"];
+    if mode != "apply" {
+        if !matches!(mode, "skip" | "preserve_exhausted" | "conflict")
+            || (mode == "skip" && (!approved.is_empty() || !maintenance.is_empty()))
+            || !promotions.is_empty() || !journal.is_null() || !plan["content"].is_null() {
+            return Err(invalid());
+        }
+        return Ok(());
+    }
+
+    let document_string = text(&plan, "canonicalDocument")?;
+    let document = parse(document_string)?;
+    let attempt = attempts.iter().rev().find(|attempt| attempt["operation"] == stage).ok_or_else(invalid)?;
+    let outcome = &attempt["outcome"];
+    let receipt = &outcome["receipt"];
+    let validation = &outcome["validation"];
+    let field = if stage == "field_guide" { "fieldGuide" } else { "notes" };
+    let keys = list(&document, "promotedKeys")?;
+    if canonical(&document)? != document_string || digest(document_string) != text(&plan, "acceptedSha256")?
+        || validation["acceptedSha256"] != plan["acceptedSha256"] || validation["normalization"]["canonicalSha256"] != plan["acceptedSha256"]
+        || receipt["rawSha256"] != plan["responseSha256"] || attempt["contractSha256"] != plan["contractSha256"]
+        || document["changeSummary"] != plan["changeSummary"] || document["sourceIds"] != plan["sourceIds"] {
+        return Err(invalid());
+    }
+
+    if document["decision"] == "NO_CHANGE" {
+        if !document[field].is_null() || !keys.is_empty() || !promotions.is_empty() || !journal.is_null() || !plan["content"].is_null() {
+            return Err(invalid());
+        }
+        return Ok(());
+    }
+    let content = text(&document, field)?;
+    if document["decision"] != "UPDATE" || content != text(&plan, "content")?
+        || digest(content) != text(&plan, "contentSha256")? || empty_js_text(content) {
+        return Err(invalid());
+    }
+    let source_ids = list(&plan, "sourceIds")?;
+    let sources = list(&snapshot, "sources")?;
+    let mut citations = HashSet::new();
+    if source_ids.is_empty() || !source_ids.iter().all(|source| {
+        source.as_str().is_some_and(|id| citations.insert(id))
+            && (maintenance.iter().any(|item| item["sourceIds"].as_array().is_some_and(|ids| ids.contains(source)))
+                || approved.iter().any(|item| item["candidate"]["evidence"].as_array().is_some_and(|evidence| {
+                    evidence.iter().any(|entry| sources.iter().any(|frozen| frozen["eventId"] == entry["eventId"] && &frozen["sessionId"] == source))
+                })))
+    }) {
+        return Err(invalid());
+    }
+
+    let base = if stage == "field_guide" { "expectedGuideHash" } else { "expectedNotesHash" };
+    let unchanged = plan["contentSha256"] == plan[base];
+    let mut declared = HashSet::new();
+    for key in keys {
+        let id = key.as_str().ok_or_else(invalid)?;
+        let decision = approved.iter().find(|decision| decision["key"] == *key).ok_or_else(invalid)?;
+        if !declared.insert(id) || !content.contains(text(&decision["promotion"], "text")?) {
+            return Err(invalid());
+        }
+    }
+    if (keys.is_empty() && maintenance.is_empty()) || (!unchanged && keys.len() != promotions.len()) {
+        return Err(invalid());
+    }
+    if keys.is_empty() || unchanged {
+        if !promotions.is_empty() || !journal.is_null() {
+            return Err(invalid());
+        }
+        return Ok(());
+    }
+
+    let mut catalog = load_catalog(transaction, profile, viewer, route, language).await?;
+    let delta = checked_plan(text(journal, "payload")?, text(journal, "sha256")?)?;
+    let revisions = list(&delta, "revisions")?;
+    if journal["runId"] != run_id || journal["stage"] != stage || delta["receiptSha256"] != receipt["rawSha256"]
+        || journal["baseRevision"] != catalog.revision || text(journal, "baseSha256")? != catalog.hash()?
+        || promotions.len() != revisions.len() {
+        return Err(invalid());
+    }
+    for ((promotion, revision), key) in promotions.iter().zip(revisions).zip(keys) {
+        let decision = approved.iter().find(|decision| decision["key"] == *key).ok_or_else(invalid)?;
+        let candidate_key = key.as_str().ok_or_else(invalid)?;
+        let expected_id = if !list(&snapshot["hypotheses"], "active")?.iter().any(|item| item["id"] == candidate_key) {
+            format!("hyp-{}", digest(&canonical(&json!([run_id, candidate_key]))?))
+        } else {
+            candidate_key.to_owned()
+        };
+        if promotion["key"] != *key || promotion["hypothesisId"] != expected_id || revision["id"] != expected_id
+            || promotion["text"] != decision["promotion"]["text"]
+            || promotion["requiresGuideKeys"] != decision["promotion"]["requiresGuideKeys"] {
+            return Err(invalid());
+        }
+    }
+    apply_promotions(&mut catalog, &delta)?;
+    if journal["resultRevision"] != catalog.revision || text(journal, "resultSha256")? != catalog.hash()? {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{canonical, checked_plan, digest, invalid_normalization, parse, validate_progress, Catalog};
@@ -420,7 +592,7 @@ mod tests {
         let receipt = json!({ "rawSha256": digest("raw") });
         let mut checkpoint = json!({
             "version": 1,
-            "operations": ["bom", "fence", "trailing_commas"],
+            "operations": ["bom", "fence", "trailing_commas", "document_alias"],
             "rawSha256": digest("raw"),
             "canonicalSha256": digest("canonical"),
         });
@@ -447,6 +619,67 @@ mod tests {
         assert!(catalog.active.is_empty());
         assert_eq!(catalog.terminal[0]["id"], "h");
         assert!(catalog.apply(&first).is_err());
+    }
+
+    #[tokio::test]
+    async fn document_settlement_binds_approved_plan_receipt_and_source() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE dreaming_v2_document_state (run_id TEXT, profile_id TEXT, viewer_id TEXT,
+               snapshot_json TEXT, snapshot_sha256 TEXT, progress_json TEXT, guide_plan TEXT);",
+        ).execute(&pool).await.unwrap();
+        let snapshot = r#"{"modelRoute":"route","language":"pl","sources":[{"eventId":"e","sessionId":"s"}]}"#;
+        let analysis = canonical(&json!({"decisions": [], "maintenance": [
+            {"destination":"field_guide", "priorText":"old", "intent":"revise", "sourceIds":["s"]}
+        ]})).unwrap();
+        let document = json!({"decision":"UPDATE", "fieldGuide":"complete guide 🧪", "changeSummary":"revised",
+            "sourceIds":["s"], "promotedKeys":[]});
+        let canonical_document = canonical(&document).unwrap();
+        let accepted = digest(&canonical_document);
+        let receipt = digest("receipt");
+        let contract = digest("request");
+        let progress = json!({"attempts": [
+            {"operation":"reconsideration","outcome":{"validation":{"kind":"accepted","normalization":{"canonicalSha256":digest(&analysis)}}}},
+            {"operation":"field_guide","contractSha256":contract,"outcome":{"validation":{
+                "kind":"accepted","acceptedSha256":accepted,"normalization":{"canonicalSha256":accepted}},
+                "receipt":{"rawSha256":receipt}}}
+        ]});
+        sqlx::query("INSERT INTO dreaming_v2_document_state VALUES ('run','p','v',$1,$2,$3,NULL)")
+            .bind(snapshot).bind(digest(snapshot)).bind(progress.to_string()).execute(&pool).await.unwrap();
+        let plan = json!({"stage":"field_guide", "v2":1, "mode":"apply", "promotions":[], "journal":null, "analysisCanonical":analysis,
+            "canonicalDocument":canonical_document, "acceptedSha256":accepted, "responseSha256":receipt, "contractSha256":contract,
+            "content":document["fieldGuide"], "contentSha256":digest(document["fieldGuide"].as_str().unwrap()),
+            "changeSummary":document["changeSummary"], "sourceIds":document["sourceIds"]});
+        let validate = |plan: serde_json::Value| vec![json!("run"), json!("field_guide"), json!(plan.to_string()),
+            json!("doc"), json!("t"), json!("p"), json!("v")];
+        let mut transaction = pool.begin().await.unwrap();
+        assert!(super::validate_document(&mut transaction, &validate(plan.clone())).await.is_ok());
+        let mut tampered = plan.clone();
+        tampered["content"] = json!("foreign document");
+        tampered["contentSha256"] = json!(digest("foreign document"));
+        assert!(super::validate_document(&mut transaction, &validate(tampered)).await.is_err());
+        let mut refused = plan;
+        refused["mode"] = json!("skip");
+        refused["content"] = serde_json::Value::Null;
+        assert!(super::validate_document(&mut transaction, &validate(refused)).await.is_err());
+    }
+
+    #[test]
+    fn only_a_document_journal_can_promote_the_exact_open_revision() {
+        let mut catalog = Catalog::default();
+        let initial = json!({"id":"h","revision":1,"title":"Title","statement":"Statement",
+            "scopeOfClaim":"Scope","nextCheck":"Check","reason":"Reason","lifecycle":"open","assessment":"new"});
+        catalog.apply(&json!({"revisions":[initial], "evidence":[]})).unwrap();
+        let mut terminal = initial;
+        terminal["lifecycle"] = json!("promoted");
+        terminal["revision"] = json!(2);
+        let journal = json!({"revisions":[terminal], "evidence":[]});
+        assert!(catalog.apply(&journal).is_err());
+        super::apply_promotions(&mut catalog, &journal).unwrap();
+        assert_eq!(catalog.revision, 2);
+        assert!(catalog.active.is_empty());
+        assert_eq!(catalog.terminal[0]["lifecycle"], "promoted");
+        assert!(super::apply_promotions(&mut catalog, &journal).is_err());
     }
 
     #[tokio::test]

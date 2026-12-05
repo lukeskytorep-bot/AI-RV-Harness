@@ -1,7 +1,7 @@
 import { assertDreamingText } from "./run";
 
 export const DREAMING_V2_NORMALIZER_VERSION = 1;
-export type DreamingV2JsonOperation = "bom" | "outer_whitespace" | "fence" | "trailing_commas";
+export type DreamingV2JsonOperation = "bom" | "outer_whitespace" | "fence" | "trailing_commas" | "document_alias";
 
 const whitespace = /[\x20\t\r\n]*/y;
 const stringToken = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;
@@ -84,4 +84,17 @@ export function decodeDreamingV2Json(raw: string) {
   }
   segments.push(input.slice(start));
   return { value: JSON.parse(segments.join("")) as Record<string, unknown>, operations };
+}
+
+export function decodeDreamingV2MemoryJson(raw: string, stage: "field_guide" | "viewer_notes") {
+  const decoded = decodeDreamingV2Json(raw);
+  const { value, operations } = decoded;
+  const field = stage === "field_guide" ? "fieldGuide" : "notes";
+  if (value.decision === "UPDATE" && typeof value.content === "string" && value.content.trim()
+    && typeof value.changeSummary === "string" && (!Object.hasOwn(value, field) || value[field] === value.changeSummary)) {
+    value[field] = value.content;
+    delete value.content;
+    operations.push("document_alias");
+  }
+  return decoded;
 }

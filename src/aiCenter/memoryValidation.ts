@@ -67,3 +67,7 @@ export function validateViewerNoteContent(content: string, capacity: ViewerNoteC
   const dangerous = /\[(?:END VIEWER NOTES DATA|SYSTEM|DEVELOPER)\]/i;
   if (dangerous.test(content)) throw new Error("Viewer Notes contain a reserved control delimiter.");
 }
+
+export function memoryCompressionTarget(capacityTokens: number): number {
+  return Math.floor(capacityTokens * 0.9);
+}

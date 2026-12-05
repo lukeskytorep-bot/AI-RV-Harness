@@ -1431,6 +1431,31 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
             return Err("backup database is missing Dreaming V2 evidence history protection".to_string());
         }
     }
+    if migration_version >= 49 {
+        let objects = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'view' AND name IN ('dreaming_v2_document_state','dreaming_v2_document_ready')) OR (type = 'trigger' AND name IN ('dreaming_v2_document_guard','dreaming_v2_document_reservation'))",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .map_err(|error| format!("backup database migration 049 schema check failed: {error}"))?;
+        if objects != 4 {
+            return Err("backup database is missing Dreaming V2 consolidation protection".to_string());
+        }
+    }
+    if migration_version >= 50 {
+        let objects = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name = 'dreaming_v2_document_checkpoints')
+             OR (type = 'view' AND name = 'dreaming_v2_incomplete_documents')
+             OR (type = 'trigger' AND name IN ('dreaming_v2_document_checkpoint_record','dreaming_v2_document_checkpoint_immutable',
+                 'dreaming_v2_document_checkpoint_delete_guard','dreaming_v2_document_history_before_settlement'))",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .map_err(|error| format!("backup database migration 050 schema check failed: {error}"))?;
+        if objects != 6 {
+            return Err("backup database is missing Dreaming V2 document checkpoint protection".to_string());
+        }
+    }
     Ok(migration_version)
 }
 
@@ -1646,7 +1671,7 @@ mod tests {
         let database = directory.join(DATABASE_FILE_NAME);
         create_database_through(&database, MIGRATION_SPECS.len()).await;
 
-        assert_eq!(CURRENT_MIGRATION_VERSION, 48);
+        assert_eq!(CURRENT_MIGRATION_VERSION, 50);
         validate_current_database(&database)
             .await
             .expect("migration-028 database should pass live validation");

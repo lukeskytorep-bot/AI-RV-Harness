@@ -2,6 +2,7 @@ export const DREAMING_V2_DIAGNOSTIC_UNITS = 2048;
 
 export interface DreamingCapacityMeasurement {
   name: "result" | "active" | "catalog" | "terminal" | "context";
+  field?: "fieldGuide" | "notes" | "content";
   measured: number;
   limit: number;
 }
@@ -17,11 +18,12 @@ export function formatDreamingV2Diagnostic(language: "pl" | "en", mandatory: Dre
   const names = pl
     ? { result: "Wynik", active: "Aktywne hipotezy", catalog: "Katalog", terminal: "Indeks historii", context: "Kontekst hipotez" }
     : { result: "Result", active: "Active hypotheses", catalog: "Catalog", terminal: "History index", context: "Hypothesis context" };
-  const lines = mandatory.map(({ name, measured, limit }) => {
+  const lines = mandatory.map(({ name, field, measured, limit }) => {
     const unit = name === "active" || name === "terminal" ? (pl ? "wpisy" : "entries") : (pl ? "szac. tokeny" : "estimated tokens");
     const excess = Math.max(0, measured - limit);
-    return pl ? `${names[name]}: ${measured} / ${limit} (${unit}), przekroczenie ${excess}.`
-      : `${names[name]}: ${measured} / ${limit} (${unit}), excess ${excess}.`;
+    const label = field ? `${names[name]} ($.${field})` : names[name];
+    return pl ? `${label}: ${measured} / ${limit} (${unit}), przekroczenie ${excess}.`
+      : `${label}: ${measured} / ${limit} (${unit}), excess ${excess}.`;
   });
   if (mandatory.some(item => item.name === "catalog" || item.name === "active")) {
     lines.push(pl ? "Możesz odrzucić nową hipotezę lub zarchiwizować inną z uzasadnieniem."

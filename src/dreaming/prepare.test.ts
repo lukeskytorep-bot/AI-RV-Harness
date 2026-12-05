@@ -492,6 +492,7 @@ describe("D2-2 Dreaming V2 preparation", () => {
       review: { state: "done", turn: 0, batch: 0, slot: 0, reads: [], summaries: [], suppliedSessions: new Set<string>(),
         result: { summary: "review", sourceIds: selection.selected } } as const,
       acceptedReflection: '{"summary":"reflection"}', acceptedPlan: '{"summary":"plan"}', settledGuide: "Field Guide\r\n",
+      guideAppliedKeys: ["new-1"],
     };
     const review = { ...data.review, reads: [], summaries: [] };
     const build = (operation: "review" | "reflection" | "reconsideration" | "viewer_notes") =>
@@ -499,8 +500,9 @@ describe("D2-2 Dreaming V2 preparation", () => {
     expect(JSON.parse(build("review")[1].content.split("INPUT DATA (JSON):\n")[1])).not.toHaveProperty("hypotheses");
     expect(JSON.parse(build("reflection")[2].content.split("JSON DATA:\n")[1])).toHaveProperty("hypotheses", snapshot.hypotheses);
     expect(build("reconsideration").at(-1)?.content).toBe(`Accepted Reflection:\n${data.acceptedReflection}`);
-    expect(build("viewer_notes").at(-2)?.content).toBe(`Approved plan:\n${data.acceptedPlan}`);
-    expect(build("viewer_notes").at(-1)?.content).toBe(`Settled Field Guide:\n${data.settledGuide}`);
+    expect(build("viewer_notes").at(-3)?.content).toBe(`Approved plan:\n${data.acceptedPlan}`);
+    expect(build("viewer_notes").at(-2)?.content).toBe(`Settled Field Guide:\n${data.settledGuide}`);
+    expect(build("viewer_notes").at(-1)?.content).toBe('Committed Field Guide promotion keys:\n["new-1"]');
   });
 
   it("replays the complete rejected receipt and consumes no slot for an oversized receipt or route change", async () => {

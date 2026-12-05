@@ -1,8 +1,9 @@
+import type { DreamingV2MemoryWrite } from "../dreamingV2Memory";
 import type { DreamingV2Run, HypothesisScope } from "../../dreaming/v2StorageContract";
 import type { DreamingGuideEvidence } from "../../dreaming/preparationContract";
 import type { DreamingV2SettlementRow, DreamingV2Store } from "../dreamingV2";
 import type { DatabaseWriteResult } from "../databaseNative";
-import { DREAMING_V2_SETTLE_SQL } from "../databaseWriteOperations";
+import { DREAMING_V2_MEMORY_SQL, DREAMING_V2_SETTLE_SQL } from "../databaseWriteOperations";
 import { SqliteDreamingRunStore } from "./dreamingRunStore";
 
 interface Dependencies {
@@ -44,11 +45,11 @@ export class SqliteDreamingV2Store implements DreamingV2Store {
         SELECT 1 FROM dreaming_v2_incomplete_history
         WHERE profile_id = $1 AND viewer_id = $2 AND model_route = $3 AND language = $4
       ) AS incomplete, (
-        SELECT json_group_array(json_object(
+        SELECT json_group_array(json_patch(json_object(
           'runId', run_id, 'payload', payload, 'sha256', payload_sha256,
           'baseRevision', base_revision, 'baseSha256', base_sha256,
           'resultRevision', result_revision, 'resultSha256', result_sha256, 'createdAt', created_at
-        ))
+        ), CASE WHEN stage IS NULL THEN '{}' ELSE json_object('stage', stage) END))
         FROM (
           SELECT * FROM dreaming_hypothesis_history
           WHERE profile_id = $1 AND viewer_id = $2 AND model_route = $3 AND language = $4
@@ -67,6 +68,18 @@ export class SqliteDreamingV2Store implements DreamingV2Store {
 
   replace(run: DreamingV2Run, previous: DreamingV2Run) {
     return this.runs.replace(run, previous.revision);
+  }
+
+  async settleMemory(run: DreamingV2Run, write: DreamingV2MemoryWrite) {
+    const createdAt = write.journal?.createdAt ?? new Date().toISOString();
+    const plan = JSON.stringify({ ...write, v2: 1, revision: run.revision, owner: run.owner, epoch: run.ownerEpoch });
+    const result = await this.io.write(DREAMING_V2_MEMORY_SQL, [
+      run.id, write.stage, plan, crypto.randomUUID(), createdAt, run.scope.profileId, run.scope.viewerId,
+    ]);
+    const checkpoint = (await this.get({ ...run.scope, language: run.snapshot.language, modelRoute: run.snapshot.modelRoute },
+      run.id))?.memoryV2?.[write.stage];
+    if (result.rowsAffected !== 1 || !checkpoint) throw new Error("Dreaming V2 document settlement conflicted.");
+    return checkpoint;
   }
 
   async settle(run: DreamingV2Run, row: DreamingV2SettlementRow): Promise<boolean> {

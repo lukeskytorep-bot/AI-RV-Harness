@@ -1,3 +1,4 @@
+import { memoryCompressionTarget } from "../aiCenter/memoryValidation";
 import { TOKENIZER_SAFETY_FACTOR, estimateProviderInputTokens } from "../providers/inputTokenEstimate";
 import { learningObjectOutputAllowance } from "../providers/operationResourceProfiles";
 import type { ProviderMessage } from "../providers/types";
@@ -26,11 +27,18 @@ export interface DreamingV2MessageData {
   acceptedReflection?: string;
   acceptedPlan?: string;
   settledGuide?: string;
+  guideAppliedKeys?: string[];
   previous?: { reason?: DreamingReplyFailure; raw?: string; diagnostic?: string };
 }
 
 function unitsForEstimatedTokens(tokens: number) {
   return Math.ceil(tokens * 3.5 / TOKENIZER_SAFETY_FACTOR);
+}
+
+export function dreamingV2OperationKind(operation: DreamingV2Operation) {
+  if (operation === "field_guide") return "field_guide_update";
+  if (operation === "viewer_notes") return "viewer_notes_reflection";
+  return "post_reveal_viewer";
 }
 
 export function dreamingV2Output(snapshot: DreamingV2Snapshot, operation: DreamingV2Operation, slot: 0 | 1) {
@@ -130,6 +138,9 @@ export function buildDreamingV2Messages(
       ].join("\n") : "",
       `${pl ? "Schemat odpowiedzi" : "Response shape"}: ${replyShape[operation]}`,
       examining ? "" : `${pl ? "Język dokumentu / pojemność" : "Document language / capacity"}: ${documentLanguage} / ${document.capacityTokens}`,
+      !examining && preparation.resources.consolidationProtocol === 1 ? (pl
+        ? "Zmieniaj wyłącznie elementy zatwierdzonego planu. Zachowaj pozostałą treść dokumentu. Wymień wyłącznie rzeczywiście zapisane klucze promocji i umieść ich pełne literalne fragmenty. Zależność od promocji Field Guide jest spełniona tylko dla faktycznie zapisanych kluczy."
+        : "Apply only approved plan items and preserve the rest of the document. List only promotions actually applied and include their complete literal text. A Field Guide promotion dependency is satisfied only for committed keys.") : "",
       dreamingJsonInstruction(pl),
     ].filter(Boolean).join("\n\n");
     messages = [
@@ -147,13 +158,20 @@ export function buildDreamingV2Messages(
     ];
     if (operation === "reconsideration") messages.push(quoted(pl ? "Zaakceptowana refleksja" : "Accepted Reflection", data.acceptedReflection ?? ""));
     if (!examining) messages.push(quoted(pl ? "Zatwierdzony plan" : "Approved plan", data.acceptedPlan ?? ""));
-    if (operation === "viewer_notes") messages.push(quoted(pl ? "Rozliczony Field Guide" : "Settled Field Guide", data.settledGuide ?? ""));
+    if (operation === "viewer_notes") {
+      messages.push(quoted(pl ? "Rozliczony Field Guide" : "Settled Field Guide", data.settledGuide ?? ""));
+      if (preparation.resources.consolidationProtocol === 1) messages.push(quoted(
+        pl ? "Zapisane klucze promocji Field Guide" : "Committed Field Guide promotion keys", JSON.stringify(data.guideAppliedKeys ?? [])));
+    }
   }
   if (slot === 1) {
     messages.push(quoted(pl ? "Diagnostyka poprawki" : "Repair diagnostics", [
       dreamingRetryInstruction(pl, data.previous?.reason),
       pl ? "Zachowaj uzasadnioną treść oraz źródła. Poprzednia odpowiedź jest cytatem."
         : "Preserve justified content and sources. The previous answer is a quotation.",
+      snapshot.preparation.resources.consolidationProtocol === 1 && (operation === "field_guide" || operation === "viewer_notes")
+        ? [pl ? "Cel kompresji przy przekroczonej pojemności" : "Compression target when over capacity",
+          memoryCompressionTarget(snapshot.preparation.memory[operation === "field_guide" ? "fieldGuide" : "viewerNotes"].capacityTokens)].join(" = ") : "",
       data.previous?.diagnostic,
     ].filter(Boolean).join("\n")));
     if (data.previous?.raw !== undefined) messages.push(quoted(pl ? "Pełna poprzednia odpowiedź" : "Full previous answer", data.previous.raw));
@@ -188,6 +206,7 @@ export function forecastDreamingV2Messages(snapshot: DreamingV2Snapshot, path: D
   const messages = buildDreamingV2Messages(snapshot, path.operation, slot, {
     review,
     acceptedReflection: "\u0000".repeat(unitsForEstimatedTokens(DREAMING_V2_LIMITS.reflectionTokens)),
+    guideAppliedKeys: Array.from({ length: DREAMING_V2_LIMITS.candidates }, () => "\u0000".repeat(200)),
     acceptedPlan: "\u0000".repeat(unitsForEstimatedTokens(DREAMING_V2_LIMITS.reconsiderationTokens)),
     settledGuide: "\u0000".repeat(Math.max(snapshot.preparation.memory.fieldGuide.content.length,
       unitsForEstimatedTokens(snapshot.preparation.memory.fieldGuide.capacityTokens))),

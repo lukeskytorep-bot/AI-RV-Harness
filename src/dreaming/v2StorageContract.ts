@@ -1,6 +1,7 @@
+import type { DreamingV2MemoryResult } from "../storage/dreamingV2Memory";
 import type { DreamingEvidenceContext } from "./v2EvidenceHistory";
 import { DreamingCapacityError, DREAMING_V2_DIAGNOSTIC_UNITS } from "./v2Diagnostics";
-import { decodeDreamingV2Json, type DreamingV2JsonOperation } from "./v2Json";
+import { decodeDreamingV2MemoryJson, decodeDreamingV2Json, type DreamingV2JsonOperation } from "./v2Json";
 import { sha256Text } from "../application/sha256";
 import { estimateProviderInputTokens } from "../providers/inputTokenEstimate";
 import type { DreamingPreparation, DreamingPathBudget } from "./preparationContract";
@@ -27,8 +28,9 @@ export type DreamingV2Validation =
   | (Extract<DreamingResponseValidation, { kind: "rejected" }> & { diagnostic?: string });
 
 export type DreamingV2Operation = DreamingOperation | "reflection" | "reconsideration";
-export type DreamingV2Attempt = Omit<DreamingAttempt, "operation" | "outcome"> & {
+export type DreamingV2Attempt = Omit<DreamingAttempt, "operation" | "outcome" | "guideDependency"> & {
   operation: DreamingV2Operation;
+  guideDependency?: { versionId: string | null; sha256: string };
   outcome: Exclude<DreamingAttemptOutcome, { kind: "response_received" | "finished" }> | {
     kind: "response_received";
     receipt: DreamingResponseReceipt & { rawSha256: string };
@@ -95,6 +97,7 @@ export interface DreamingV2Snapshot extends Omit<DreamingSnapshot, "version" | "
       reviewProtocol: 1;
       preparationProtocol?: 1;
       executionProtocol?: 1;
+      consolidationProtocol?: 1;
       budgets: DreamingV2PathBudget[];
     };
   };
@@ -106,6 +109,7 @@ export interface DreamingV2Run extends Omit<DreamingRun, "snapshot" | "attempts"
   snapshot: DreamingV2Snapshot;
   attempts: DreamingV2Attempt[];
   settlementSha256?: string;
+  memoryV2?: Partial<Record<"field_guide" | "viewer_notes", DreamingV2MemoryResult>>;
   preflightRefusal?: "complete_reply_exceeds_budget" | "payload_exceeds_budget";
 }
 
@@ -173,7 +177,7 @@ export async function makeHypothesisCatalog(revision: number, active: Hypothesis
   return { revision, sha256: await sha256Text(encoded), ...payload };
 }
 
-export async function applyHypothesisRevisions(catalog: HypothesisCatalog, items: HypothesisRevision[]) {
+export async function applyHypothesisRevisions(catalog: HypothesisCatalog, items: HypothesisRevision[], promotionOnly = false) {
   const active = new Map(catalog.active.map(item => [item.id, item]));
   const terminal = [...catalog.terminal];
   const known = new Set([...active.keys(), ...terminal.map(item => item.id)]);
@@ -182,7 +186,9 @@ export async function applyHypothesisRevisions(catalog: HypothesisCatalog, items
   for (const item of items) {
     assertHypothesisRevision(item);
     const previous = active.get(item.id);
-    if (ids.has(item.id) || item.lifecycle === "promoted" || (known.has(item.id) && !previous)
+    if (ids.has(item.id) || (promotionOnly
+      ? !previous || item.lifecycle !== "promoted" || canonicalDreamingJson({ ...previous, revision: item.revision, lifecycle: "promoted" }) !== canonicalDreamingJson(item)
+      : item.lifecycle === "promoted") || (known.has(item.id) && !previous)
       || item.revision !== (previous?.revision ?? 0) + 1
       || (previous ? previous.relatedHypothesisId !== item.relatedHypothesisId
         : item.relatedHypothesisId !== undefined && !known.has(item.relatedHypothesisId))) {
@@ -212,6 +218,8 @@ export async function assertDreamingV2Snapshot(snapshot: DreamingV2Snapshot) {
     || snapshot.preparation.resources?.reviewProtocol !== 1 || snapshot.preparation.reflectionProtocol !== 2
     || snapshot.preparation.reconsiderationProtocol !== 2 || snapshot.preparation.resources.maxDispatches !== DREAMING_V2_LIMITS.slots
     || snapshot.preparation.resources.slotsPerOperation !== 2 || !snapshot.fieldGuideLanguage
+    || (snapshot.preparation.resources.consolidationProtocol !== undefined
+      && (snapshot.preparation.resources.consolidationProtocol !== 1 || snapshot.preparation.resources.executionProtocol !== 1))
     || (snapshot.preparation.resources.executionProtocol !== undefined
       && (snapshot.preparation.resources.executionProtocol !== DREAMING_V2_EXECUTION_PROTOCOL
         || snapshot.preparation.resources.preparationProtocol !== 1))) {
@@ -269,6 +277,9 @@ export async function assertDreamingV2Ledger(attempts: DreamingV2Attempt[], epoc
     const first = keys.get(`${operation}:${turn}:0`);
     if (!["review", "reflection", "reconsideration", "field_guide", "viewer_notes"].includes(operation)
       || ![0, 1].includes(slot) || !Number.isInteger(turn) || turn < 0 || turn >= (operation === "review" ? 4 : 1)
+      || (attempt.guideDependency !== undefined && (operation !== "viewer_notes"
+        || !isDreamingHash(attempt.guideDependency.sha256)
+        || (attempt.guideDependency.versionId !== null && typeof attempt.guideDependency.versionId !== "string")))
       || keys.has(key) || (slot === 1 && (!first || !mayRetryDreamingAttempt(first.outcome)))
       || !Number.isSafeInteger(ownerEpoch) || ownerEpoch < 1 || ownerEpoch > epoch || !isDreamingHash(attempt.contractSha256)
       || (outcome !== null && !["failed", "dispatch_unknown", "resolved_unknown", "response_received"].includes(outcome?.kind))
@@ -291,7 +302,8 @@ export async function assertDreamingV2Ledger(attempts: DreamingV2Attempt[], epoc
         const { normalization } = validation;
         if (!normalization && executionProtocol) throw new Error("Missing Dreaming V2 normalization checkpoint.");
         if (normalization) {
-          const decoded = decodeDreamingV2Json(outcome.receipt.text);
+          const decoded = operation === "field_guide" || operation === "viewer_notes"
+            ? decodeDreamingV2MemoryJson(outcome.receipt.text, operation) : decodeDreamingV2Json(outcome.receipt.text);
           const canonicalSha256 = await sha256Text(canonicalDreamingJson(decoded.value));
           if (normalization.version !== 1 || normalization.rawSha256 !== outcome.receipt.rawSha256
             || normalization.canonicalSha256 !== canonicalSha256

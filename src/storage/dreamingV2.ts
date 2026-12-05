@@ -1,3 +1,5 @@
+import { promotedHypothesis, readDreamingDocumentTask, validateDreamingV2Document, type DreamingV2MemoryStage } from "../dreaming/v2Consolidation";
+import { expectedV2Memory, ownV2MemoryHistory, type DreamingV2MemoryResult, type DreamingV2MemoryWrite } from "./dreamingV2Memory";
 import { matchesDreamingEvidenceHistory, projectDreamingEvidence } from "../dreaming/v2EvidenceHistory";
 import { sha256Text } from "../application/sha256";
 import { assertDreamingAttemptTransition, mayRetryDreamingAttempt, sameDreamingTurn, type DreamingLease } from "../dreaming/run";
@@ -10,6 +12,7 @@ import type { DreamingGuideEvidence } from "../dreaming/preparationContract";
 
 export interface DreamingV2SettlementRow {
   runId: string;
+  stage?: DreamingV2MemoryStage;
   payload: string;
   sha256: string;
   baseRevision: number;
@@ -27,6 +30,7 @@ export interface DreamingV2Store {
   insert(run: DreamingV2Run, evidence?: DreamingGuideEvidence): Promise<boolean>;
   replace(run: DreamingV2Run, previous: DreamingV2Run): Promise<boolean>;
   settle(run: DreamingV2Run, row: DreamingV2SettlementRow): Promise<boolean>;
+  settleMemory(run: DreamingV2Run, write: DreamingV2MemoryWrite): Promise<DreamingV2MemoryResult>;
 }
 
 export async function replayHypothesisHistory(rows: DreamingV2SettlementRow[]) {
@@ -36,19 +40,21 @@ export async function replayHypothesisHistory(rows: DreamingV2SettlementRow[]) {
   const revisions = new Map([[catalog.revision, catalog.sha256]]);
   for (const row of rows) {
     const plan = readCanonicalDreamingJson<HypothesisSettlement>(row.payload);
-    if (runIds.has(row.runId) || !isDreamingHash(plan.receiptSha256)
+    const rowKey = canonicalDreamingJson([row.runId, row.stage ?? null]);
+    if (runIds.has(rowKey) || !isDreamingHash(plan.receiptSha256)
       || !Array.isArray(plan.evidence) || !Array.isArray(plan.revisions) || Object.keys(plan).length !== 4
       || plan.planSha256 !== await sha256Text(canonicalDreamingJson({ evidence: plan.evidence, revisions: plan.revisions }))
       || await sha256Text(row.payload) !== row.sha256
       || row.baseRevision !== catalog.revision || row.baseSha256 !== catalog.sha256) {
       throw new Error("Invalid Dreaming hypothesis history.");
     }
-    runIds.add(row.runId);
+    runIds.add(rowKey);
+    if (row.stage && (plan.evidence.length || !plan.revisions.length || !runIds.has(canonicalDreamingJson([row.runId, null])))) throw new Error("Unbound Dreaming promotion history.");
     for (const item of plan.revisions) {
       if (item.revision === 1 && knownIds.has(item.id)) throw new Error("Dreaming hypothesis ID was reused.");
       knownIds.add(item.id);
     }
-    catalog = await applyHypothesisRevisions(catalog, plan.revisions);
+    catalog = await applyHypothesisRevisions(catalog, plan.revisions, !!row.stage);
     if (row.resultRevision !== catalog.revision || row.resultSha256 !== catalog.sha256) {
       throw new Error("Invalid Dreaming hypothesis settlement hash.");
     }
@@ -128,8 +134,11 @@ export class DreamingV2Repository {
       throw new Error("Dreaming V2 run is unavailable.");
     }
     const { rows, catalog } = await this.history(scope);
-    if (rows.some(row => row.runId === id) || !matchesDreamingEvidenceHistory(previous.snapshot.hypothesisEvidence, rows)
-      || catalog.revision !== previous.snapshot.hypotheses.revision || catalog.sha256 !== previous.snapshot.hypotheses.sha256) {
+    const settled = rows.some(row => row.runId === id && !row.stage);
+    const canConsolidate = previous.snapshot.preparation.resources.consolidationProtocol === 1
+      && previous.memoryV2?.viewer_notes === undefined && previous.memoryV2?.field_guide?.status !== "conflict";
+    if (settled ? !canConsolidate : (!matchesDreamingEvidenceHistory(previous.snapshot.hypothesisEvidence, rows)
+      || catalog.revision !== previous.snapshot.hypotheses.revision || catalog.sha256 !== previous.snapshot.hypotheses.sha256)) {
       throw new Error("Dreaming V2 run is settled or its catalog changed.");
     }
     const run = { ...previous, owner, phase: "running" as const, ownerEpoch: previous.ownerEpoch + 1,
@@ -165,16 +174,23 @@ export class DreamingV2Repository {
       const accepted = (operation: "review" | "reflection") => previous.attempts.some(attempt => attempt.operation === operation
         && attempt.outcome?.kind === "response_received" && attempt.outcome.validation?.kind === "accepted");
       const { rows, catalog } = await this.history(scope);
-      if (!matchesDreamingEvidenceHistory(previous.snapshot.hypothesisEvidence, rows)
-        || catalog.sha256 !== previous.snapshot.hypotheses.sha256 || catalog.revision !== previous.snapshot.hypotheses.revision
-        || added.ownerEpoch !== lease.epoch
+      const documents = added.operation === "field_guide" || added.operation === "viewer_notes";
+      const fieldGuide = previous.memoryV2?.field_guide;
+      const isAvailable = documents
+        ? previous.snapshot.preparation.resources.consolidationProtocol === 1
+          && ownV2MemoryHistory(previous, rows) && !previous.memoryV2?.[added.operation as DreamingV2MemoryStage]
+          && (added.operation === "field_guide" || (!!fieldGuide && fieldGuide.status !== "conflict"
+            && added.guideDependency?.versionId === fieldGuide.versionId
+            && added.guideDependency.sha256 === fieldGuide.documentSha256))
+        : matchesDreamingEvidenceHistory(previous.snapshot.hypothesisEvidence, rows)
+          && catalog.sha256 === previous.snapshot.hypotheses.sha256 && catalog.revision === previous.snapshot.hypotheses.revision
+          && !rows.some(row => row.runId === id);
+      if (!isAvailable || added.ownerEpoch !== lease.epoch
         || (added.operation === "review" && previous.attempts.some(attempt => attempt.operation !== "review"))
         || (added.operation === "reflection" && (!accepted("review")
           || previous.attempts.some(attempt => attempt.operation === "reconsideration")))
         || (added.operation === "reconsideration" && !accepted("reflection"))
-        || added.operation === "field_guide" || added.operation === "viewer_notes"
-        || (added.slot === 1 && !previous.attempts.some(attempt => sameDreamingTurn(attempt, added) && mayRetryDreamingAttempt(attempt.outcome)))
-        || rows.some(row => row.runId === id)) {
+        || (added.slot === 1 && !previous.attempts.some(attempt => sameDreamingTurn(attempt, added) && mayRetryDreamingAttempt(attempt.outcome)))) {
         throw new Error("Dreaming V2 reservation is outside the current phase.");
       }
     }
@@ -194,6 +210,74 @@ export class DreamingV2Repository {
       : { ...previous, phase: "paused", owner: null, expiresAt: 0, revision: previous.revision + 1,
         ...(refusal ? { preflightRefusal: refusal } : {}) };
     if (!await this.store.replace(run, previous)) throw new Error("Dreaming V2 run changed.");
+  }
+
+  async settleMemory(scope: HypothesisScope, id: string, lease: DreamingLease, stage: DreamingV2MemoryStage, analysisCanonical: string,
+    mode: DreamingV2MemoryWrite["mode"]) {
+    const run = await this.get(scope, id);
+    if (!run || run.snapshot.preparation.resources.consolidationProtocol !== 1) throw new Error("Dreaming V2 consolidation is unavailable.");
+    const { rows, catalog } = await this.history(scope);
+    const reflection = run.attempts.find(attempt => attempt.operation === "reconsideration"
+      && attempt.outcome?.kind === "response_received" && attempt.outcome.validation?.kind === "accepted");
+    if (reflection?.outcome?.kind !== "response_received" || reflection.outcome.validation?.kind !== "accepted"
+      || await sha256Text(analysisCanonical) !== reflection.outcome.validation.normalization?.canonicalSha256
+      || !rows.some(row => row.runId === id && !row.stage)) throw new Error("Dreaming document requires accepted analysis.");
+    const replay = run.memoryV2?.[stage];
+    if (replay) return replay;
+    assertLease(run, lease, this.clock());
+    const guide = run.memoryV2?.field_guide;
+    if (stage === "viewer_notes" && (!guide || guide.status === "conflict")) throw new Error("Viewer Notes require the settled Field Guide.");
+    const { task, skippedPromotions } = await readDreamingDocumentTask(run, stage, analysisCanonical, guide?.promotedKeys);
+    const required = task.promotions.length + task.maintenance.length > 0;
+    const attempts = run.attempts.filter(attempt => attempt.operation === stage);
+    const attempt = attempts.at(-1);
+    const outcome = attempt?.outcome;
+    if ((mode === "skip" && (required || attempts.length))
+      || (mode === "preserve_exhausted" && (!required || attempt?.slot !== 1 || !outcome || !mayRetryDreamingAttempt(outcome)))
+      || (mode === "apply" && (!required || outcome?.kind !== "response_received" || outcome.validation?.kind !== "accepted"))) {
+      throw new Error("Dreaming document is outside its consolidation phase.");
+    }
+    const write: DreamingV2MemoryWrite = {
+      stage, mode, ...expectedV2Memory(run), capacity: stage === "field_guide"
+        ? run.snapshot.preparation.memory.fieldGuide.capacityTokens : run.snapshot.preparation.memory.viewerNotes.capacityTokens,
+      content: null, canonicalDocument: null, contentSha256: null, estimatedTokens: 0, changeSummary: "", sourceIds: [],
+      contractSha256: attempt?.contractSha256 ?? null, slot: attempt?.slot ?? 0,
+      responseSha256: outcome?.kind === "response_received" ? outcome.receipt.rawSha256 : null,
+      acceptedSha256: null, analysisCanonical, promotions: [], blockedPromotionKeys: skippedPromotions, journal: null,
+    };
+    if (!ownV2MemoryHistory(run, rows)) write.mode = "conflict";
+    if (write.mode === "apply" && outcome?.kind === "response_received" && outcome.validation?.kind === "accepted") {
+      const first = attempts[0].outcome;
+      const checked = await validateDreamingV2Document(run, stage, task, outcome.receipt.text, attempt?.slot === 1
+        && first?.kind === "response_received" && first.validation?.kind === "rejected" ? first.receipt.text : undefined);
+      if (checked.validation.kind !== "accepted" || !("value" in checked)
+        || checked.validation.acceptedSha256 !== outcome.validation.acceptedSha256) throw new Error("Invalid accepted Dreaming document.");
+      const value = checked.value;
+      Object.assign(write, { content: value.document, canonicalDocument: value.canonical, contentSha256: value.documentSha256, estimatedTokens: value.estimatedTokens,
+        sourceIds: value.sourceIds, changeSummary: value.changeSummary, acceptedSha256: checked.validation.acceptedSha256 });
+      const baseHash = stage === "field_guide" ? write.expectedGuideHash : write.expectedNotesHash;
+      if (value.document !== null && value.documentSha256 !== baseHash && value.promotedKeys.length) {
+        write.promotions = value.promotedKeys.map(key => task.promotions.find(item => item.key === key)!);
+        const revisions = write.promotions.map(({ hypothesisId }) => {
+          const active = catalog.active.find(item => item.id === hypothesisId);
+          if (!active) throw new Error("Dreaming promotion no longer has an active hypothesis.");
+          return promotedHypothesis(active);
+        });
+        const next = await applyHypothesisRevisions(catalog, revisions, true);
+        const evidence: [] = [];
+        const payload = canonicalDreamingJson({ evidence, revisions, receiptSha256: outcome.receipt.rawSha256,
+          planSha256: await sha256Text(canonicalDreamingJson({ evidence, revisions })) });
+        write.journal = { runId: id, stage, payload, sha256: await sha256Text(payload),
+          baseRevision: catalog.revision, baseSha256: catalog.sha256, resultRevision: next.revision,
+          resultSha256: next.sha256, createdAt: new Date(this.clock()).toISOString() };
+      }
+    }
+    try { return await this.store.settleMemory(run, write); }
+    catch (error) {
+      const committed = (await this.get(scope, id))?.memoryV2?.[stage];
+      if (committed) return committed;
+      throw error;
+    }
   }
 
   async settle(scope: HypothesisScope, id: string, lease: DreamingLease, expectedRevision: number, plan: HypothesisSettlement) {

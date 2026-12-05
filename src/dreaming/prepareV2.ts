@@ -14,7 +14,7 @@ import { DREAMING_LEXICON_INDEX_VERSION } from "./lexicon";
 import { readDreamingPreparationInputs, splitDreamingSources, type DreamingPreparationInput } from "./prepare";
 import { DREAMING_MAX_REVIEW_TURNS } from "./run";
 import { classifyDreamingSourceHistory } from "./sourceHistory";
-import { dreamingV2Output, dreamingV2PathId, dreamingV2Paths, DREAMING_V2_PREPARATION_PROTOCOL, forecastDreamingV2Messages } from "./v2Messages";
+import { dreamingV2OperationKind, dreamingV2Output, dreamingV2PathId, dreamingV2Paths, DREAMING_V2_PREPARATION_PROTOCOL, forecastDreamingV2Messages } from "./v2Messages";
 import { assertDreamingV2Snapshot, canonicalDreamingJson, DREAMING_V2_EXECUTION_PROTOCOL, DREAMING_V2_LIMITS, estimateDreamingHypothesisContext, type DreamingV2PathBudget, type DreamingV2Run, type DreamingV2Snapshot } from "./v2StorageContract";
 
 export type DreamingV2Blocker = "sources" | "guide_choice" | "legacy_guide" | "capacity" | "transport" | "snapshot_size" | "hypothesis_capacity";
@@ -45,7 +45,7 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
       memory,
       lexicon: { mode: input.lexiconMode, id: lexicon.id, version: lexicon.version, sha256: lexicon.sha256, content: lexicon.content },
       resources: {
-        preparationProtocol: DREAMING_V2_PREPARATION_PROTOCOL, executionProtocol: DREAMING_V2_EXECUTION_PROTOCOL, reviewProtocol: 1, lexiconIndexVersion: DREAMING_LEXICON_INDEX_VERSION,
+        preparationProtocol: DREAMING_V2_PREPARATION_PROTOCOL, executionProtocol: DREAMING_V2_EXECUTION_PROTOCOL, consolidationProtocol: 1, reviewProtocol: 1, lexiconIndexVersion: DREAMING_LEXICON_INDEX_VERSION,
         timeoutMs: input.timeoutMs, sourceHistory, fullSessionRead: false, maxReviewTurns: DREAMING_MAX_REVIEW_TURNS,
         maxDispatches: DREAMING_V2_LIMITS.slots, maxReviewResultTokens: 2048, slotsPerOperation: 2,
         sourceBatches: [], budgets: [],
@@ -79,7 +79,7 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
         ...(config.provider === "openrouter" && !blockers.length
           ? { discover: id => (discovery ??= discoverOpenRouterModelEndpoints(config, id)), requireFreshDiscovery: true } : {}),
       });
-      const kind = operation === "field_guide" ? "field_guide_update" : operation === "viewer_notes" ? "viewer_notes_reflection" : "post_reveal_viewer";
+      const kind = dreamingV2OperationKind(operation);
       const timeout = resolveProviderTimeoutPolicy(getOperationResourceProfile(kind).timeoutClass, input.timeoutMs);
       return {
         operation, slot, phasePath: dreamingV2PathId(path), inputTokens, requestBytes, replayUnits, requestedOutputTokens,

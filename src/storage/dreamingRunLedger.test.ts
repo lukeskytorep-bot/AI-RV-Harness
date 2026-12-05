@@ -10,7 +10,7 @@ import { sha256Text } from "../application/sha256";
 import { fieldPerceptionLexicon } from "../aiCenter/fieldLexicon";
 import { executeDreamingMemory } from "../dreaming/memoryExecution";
 import { executeDreamingReview } from "../dreaming/reviewExecution";
-import { executeDreamingV2Analysis } from "../dreaming/v2Execution";
+import { executeDreamingV2, executeDreamingV2Analysis } from "../dreaming/v2Execution";
 import { dreamingV2Output, dreamingV2PathId, dreamingV2Paths, forecastDreamingV2Messages } from "../dreaming/v2Messages";
 import { inspectDreamingRun } from "../dreaming/history";
 import { dreamingExport } from "../exports/dreaming";
@@ -36,7 +36,7 @@ import type { DreamingRunStore } from "./contracts/dreamingRepository";
 import { BrowserDreamingRunStore } from "./browser/dreamingRunStore";
 import { SqliteDreamingRunStore } from "./sqlite/dreamingRunStore";
 import { DreamingRuns } from "./dreamingRuns";
-import { DREAMING_SETTLEMENT_SQL, DREAMING_V2_UPDATE_SQL, DREAMING_V2_SETTLE_SQL, normalizeWriteSql, operationForWriteQuery } from "./databaseWriteOperations";
+import { DREAMING_SETTLEMENT_SQL, DREAMING_V2_MEMORY_SQL, DREAMING_V2_UPDATE_SQL, DREAMING_V2_SETTLE_SQL, normalizeWriteSql, operationForWriteQuery } from "./databaseWriteOperations";
 
 const scope = { profileId: "p", viewerId: "v" };
 const snapshot: DreamingSnapshot = {
@@ -77,6 +77,13 @@ it("keeps the SQLite progress update aligned with the named native write", () =>
   expect(operationForWriteQuery(native!)).toBe("dreaming_update_run");
 });
 
+it("keeps the V2 document settlement SQL identical across IPC", () => {
+  const native = readFileSync("src-tauri/src/database.rs", "utf8")
+    .match(/Self::DreamingV2SettleMemory => r#"([\s\S]*?)"#,/)?.[1];
+  expect(native).toBe(DREAMING_V2_MEMORY_SQL);
+  expect(operationForWriteQuery(DREAMING_V2_MEMORY_SQL)).toBe("dreaming_v2_settle_memory");
+});
+
 function sqliteIo(database: DatabaseSync) {
   function bind(values: unknown[]) {
     return Object.fromEntries(values.map((value, index) => [`$${index + 1}`, value as SQLInputValue]));
@@ -85,7 +92,7 @@ function sqliteIo(database: DatabaseSync) {
   return {
     select: async <T>(query: string, values: unknown[]) => database.prepare(query).all(bind(values)) as T,
     write: async (query: string, values: unknown[]) => {
-      expect(operationForWriteQuery(query)).toMatch(/^dreaming_(?:(?:insert|update)_run|settle_memory|v2_update_run|v2_settle)$/);
+      expect(operationForWriteQuery(query)).toMatch(/^dreaming_(?:(?:insert|update)_run|settle_memory|v2_update_run|v2_settle(?:_memory)?)$/);
       return { rowsAffected: Number(database.prepare(query).run(bind(values)).changes) };
     },
   };
@@ -967,6 +974,58 @@ async function stageV2(runs: DreamingV2Repository, id: string, revisions: Hypoth
     current: (await runs.get(v2Scope, id))! };
 }
 
+function emulateSqlite049(database: DatabaseSync) {
+  const old = migrations.find(item => item.file.startsWith("046_"))!.sql;
+  const historyView = old.slice(old.indexOf("CREATE VIEW"), old.indexOf("CREATE TRIGGER"));
+  database.exec(`
+    DROP VIEW dreaming_v2_incomplete_history;
+    DROP TRIGGER dreaming_v2_document_history_before_settlement;
+    DROP VIEW dreaming_v2_incomplete_documents;
+    DROP TRIGGER dreaming_v2_document_checkpoint_record;
+    DROP TABLE dreaming_v2_document_checkpoints;
+    ${historyView}
+  `);
+}
+
+async function checkLostDocumentSettlement(fixture: ReturnType<typeof sqliteV2>, runId: string,
+  stage: "field_guide" | "viewer_notes", status: string) {
+  const damagedPath = `${fixture.path}.${stage}.damaged`;
+  await backup(fixture.source, damagedPath);
+  const damaged = new DatabaseSync(damagedPath);
+  cleanup.push(() => damaged.close());
+  const read = damaged.prepare("SELECT status, version_id FROM dreaming_memory_settlements WHERE run_id = ? AND stage = ?");
+  const removed = read.get(runId, stage);
+  expect(removed?.status).toBe(status);
+  expect(() => damaged.prepare("DELETE FROM dreaming_v2_document_checkpoints WHERE run_id = ? AND stage = ?")
+    .run(runId, stage)).toThrow("requires a run purge");
+  const guard = "dreaming_memory_settlement_independent_delete";
+  const guardSql = damaged.prepare("SELECT sql FROM sqlite_master WHERE name = ?").get(guard)?.sql;
+  if (typeof guardSql !== "string") throw new Error("Missing document settlement protection.");
+  const deleteSettlement = damaged.prepare("DELETE FROM dreaming_memory_settlements WHERE run_id = ? AND stage = ?");
+  expect(() => deleteSettlement.run(runId, stage)).toThrow("cannot be deleted independently");
+  damaged.exec(`DROP TRIGGER ${guard}`);
+  deleteSettlement.run(runId, stage);
+  damaged.exec(guardSql);
+  if (removed?.version_id) {
+    const versions = stage === "field_guide" ? "field_guide_versions" : "ai_note_versions";
+    expect(damaged.prepare(`SELECT id FROM ${versions} WHERE id = ?`).get(removed.version_id)?.id).toBe(removed.version_id);
+  }
+  expect(damaged.prepare("SELECT run_id FROM dreaming_v2_incomplete_history WHERE run_id = ?").get(runId)?.run_id).toBe(runId);
+  if (stage === "field_guide" && status === "updated") {
+    emulateSqlite049(damaged);
+    expect(damaged.prepare("SELECT run_id FROM dreaming_v2_incomplete_history WHERE run_id = ?").get(runId)).toBeUndefined();
+    expect((await fixture.open(damaged).history(v2Scope)).catalog.active).toHaveLength(2);
+    // The activated version is enough to detect a missing pre-050 settlement on upgrade.
+    damaged.exec(migrations.find(item => item.file.startsWith("050_"))!.sql);
+    expect(damaged.prepare("SELECT run_id FROM dreaming_v2_incomplete_history WHERE run_id = ?").get(runId)?.run_id).toBe(runId);
+  }
+
+  const reopened = fixture.open(damaged);
+  await expect(reopened.get(v2Scope, runId)).rejects.toThrow("Incomplete Dreaming V2 hypothesis history");
+  await expect(reopened.create(v2Scope, "damaged-start", await v2Snapshot())).rejects.toThrow("Incomplete Dreaming V2 hypothesis history");
+  expect((await reopened.history({ ...v2Scope, language: "en" })).rows).toEqual([]);
+}
+
 describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dreaming V2 storage", (_name, setup) => {
   it("projects repeat assessments, earlier claims and a historical counterexample from independent runs", async () => {
     const fixture = setup();
@@ -1051,8 +1110,11 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
     expect((await repository.history({ ...v2Scope, language: "en" })).rows).toEqual([]);
   }, persistedExecutionTimeoutMs);
 
-  it("reopens a normalized Reflection and commits Reconsideration once after one repair", async () => {
-    const { open } = setup();
+  it.each(["analysis", "consolidation", "no changes", "conflict", "blocked dependency", "rollback", "repair promotion"] as const)("reopens normalized V2 checkpoints through %s", async mode => {
+    const fixture = setup();
+    const { open } = fixture;
+    const analysisOnly = mode === "analysis";
+    const needsPromotion = !analysisOnly && mode !== "no changes";
     const store = open();
     const frozen = await v2Snapshot();
     const capabilities: ModelCapabilities = {
@@ -1068,13 +1130,42 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
     const repository = (store: DreamingV2Repository) => ({
       dreamingV2: store, listProfiles: async () => [{ id: "p" }], listProviderConfigs: async () => [config],
       listProviderModels: async () => [model], listAiIdentities: async () => [identity],
-      getExistingFieldGuideBundle: async () => null, getExistingViewerNoteBundle: async () => null,
+      getExistingFieldGuideBundle: async (_viewer: string, language: "pl" | "en") => {
+        if (analysisOnly) return null;
+        if ("source" in fixture) {
+          const activeVersion = fixture.source.prepare(
+            "SELECT v.id, v.content, v.content_sha256 AS contentSha256 FROM field_guide_settings s JOIN field_guide_versions v ON v.id = s.active_version_id WHERE s.ai_identity_id = 'v' AND s.language = ?",
+          ).get(language);
+          return activeVersion ? { settings: { activeVersionId: activeVersion.id, capacityTokens: 2048 }, activeVersion } : null;
+        }
+        const atomic = new AtomicDreamingMemoryStorage(fixture.storage);
+        return new BrowserFieldGuideRepository({ storage: atomic.storage }).getExistingFieldGuideBundle("v", language);
+      },
+      getExistingViewerNoteBundle: async () => null,
     } as unknown as AppRepository);
     Object.assign(frozen.preparation.route, { credentialId: config.credentialId, normalizedBaseUrl: null,
       capabilities, streamingMode: "non_streaming", customOutputTokenField: null });
     frozen.preparation.memory.guideHashes = { pl: null, en: null };
     frozen.preparation.lexicon = { ...fieldPerceptionLexicon("pl"), mode: "full" };
     Object.assign(frozen.preparation.resources, { preparationProtocol: 1, executionProtocol: 1, lexiconIndexVersion: 1, timeoutMs: 120_000 });
+    if (!analysisOnly) frozen.preparation.resources.consolidationProtocol = 1;
+    if (needsPromotion) {
+      const text = "Independent experience";
+      frozen.sources.push({ sessionId: "s2", eventId: "e2", text, sha256: await sha256Text(text) });
+      frozen.preparation.resources.sourceBatches = [["s", "s2"]];
+      if ("source" in fixture) fixture.source.exec(`
+        INSERT INTO rv_sessions(id,workspace_id,profile_id,session_code,state,run_type,created_at,updated_at,completed_at)
+          VALUES('s2','w','p','S2','AwaitingReveal','automatic','t','t',NULL);
+        INSERT INTO session_events(id,session_id,sequence_number,event_type,role,content,created_at)
+          VALUES('e2','s2',1,'POST_REVEAL_ASSISTANT','assistant','Independent experience','t');
+        INSERT INTO reveals(id,session_id,reveal_source,reveal_hash,accepted_at)
+          VALUES('r2','s2','automatic_target','hash','t');
+        UPDATE rv_sessions SET state='Completed', completed_at='t' WHERE id='s2';
+        INSERT INTO session_snapshots(id,session_id,snapshot_json,snapshot_hash,created_at)
+          VALUES('f2','s2','{"sessionId":"s2","profileId":"p","workspaceId":"w","sessionLanguage":"pl","modelRoute":"provider:m","viewerNotes":{"aiIdentityId":"v"}}','hash','t');
+      `);
+      else fixture.storage.setItem("rvh.dev.ai_identities", JSON.stringify([{ id: "v", profileId: "p", role: "viewer" }]));
+    }
     frozen.preparation.resources.budgets = dreamingV2Paths(frozen).flatMap(path => ([0, 1] as const).map(slot => {
       const requestedOutputTokens = dreamingV2Output(frozen, path.operation, slot);
       const measured = forecastDreamingV2Messages(frozen, path, slot);
@@ -1101,7 +1192,9 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
     });
     const candidate = { key: "new-1", title: "Test", statement: "Pattern with CRLF\r\n", scopeOfClaim: "Current scope",
       nextCheck: "Independent check", reason: "Observed", evidence: [{ eventId: "e", stance: "support", reason: "Cited" }] };
-    const reflected = { version: 2, summary: "Review comparison", candidates: [candidate] };
+    if (needsPromotion) candidate.evidence.push({ eventId: "e2", stance: "support", reason: "Independent check" });
+    const notesCandidate = { ...candidate, key: "new-2", title: "Next check", statement: "Compare a second feature." };
+    const reflected = { version: 2, summary: "Review comparison", candidates: needsPromotion ? [candidate, notesCandidate] : [candidate] };
     const raw = "\uFEFF```json\n" + JSON.stringify(reflected).slice(0, -1) + ",}\n```";
     const rejected = JSON.stringify({ version: 2, decision: "ACCEPT", summary: "", extra: "x".repeat(26_000), decisions: [],
       maintenance: [{ destination: "field_guide", intent: "Adjust", priorText: "Missing", sourceIds: ["unknown"] }] });
@@ -1109,12 +1202,22 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
       content, finishReason: "stop", usage: {},
       responseEvidence: { version: 1 as const, transportOutcome: "response_finished" as const, boundary: "body_read" as const },
     });
+    const guideText = "Compare outline independently.";
+    const notesText = "Use an independent second feature.";
+    const decisions = !needsPromotion ? [{ key: "new-1", action: "KEEP", assessment: "new", candidate, reason: "Observed" }]
+      : [
+        { key: "new-1", action: "PROMOTE", assessment: "strengthened", candidate, reason: "Observed",
+          promotion: { destination: "field_guide", text: guideText, requiresGuideKeys: [] } },
+        { key: "new-2", action: "PROMOTE", assessment: "strengthened", candidate: notesCandidate, reason: "Observed",
+          promotion: { destination: "viewer_notes", text: notesText, requiresGuideKeys: ["new-1"] } },
+      ];
+    const reviewIds = JSON.stringify(frozen.sources.map(source => source.sessionId));
     const attempt = vi.fn<ProviderChatAttempt>()
-      .mockResolvedValueOnce(response('{"version":1,"action":"DONE","summary":"Review","sourceIds":["s"],}'))
+      .mockResolvedValueOnce(response(`{"version":1,"action":"DONE","summary":"Review","sourceIds":${reviewIds},}`))
       .mockResolvedValueOnce(response(raw))
       .mockResolvedValueOnce(response(rejected))
       .mockResolvedValueOnce(response(JSON.stringify({ version: 2, decision: "REVISE", summary: "After review",
-        decisions: [{ key: "new-1", action: "KEEP", assessment: "new", candidate, reason: "Observed" }], maintenance: [] })));
+        decisions, maintenance: [] })));
     const input = { repository: repository(store), scope: v2Scope, runId, attempt };
     await expect(executeDreamingV2Analysis({ ...input, signal: abort.signal })).rejects.toMatchObject({ name: "AbortError" });
     expect(attempt).toHaveBeenCalledTimes(2);
@@ -1150,8 +1253,129 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
     expect(attempt).toHaveBeenCalledTimes(4);
     const history = await restarted.history(v2Scope);
     expect(history.rows).toHaveLength(1);
-    expect(history.catalog.active).toHaveLength(1);
-    expect(JSON.parse(history.rows[0].payload).evidence).toHaveLength(1);
+    expect(history.catalog.active).toHaveLength(needsPromotion ? 2 : 1);
+    expect(JSON.parse(history.rows[0].payload).evidence).toHaveLength(needsPromotion ? 4 : 1);
+    if (analysisOnly) return;
+    if (mode === "no changes") {
+      const completed = await executeDreamingV2({ ...input, repository: repository(open()) });
+      expect(completed).toMatchObject({ state: "completed", documents: {
+        field_guide: { status: "skipped" }, viewer_notes: { status: "skipped" },
+      } });
+      expect(attempt).toHaveBeenCalledTimes(4);
+      if ("source" in fixture) await checkLostDocumentSettlement(fixture, runId, "viewer_notes", "no_change");
+      return;
+    }
+    if (mode === "conflict") {
+      if ("source" in fixture) fixture.source.exec(
+        "INSERT INTO ai_note_settings (ai_identity_id, capacity_tokens, updated_at) VALUES ('v',2048,'t')",
+      );
+      else fixture.storage.setItem("rvh.dev.ai_note_settings", JSON.stringify([{ aiIdentityId: "v", capacityTokens: 2048 }]));
+      // The route query used by runtime is a mock. The actual store detects the changed base
+      // while reserving, so return the same live capacity at the pre-dispatch check.
+      const backing = repository(open());
+      const changed = { ...backing, getExistingViewerNoteBundle: async () => ({
+        settings: { capacityTokens: 2048, activeVersionId: null },
+      }) } as unknown as AppRepository;
+      const conflict = await executeDreamingV2({ ...input, repository: changed });
+      expect(conflict).toMatchObject({ state: "conflict", documents: { field_guide: { status: "conflict" } } });
+      expect((await open().get(v2Scope, runId))?.memoryV2?.field_guide?.status).toBe("conflict");
+      expect(attempt).toHaveBeenCalledTimes(4);
+      return;
+    }
+
+    const pauseOnGuide = new AbortController();
+    const settle = restarted.settleMemory.bind(restarted);
+    vi.spyOn(restarted, "settleMemory").mockImplementation(async (...args) => {
+      const result = await settle(...args);
+      if (args[3] === "field_guide") pauseOnGuide.abort();
+      return result;
+    });
+    const rawGuide = JSON.stringify({ decision: "UPDATE", fieldGuide: "Added", content: guideText,
+      changeSummary: "Added", sourceIds: ["s", "s2"], promotedKeys: ["new-1"] });
+    const rawNotes = JSON.stringify({ decision: "UPDATE", notes: notesText, changeSummary: "Added",
+      sourceIds: ["s", "s2"], promotedKeys: ["new-2"] });
+    if (mode === "blocked dependency") {
+      attempt.mockResolvedValueOnce(response(JSON.stringify({ decision: "NO_CHANGE", fieldGuide: null, changeSummary: "Keep",
+        sourceIds: [], promotedKeys: [] })));
+      const finished = await executeDreamingV2({ ...input, repository: repository(open()) });
+      expect(finished).toMatchObject({ state: "completed", documents: {
+        field_guide: { status: "no_change", promotedKeys: [] }, viewer_notes: { status: "skipped", promotedKeys: [], blockedPromotionKeys: ["new-2"] },
+      } });
+      expect(attempt).toHaveBeenCalledTimes(5);
+      expect((await open().history(v2Scope)).catalog.active).toHaveLength(2);
+      if ("source" in fixture) {
+        expect((await open().get(v2Scope, runId))?.memoryV2?.field_guide?.status).toBe("no_change");
+        await checkLostDocumentSettlement(fixture, runId, "field_guide", "no_change");
+      }
+      return;
+    }
+    if (mode === "repair promotion") {
+      const firstRaw = JSON.stringify({ ...JSON.parse(rawGuide), promotedKeys: [] });
+      attempt.mockResolvedValueOnce(response(firstRaw)).mockResolvedValueOnce(response(rawGuide)).mockResolvedValueOnce(response(rawNotes));
+      const finished = await executeDreamingV2({ ...input, repository: repository(open()) });
+      expect(finished).toMatchObject({ state: "completed", documents: { field_guide: { status: "updated", promotedKeys: ["new-1"] } } });
+      expect(attempt).toHaveBeenCalledTimes(7);
+      expect(attempt.mock.calls[5][0].messages.at(-1)?.content).toContain(firstRaw);
+      const reopened = await open().get(v2Scope, runId);
+      expect(reopened?.attempts.filter(item => item.operation === "field_guide").map(item => item.slot)).toEqual([0, 1]);
+      expect((await open().history(v2Scope)).catalog.terminal.map(item => item.lifecycle)).toEqual(["promoted", "promoted"]);
+      return;
+    }
+    attempt.mockResolvedValueOnce(response(rawGuide)).mockResolvedValueOnce(response(rawNotes));
+    if (mode === "rollback") {
+      let clearFailure: () => void;
+      if ("source" in fixture) {
+        fixture.source.exec("CREATE TRIGGER test_fail_guide BEFORE INSERT ON field_guide_versions BEGIN SELECT RAISE(ABORT, 'activation failed'); END;");
+        clearFailure = () => { fixture.source.exec("DROP TRIGGER test_fail_guide"); };
+      } else {
+        const save = fixture.storage.setItem.bind(fixture.storage);
+        let failed = false;
+        const spy = vi.spyOn(fixture.storage, "setItem").mockImplementation((key, value) => {
+          if (!failed && value.includes("memoryV2")) {
+            failed = true;
+            throw new Error("activation failed");
+          }
+          save(key, value);
+        });
+        clearFailure = () => spy.mockRestore();
+      }
+      await expect(executeDreamingV2({ ...input, repository: repository(open()) })).rejects.toThrow("activation failed");
+      expect(attempt).toHaveBeenCalledTimes(5);
+      expect((await open().get(v2Scope, runId))?.memoryV2).toBeUndefined();
+      expect((await open().history(v2Scope)).catalog.active).toHaveLength(2);
+      clearFailure();
+    }
+    await expect(executeDreamingV2({ ...input, repository: repository(restarted), signal: pauseOnGuide.signal }))
+      .rejects.toMatchObject({ name: "AbortError" });
+    const partial = await open().get(v2Scope, runId);
+    expect(partial?.memoryV2?.field_guide).toMatchObject({ status: "updated", promotedKeys: ["new-1"] });
+    expect(partial?.attempts.at(-1)?.outcome).toMatchObject({
+      kind: "response_received", receipt: { text: rawGuide },
+      validation: { kind: "accepted", normalization: { operations: ["document_alias"] } },
+    });
+    expect(attempt).toHaveBeenCalledTimes(5);
+    if (mode === "consolidation" && "source" in fixture) await checkLostDocumentSettlement(fixture, runId, "field_guide", "updated");
+
+    const finished = await executeDreamingV2({ ...input, repository: repository(open()) });
+    expect(finished).toMatchObject({ state: "completed", documents: { viewer_notes: { status: "updated", promotedKeys: ["new-2"] } } });
+    expect(attempt.mock.calls[5][0].messages.some(message => message.content === `Rozliczony Field Guide:
+${guideText}`)).toBe(true);
+    expect(await executeDreamingV2({ ...input, repository: repository(open()) })).toEqual(finished);
+    expect(attempt).toHaveBeenCalledTimes(6);
+    const committed = await open().history(v2Scope);
+    expect(committed.rows.map(row => row.stage)).toEqual([undefined, "field_guide", "viewer_notes"]);
+    expect(committed.catalog.active).toEqual([]);
+    expect(committed.catalog.terminal.map(item => item.lifecycle)).toEqual(["promoted", "promoted"]);
+    if (mode === "consolidation" && "source" in fixture) {
+      await checkLostDocumentSettlement(fixture, runId, "viewer_notes", "updated");
+      emulateSqlite049(fixture.source);
+      fixture.source.exec(migrations.find(item => item.file.startsWith("050_"))!.sql);
+      expect(await open().history(v2Scope)).toEqual(committed);
+      expect(fixture.source.prepare("SELECT COUNT(*) AS count FROM dreaming_v2_document_checkpoints WHERE run_id = ?").get(runId)?.count).toBe(2);
+      fixture.source.exec("INSERT INTO controlled_purge_context (id, reason, started_at) VALUES (1, 'test', 't')");
+      fixture.source.prepare("DELETE FROM dreaming_runs WHERE id = ?").run(runId);
+      expect(fixture.source.prepare("SELECT COUNT(*) AS count FROM dreaming_v2_document_checkpoints WHERE run_id = ?").get(runId)?.count).toBe(0);
+    }
   }, persistedExecutionTimeoutMs);
 
   it("persists a preflight refusal without reserving any new attempt", async () => {

@@ -69,7 +69,7 @@ export class BrowserDreamingMemoryStore implements DreamingMemoryStore {
         let result: DreamingSettlementResult;
         if (stale) result = { status: "conflict", versionId: null };
         else if (plan.content === null || identical) result = { status: plan.mode === "preserve_exhausted" ? "preserved" : "no_change", versionId: guide ? bases.guideId : bases.notesId };
-        else result = { status: "updated", versionId: await this.activate(storage, current, plan, plan.content, plan.contentSha256!) };
+        else result = { status: "updated", versionId: await activateBrowserDreamingDocument(storage, current, plan, plan.content, plan.contentSha256!) };
         const next = { ...current, revision: current.revision + 1,
           memorySettlements: { ...current.memorySettlements, [plan.stage]: result } };
         const integrity = await sha256Text(JSON.stringify(next));
@@ -80,55 +80,56 @@ export class BrowserDreamingMemoryStore implements DreamingMemoryStore {
     });
   }
 
-  private async activate(storage: Storage, run: DreamingRun, plan: DreamingSettlementPlan, content: string, contentSha256: string): Promise<string> {
-    const dreamingSource = {
-      dreamingRunId: run.id, dreamingSnapshotSha256: run.snapshotSha256,
-      dreamingRequestSha256: plan.contractSha256, dreamingResponseSha256: plan.responseSha256 ?? undefined,
-    };
-    if (plan.stage === "field_guide") {
-      const version = await new BrowserFieldGuideRepository({ storage }).createFieldGuideVersion({
-        aiIdentityId: run.scope.viewerId, language: dreamingGuideLanguage(run), content, contentSha256,
-        estimatedTokens: plan.estimatedTokens, previousVersionId: plan.expectedGuideId ?? undefined,
-        activationSource: "dreaming",
-        sourceSnapshot: { schemaVersion: 1, sourceKind: "dreaming", profileId: run.scope.profileId, ...dreamingSource, capturedAt: nowIso(), changeSummary: plan.changeSummary },
-      });
-      return version.id;
-    }
+}
 
-    const aiIdentityId = run.scope.viewerId;
-    const createdAt = nowIso();
-    const id = createId("dreaming_memory");
-    const versions = collection<ViewerNoteVersion>(storage, NOTES_VERSIONS).filter(version => version.aiIdentityId === aiIdentityId);
-    const base = versions.find(version => version.id === plan.expectedNotesId);
-    const sourceSnapshot: ViewerNoteSourceSnapshot = {
-      schemaVersion: 1, sourceKind: "dreaming", ...dreamingSource, profileId: run.scope.profileId,
-      capturedAt: createdAt, sessionId: "", sessionCode: "", workspaceId: "",
-      protocolId: "dreaming", protocolVersion: "", sessionRunType: "dreaming",
-    };
-    const provenance: ViewerNoteReflectionRun = {
-      id, aiIdentityId, sourceSnapshot, noteType: "viewer_self_notes", baseVersionId: base?.id,
-      baseContentSha256: base?.contentSha256, reflectionPacketSha256: plan.contractSha256,
-      packetJson: "{}", attemptCount: plan.slot + 1, rawFinalResponseSha256: plan.responseSha256 ?? undefined,
-      changeSummary: plan.changeSummary, status: "UPDATE", createdAt, completedAt: createdAt,
-    };
-    const version: ViewerNoteVersion = {
-      id, aiIdentityId, versionNumber: Math.max(0, ...versions.map(version => version.versionNumber)) + 1,
-      content, contentSha256, estimatedTokens: plan.estimatedTokens, estimatorVersion: "conservative-char-v1",
-      capacityTokensAtCreation: plan.capacity as ViewerNoteSettings["capacityTokens"], sourceSnapshot,
-      protocolId: "dreaming", sessionRunType: "dreaming", changeSummary: plan.changeSummary,
-      baseVersionId: base?.id, baseContentSha256: base?.contentSha256, reflectionRunId: id,
-      reflectionPacketSha256: plan.contractSha256, modelRouteSnapshot: run.snapshot.modelRoute,
-      generationSettingsSnapshot: { requested: {}, effective: {}, omitted: [] }, createdAt,
-    };
-    const activation: ViewerNoteActivationEvent = { id, aiIdentityId, fromVersionId: base?.id, toVersionId: id, activationSource: "model_update", createdAt };
-    const settings = collection<ViewerNoteSettings>(storage, NOTES_SETTINGS);
-    const current = settings.find(item => item.aiIdentityId === aiIdentityId) ?? {
-      aiIdentityId, noteType: "viewer_self_notes", capacityTokens: 1024, defaultEnabled: true, experimentalStatus: "experimental",
-    } as const;
-    storage.setItem(NOTES_SETTINGS, JSON.stringify([{ ...current, activeVersionId: id, updatedAt: createdAt }, ...settings.filter(item => item.aiIdentityId !== aiIdentityId)]));
-    add(storage, NOTES_RUNS, provenance);
-    add(storage, NOTES_VERSIONS, version);
-    add(storage, NOTES_ACTIVATIONS, activation);
-    return id;
+export async function activateBrowserDreamingDocument(storage: Storage, run: Pick<DreamingRun, "scope" | "id" | "snapshotSha256"> & { snapshot: Pick<DreamingRun["snapshot"], "language" | "fieldGuideLanguage" | "modelRoute"> }, plan: Pick<DreamingSettlementPlan, "stage" | "contractSha256" | "responseSha256" | "expectedGuideId" | "expectedNotesId" | "estimatedTokens" | "changeSummary" | "slot" | "capacity">, content: string, contentSha256: string): Promise<string> {
+  const dreamingSource = {
+    dreamingRunId: run.id, dreamingSnapshotSha256: run.snapshotSha256,
+    dreamingRequestSha256: plan.contractSha256, dreamingResponseSha256: plan.responseSha256 ?? undefined,
+  };
+  if (plan.stage === "field_guide") {
+    const version = await new BrowserFieldGuideRepository({ storage }).createFieldGuideVersion({
+      aiIdentityId: run.scope.viewerId, language: run.snapshot.fieldGuideLanguage ?? run.snapshot.language, content, contentSha256,
+      estimatedTokens: plan.estimatedTokens, previousVersionId: plan.expectedGuideId ?? undefined,
+      activationSource: "dreaming",
+      sourceSnapshot: { schemaVersion: 1, sourceKind: "dreaming", profileId: run.scope.profileId, ...dreamingSource, capturedAt: nowIso(), changeSummary: plan.changeSummary },
+    });
+    return version.id;
   }
+
+  const aiIdentityId = run.scope.viewerId;
+  const createdAt = nowIso();
+  const id = createId("dreaming_memory");
+  const versions = collection<ViewerNoteVersion>(storage, NOTES_VERSIONS).filter(version => version.aiIdentityId === aiIdentityId);
+  const base = versions.find(version => version.id === plan.expectedNotesId);
+  const sourceSnapshot: ViewerNoteSourceSnapshot = {
+    schemaVersion: 1, sourceKind: "dreaming", ...dreamingSource, profileId: run.scope.profileId,
+    capturedAt: createdAt, sessionId: "", sessionCode: "", workspaceId: "",
+    protocolId: "dreaming", protocolVersion: "", sessionRunType: "dreaming",
+  };
+  const provenance: ViewerNoteReflectionRun = {
+    id, aiIdentityId, sourceSnapshot, noteType: "viewer_self_notes", baseVersionId: base?.id,
+    baseContentSha256: base?.contentSha256, reflectionPacketSha256: plan.contractSha256,
+    packetJson: "{}", attemptCount: plan.slot + 1, rawFinalResponseSha256: plan.responseSha256 ?? undefined,
+    changeSummary: plan.changeSummary, status: "UPDATE", createdAt, completedAt: createdAt,
+  };
+  const version: ViewerNoteVersion = {
+    id, aiIdentityId, versionNumber: Math.max(0, ...versions.map(version => version.versionNumber)) + 1,
+    content, contentSha256, estimatedTokens: plan.estimatedTokens, estimatorVersion: "conservative-char-v1",
+    capacityTokensAtCreation: plan.capacity as ViewerNoteSettings["capacityTokens"], sourceSnapshot,
+    protocolId: "dreaming", sessionRunType: "dreaming", changeSummary: plan.changeSummary,
+    baseVersionId: base?.id, baseContentSha256: base?.contentSha256, reflectionRunId: id,
+    reflectionPacketSha256: plan.contractSha256, modelRouteSnapshot: run.snapshot.modelRoute,
+    generationSettingsSnapshot: { requested: {}, effective: {}, omitted: [] }, createdAt,
+  };
+  const activation: ViewerNoteActivationEvent = { id, aiIdentityId, fromVersionId: base?.id, toVersionId: id, activationSource: "model_update", createdAt };
+  const settings = collection<ViewerNoteSettings>(storage, NOTES_SETTINGS);
+  const current = settings.find(item => item.aiIdentityId === aiIdentityId) ?? {
+    aiIdentityId, noteType: "viewer_self_notes", capacityTokens: 1024, defaultEnabled: true, experimentalStatus: "experimental",
+  } as const;
+  storage.setItem(NOTES_SETTINGS, JSON.stringify([{ ...current, activeVersionId: id, updatedAt: createdAt }, ...settings.filter(item => item.aiIdentityId !== aiIdentityId)]));
+  add(storage, NOTES_RUNS, provenance);
+  add(storage, NOTES_VERSIONS, version);
+  add(storage, NOTES_ACTIVATIONS, activation);
+  return id;
 }
