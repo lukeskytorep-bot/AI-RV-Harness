@@ -1,3 +1,4 @@
+import { matchesDreamingEvidenceHistory } from "../../dreaming/v2EvidenceHistory";
 import { sha256Text } from "../../application/sha256";
 import { canonicalDreamingJson, hypothesisScope, isDreamingHash, type DreamingV2Run, type HypothesisScope } from "../../dreaming/v2StorageContract";
 import type { DreamingGuideEvidence } from "../../dreaming/preparationContract";
@@ -75,8 +76,10 @@ export class BrowserDreamingV2Store implements DreamingV2Store {
 
   insert(run: DreamingV2Run, evidence?: DreamingGuideEvidence) {
     return this.runs.insert(run, evidence, async () => {
-      const { catalog } = await replayHypothesisHistory(await this.history(hypothesisScope(run)));
-      return canonicalDreamingJson(catalog) === canonicalDreamingJson(run.snapshot.hypotheses);
+      const rows = await this.history(hypothesisScope(run));
+      const { catalog } = await replayHypothesisHistory(rows);
+      return matchesDreamingEvidenceHistory(run.snapshot.hypothesisEvidence, rows)
+        && canonicalDreamingJson(catalog) === canonicalDreamingJson(run.snapshot.hypotheses);
     });
   }
 
@@ -89,7 +92,8 @@ export class BrowserDreamingV2Store implements DreamingV2Store {
       if (reserving && run.snapshot.preparation.resources.preparationProtocol === 1
         && !await this.memoryMatches(run, this.atomic.storage)) return false;
       const newGenerationAccess = run.ownerEpoch !== previous.ownerEpoch || reserving;
-      return !newGenerationAccess || (!rows.some(row => row.runId === run.id)
+      return !newGenerationAccess || (matchesDreamingEvidenceHistory(run.snapshot.hypothesisEvidence, rows)
+        && !rows.some(row => row.runId === run.id)
         && catalog.revision === run.snapshot.hypotheses.revision && catalog.sha256 === run.snapshot.hypotheses.sha256);
     });
   }
@@ -126,7 +130,7 @@ export class BrowserDreamingV2Store implements DreamingV2Store {
         || current.phase !== "running" || current.owner !== run.owner || current.expiresAt <= Date.now()
         || !this.routeAvailable(current)) return false;
       const rows = await this.history(scope);
-      if (rows.some(existing => existing.runId === run.id)) return false;
+      if (!matchesDreamingEvidenceHistory(run.snapshot.hypothesisEvidence, rows) || rows.some(existing => existing.runId === run.id)) return false;
       await replayHypothesisHistory([...rows, row]);
       return this.atomic.transaction(async storage => {
         if (!await this.memoryMatches(run, storage)) return false;

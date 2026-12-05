@@ -20,7 +20,8 @@ interface Dependencies {
 
 function progressJson(run: DreamingRun | DreamingV2Run): string {
   return JSON.stringify({ owner: run.owner, ownerEpoch: run.ownerEpoch, expiresAt: run.expiresAt, phase: run.phase,
-    attempts: run.attempts, memoryConflict: run.memoryConflict });
+    attempts: run.attempts, memoryConflict: run.memoryConflict,
+    preflightRefusal: "preflightRefusal" in run ? run.preflightRefusal : undefined });
 }
 
 export class SqliteDreamingRunStore implements DreamingRunStore {

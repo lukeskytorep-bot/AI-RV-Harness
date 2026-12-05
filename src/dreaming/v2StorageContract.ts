@@ -1,3 +1,6 @@
+import type { DreamingEvidenceContext } from "./v2EvidenceHistory";
+import { DreamingCapacityError, DREAMING_V2_DIAGNOSTIC_UNITS } from "./v2Diagnostics";
+import { decodeDreamingV2Json, type DreamingV2JsonOperation } from "./v2Json";
 import { sha256Text } from "../application/sha256";
 import { estimateProviderInputTokens } from "../providers/inputTokenEstimate";
 import type { DreamingPreparation, DreamingPathBudget } from "./preparationContract";
@@ -9,13 +12,27 @@ import {
 export const DREAMING_V2_LIMITS = { slots: 16, active: 32, catalogTokens: 8192, candidates: 8, terminalIndex: 16,
   reflectionTokens: 4096, reconsiderationTokens: 8192, outputTokens: [32768, 49152] } as const;
 
+export const DREAMING_V2_EXECUTION_PROTOCOL = 1;
+export { DREAMING_V2_DIAGNOSTIC_UNITS } from "./v2Diagnostics";
+
+export interface DreamingV2Normalization {
+  version: 1;
+  operations: DreamingV2JsonOperation[];
+  rawSha256: string;
+  canonicalSha256: string;
+}
+
+export type DreamingV2Validation =
+  | { kind: "accepted"; acceptedSha256: string; normalization?: DreamingV2Normalization }
+  | (Extract<DreamingResponseValidation, { kind: "rejected" }> & { diagnostic?: string });
+
 export type DreamingV2Operation = DreamingOperation | "reflection" | "reconsideration";
 export type DreamingV2Attempt = Omit<DreamingAttempt, "operation" | "outcome"> & {
   operation: DreamingV2Operation;
   outcome: Exclude<DreamingAttemptOutcome, { kind: "response_received" | "finished" }> | {
     kind: "response_received";
     receipt: DreamingResponseReceipt & { rawSha256: string };
-    validation?: DreamingResponseValidation & { acceptedSha256?: string };
+    validation?: DreamingV2Validation;
   } | null;
 };
 
@@ -77,16 +94,19 @@ export interface DreamingV2Snapshot extends Omit<DreamingSnapshot, "version" | "
     resources: Omit<DreamingPreparation["resources"], "reviewProtocol" | "budgets"> & {
       reviewProtocol: 1;
       preparationProtocol?: 1;
+      executionProtocol?: 1;
       budgets: DreamingV2PathBudget[];
     };
   };
   hypotheses: HypothesisCatalog;
+  hypothesisEvidence?: DreamingEvidenceContext;
 }
 
 export interface DreamingV2Run extends Omit<DreamingRun, "snapshot" | "attempts"> {
   snapshot: DreamingV2Snapshot;
   attempts: DreamingV2Attempt[];
   settlementSha256?: string;
+  preflightRefusal?: "complete_reply_exceeds_budget" | "payload_exceeds_budget";
 }
 
 export function isDreamingHash(value: unknown): value is string {
@@ -140,19 +160,61 @@ export function assertHypothesisRevision(item: HypothesisRevision) {
 export async function makeHypothesisCatalog(revision: number, active: HypothesisRevision[], terminal: HypothesisCatalog["terminal"]): Promise<HypothesisCatalog> {
   const payload = { active, terminal };
   const encoded = canonicalDreamingJson(payload);
-  if (active.length > DREAMING_V2_LIMITS.active
-    || terminal.length > DREAMING_V2_LIMITS.terminalIndex
-    || estimateProviderInputTokens([{ role: "user", content: encoded }]).estimatedInputTokens > DREAMING_V2_LIMITS.catalogTokens) {
-    throw new Error("Dreaming hypothesis catalog exceeds its capacity.");
+  const tokens = estimateProviderInputTokens([{ role: "user", content: encoded }]).estimatedInputTokens;
+  if (active.length > DREAMING_V2_LIMITS.active || terminal.length > DREAMING_V2_LIMITS.terminalIndex
+    || tokens > DREAMING_V2_LIMITS.catalogTokens) {
+    throw new DreamingCapacityError([
+      { name: "active", measured: active.length, limit: DREAMING_V2_LIMITS.active },
+      { name: "catalog", measured: tokens, limit: DREAMING_V2_LIMITS.catalogTokens },
+      ...(terminal.length > DREAMING_V2_LIMITS.terminalIndex
+        ? [{ name: "terminal" as const, measured: terminal.length, limit: DREAMING_V2_LIMITS.terminalIndex }] : []),
+    ]);
   }
   return { revision, sha256: await sha256Text(encoded), ...payload };
+}
+
+export async function applyHypothesisRevisions(catalog: HypothesisCatalog, items: HypothesisRevision[]) {
+  const active = new Map(catalog.active.map(item => [item.id, item]));
+  const terminal = [...catalog.terminal];
+  const known = new Set([...active.keys(), ...terminal.map(item => item.id)]);
+  const ids = new Set<string>();
+  let created = 0;
+  for (const item of items) {
+    assertHypothesisRevision(item);
+    const previous = active.get(item.id);
+    if (ids.has(item.id) || item.lifecycle === "promoted" || (known.has(item.id) && !previous)
+      || item.revision !== (previous?.revision ?? 0) + 1
+      || (previous ? previous.relatedHypothesisId !== item.relatedHypothesisId
+        : item.relatedHypothesisId !== undefined && !known.has(item.relatedHypothesisId))) {
+      throw new Error("Invalid Dreaming hypothesis transition.");
+    }
+    ids.add(item.id);
+    if (!previous) created++;
+    if (created > DREAMING_V2_LIMITS.candidates) throw new Error("Too many new Dreaming hypotheses.");
+    if (item.lifecycle === "open") active.set(item.id, item);
+    else {
+      active.delete(item.id);
+      terminal.unshift({ id: item.id, revision: item.revision, title: item.title, lifecycle: item.lifecycle });
+    }
+  }
+  return makeHypothesisCatalog(catalog.revision + (items.length ? 1 : 0), [...active.values()],
+    terminal.slice(0, DREAMING_V2_LIMITS.terminalIndex));
+}
+
+export function estimateDreamingHypothesisContext(snapshot: Pick<DreamingV2Snapshot, "hypotheses" | "hypothesisEvidence">) {
+  return estimateProviderInputTokens([{ role: "user", content: JSON.stringify({
+    hypotheses: snapshot.hypotheses, hypothesisEvidence: snapshot.hypothesisEvidence?.entries,
+  }) }]).estimatedInputTokens;
 }
 
 export async function assertDreamingV2Snapshot(snapshot: DreamingV2Snapshot) {
   if (snapshot?.version !== 2 || snapshot.preparation?.version !== 2
     || snapshot.preparation.resources?.reviewProtocol !== 1 || snapshot.preparation.reflectionProtocol !== 2
     || snapshot.preparation.reconsiderationProtocol !== 2 || snapshot.preparation.resources.maxDispatches !== DREAMING_V2_LIMITS.slots
-    || snapshot.preparation.resources.slotsPerOperation !== 2 || !snapshot.fieldGuideLanguage) {
+    || snapshot.preparation.resources.slotsPerOperation !== 2 || !snapshot.fieldGuideLanguage
+    || (snapshot.preparation.resources.executionProtocol !== undefined
+      && (snapshot.preparation.resources.executionProtocol !== DREAMING_V2_EXECUTION_PROTOCOL
+        || snapshot.preparation.resources.preparationProtocol !== 1))) {
     throw new Error("Invalid Dreaming V2 snapshot.");
   }
   const { preparation, hypotheses, ...sourceSnapshot } = snapshot;
@@ -169,6 +231,20 @@ export async function assertDreamingV2Snapshot(snapshot: DreamingV2Snapshot) {
   active.forEach(assertHypothesisRevision);
   const catalog = await makeHypothesisCatalog(revision, active, terminal);
   if (canonicalDreamingJson(catalog) !== canonicalDreamingJson(hypotheses)) throw new Error("Invalid Dreaming catalog hash.");
+  const context = snapshot.hypothesisEvidence;
+  if (context) {
+    const { count, lastRunId, lastSha256 } = context.history;
+    if (context.version !== 1 || !Number.isSafeInteger(count) || count < 0
+      || (count === 0 ? lastRunId !== null || lastSha256 !== null : !lastRunId || !isDreamingHash(lastSha256))
+      || context.entries.length !== active.length
+      || context.entries.some((entry, index) => entry.hypothesisId !== active[index].id)) {
+      throw new Error("Invalid frozen Dreaming evidence context.");
+    }
+    const tokens = estimateDreamingHypothesisContext(snapshot);
+    if (tokens > DREAMING_V2_LIMITS.catalogTokens) {
+      throw new DreamingCapacityError([{ name: "context", measured: tokens, limit: DREAMING_V2_LIMITS.catalogTokens }]);
+    }
+  }
   if (preparation.memory.fieldGuide.versionId !== snapshot.fieldGuideVersionId
     || preparation.memory.viewerNotes.versionId !== snapshot.viewerNotesVersionId
     || preparation.memory.guideBases[snapshot.fieldGuideLanguage] !== snapshot.fieldGuideVersionId) {
@@ -184,7 +260,7 @@ export async function assertDreamingV2Snapshot(snapshot: DreamingV2Snapshot) {
   assertDreamingText(canonicalDreamingJson(snapshot));
 }
 
-export async function assertDreamingV2Ledger(attempts: DreamingV2Attempt[], epoch: number) {
+export async function assertDreamingV2Ledger(attempts: DreamingV2Attempt[], epoch: number, executionProtocol?: 1) {
   if (!Array.isArray(attempts) || attempts.length > DREAMING_V2_LIMITS.slots) throw new Error("Dreaming slot limit exceeded.");
   const keys = new Map<string, DreamingV2Attempt>();
   for (const [index, attempt] of attempts.entries()) {
@@ -203,8 +279,27 @@ export async function assertDreamingV2Ledger(attempts: DreamingV2Attempt[], epoc
     assertDreamingOutcome(outcome);
     if (outcome?.kind === "response_received") {
       if (/[\uD800-\uDFFF]/u.test(outcome.receipt.text) || outcome.receipt.contractSha256 !== attempt.contractSha256 || await sha256Text(outcome.receipt.text) !== outcome.receipt.rawSha256
-        || (outcome.validation?.kind === "accepted" ? !isDreamingHash(outcome.validation.acceptedSha256) : outcome.validation?.acceptedSha256 !== undefined)) {
+        || (outcome.validation?.kind === "accepted" && !isDreamingHash(outcome.validation.acceptedSha256))) {
         throw new Error("Invalid Dreaming V2 receipt binding.");
+      }
+      const validation = outcome.validation;
+      if (validation?.kind === "rejected" && validation.diagnostic !== undefined
+        && !boundedText(validation.diagnostic, DREAMING_V2_DIAGNOSTIC_UNITS)) {
+        throw new Error("Invalid Dreaming V2 diagnostic.");
+      }
+      if (validation?.kind === "accepted") {
+        const { normalization } = validation;
+        if (!normalization && executionProtocol) throw new Error("Missing Dreaming V2 normalization checkpoint.");
+        if (normalization) {
+          const decoded = decodeDreamingV2Json(outcome.receipt.text);
+          const canonicalSha256 = await sha256Text(canonicalDreamingJson(decoded.value));
+          if (normalization.version !== 1 || normalization.rawSha256 !== outcome.receipt.rawSha256
+            || normalization.canonicalSha256 !== canonicalSha256
+            || canonicalDreamingJson(normalization.operations) !== canonicalDreamingJson(decoded.operations)
+            || (operation !== "reconsideration" && validation.acceptedSha256 !== canonicalSha256)) {
+            throw new Error("Invalid Dreaming V2 normalization checkpoint.");
+          }
+        }
       }
     }
     keys.set(key, attempt);

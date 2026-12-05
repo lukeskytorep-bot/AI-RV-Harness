@@ -85,6 +85,30 @@ pub(crate) fn validate_insert(values: &[Value]) -> Result<(), String> {
     Ok(())
 }
 
+fn invalid_normalization(normalization: &Value, receipt: &Value) -> bool {
+    if normalization.is_null() {
+        return false;
+    }
+    let Some(operations) = normalization["operations"].as_array() else {
+        return true;
+    };
+    let allowed = ["bom", "outer_whitespace", "fence", "trailing_commas"];
+    let mut previous = None;
+    for operation in operations {
+        let Some(index) = allowed.iter().position(|name| Some(*name) == operation.as_str()) else {
+            return true;
+        };
+        if previous.is_some_and(|prior| index <= prior) {
+            return true;
+        }
+        previous = Some(index);
+    }
+    normalization.as_object().map(serde_json::Map::len) != Some(4)
+        || normalization["version"].as_u64() != Some(1)
+        || normalization["rawSha256"] != receipt["rawSha256"]
+        || !is_hash(&normalization["canonicalSha256"])
+}
+
 pub(crate) fn validate_progress(values: &[Value]) -> Result<(), String> {
     let progress = parse(bind_text(values, 0)?)?;
     for attempt in list(&progress, "attempts")? {
@@ -100,7 +124,8 @@ pub(crate) fn validate_progress(values: &[Value]) -> Result<(), String> {
                 || receipt["contractSha256"] != attempt["contractSha256"]
                 || digest(raw) != text(receipt, "rawSha256")?
                 || match validation["kind"].as_str() {
-                    Some("accepted") => !is_hash(&validation["acceptedSha256"]),
+                    Some("accepted") => !is_hash(&validation["acceptedSha256"])
+                        || invalid_normalization(&validation["normalization"], receipt),
                     Some("rejected") => !matches!(validation["reason"].as_str(), Some("capacity" | "invalid_json" | "invalid_schema"))
                         || !validation["acceptedSha256"].is_null(),
                     _ => !validation.is_null(),
@@ -363,7 +388,7 @@ pub(crate) async fn validate_settlement(transaction: &mut Transaction<'_, Sqlite
 
 #[cfg(test)]
 mod tests {
-    use super::{canonical, checked_plan, digest, parse, validate_progress, Catalog};
+    use super::{canonical, checked_plan, digest, invalid_normalization, parse, validate_progress, Catalog};
     use serde_json::json;
 
     #[test]
@@ -388,6 +413,23 @@ mod tests {
         let mut tampered = text;
         tampered["attempts"][0]["outcome"]["receipt"]["text"] = json!("raw Ż\n");
         assert!(validate_progress(&[json!(tampered.to_string())]).is_err());
+    }
+
+    #[test]
+    fn normalization_checkpoint_binds_receipt_and_ordered_operations() {
+        let receipt = json!({ "rawSha256": digest("raw") });
+        let mut checkpoint = json!({
+            "version": 1,
+            "operations": ["bom", "fence", "trailing_commas"],
+            "rawSha256": digest("raw"),
+            "canonicalSha256": digest("canonical"),
+        });
+        assert!(!invalid_normalization(&checkpoint, &receipt));
+        checkpoint["operations"] = json!(["fence", "bom"]);
+        assert!(invalid_normalization(&checkpoint, &receipt));
+        checkpoint["operations"] = json!(["bom", "fence"]);
+        checkpoint["rawSha256"] = json!(digest("different"));
+        assert!(invalid_normalization(&checkpoint, &receipt));
     }
 
     #[test]

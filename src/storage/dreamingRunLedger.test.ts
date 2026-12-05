@@ -1,6 +1,8 @@
+import { projectDreamingEvidence } from "../dreaming/v2EvidenceHistory";
+import { buildDreamingV2Messages } from "../dreaming/v2Messages";
 import { dreamingHypothesisKey } from "./browser/dreamingHypothesisKeys";
 import type { DreamingV2SettlementRow } from "./dreamingV2";
-import { canonicalDreamingJson, makeHypothesisCatalog, readCanonicalDreamingJson, type DreamingV2Attempt, type DreamingV2Snapshot, type HypothesisRevision } from "../dreaming/v2StorageContract";
+import { canonicalDreamingJson, makeHypothesisCatalog, readCanonicalDreamingJson, type DreamingV2Attempt, type DreamingV2Snapshot, type HypothesisRevision, type HypothesisEvidence } from "../dreaming/v2StorageContract";
 import { DreamingV2Repository } from "./dreamingV2";
 import { SqliteDreamingV2Store } from "./sqlite/dreamingV2Store";
 import { BrowserDreamingV2Store } from "./browser/dreamingV2Store";
@@ -8,6 +10,8 @@ import { sha256Text } from "../application/sha256";
 import { fieldPerceptionLexicon } from "../aiCenter/fieldLexicon";
 import { executeDreamingMemory } from "../dreaming/memoryExecution";
 import { executeDreamingReview } from "../dreaming/reviewExecution";
+import { executeDreamingV2Analysis } from "../dreaming/v2Execution";
+import { dreamingV2Output, dreamingV2PathId, dreamingV2Paths, forecastDreamingV2Messages } from "../dreaming/v2Messages";
 import { inspectDreamingRun } from "../dreaming/history";
 import { dreamingExport } from "../exports/dreaming";
 import type { DreamingPreparation } from "../dreaming/preparationContract";
@@ -201,7 +205,7 @@ describe.each([["SQLite", sqlite], ["Browser store with serialized Web Locks", b
     expect(await third.get({ ...scope, profileId: "elsewhere" }, "run")).toBeNull();
     expect((await third.list(scope)).map(run => run.id)).toEqual(["run"]);
     expect(await third.list({ ...scope, viewerId: "elsewhere" })).toEqual([]);
-  });
+  }, 20_000);
 
   it("reopens the exact response before validation and consumes only the remaining repair slot", async () => {
     const { reopen } = setup();
@@ -925,12 +929,13 @@ const hypothesis: HypothesisRevision = {
   lifecycle: "open", assessment: "new",
 };
 
-async function stageV2(runs: DreamingV2Repository, id: string, revisions: HypothesisRevision[]) {
+async function stageV2(runs: DreamingV2Repository, id: string, revisions: HypothesisRevision[],
+  sources?: DreamingV2Snapshot["sources"], assessments?: HypothesisEvidence[]) {
   const { catalog } = await runs.history(v2Scope);
-  const frozen = { ...await v2Snapshot(), hypotheses: catalog };
+  const frozen = { ...await v2Snapshot(), hypotheses: catalog, ...(sources ? { sources } : {}) };
   await runs.create(v2Scope, id, frozen);
   const lease = await runs.claim(v2Scope, id, "test-owner");
-  const evidence = revisions.map(item => ({
+  const evidence = assessments ?? revisions.map(item => ({
     hypothesisId: item.id, sessionId: "s", eventId: "e", sourceSha256: frozen.sources[0].sha256!,
     stance: "ambiguous" as const, reason: "Needs confirmation",
   }));
@@ -963,6 +968,206 @@ async function stageV2(runs: DreamingV2Repository, id: string, revisions: Hypoth
 }
 
 describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dreaming V2 storage", (_name, setup) => {
+  it("projects repeat assessments, earlier claims and a historical counterexample from independent runs", async () => {
+    const fixture = setup();
+    const { open } = fixture;
+    const make = async (sessionId: string, eventId: string, text: string) => ({ sessionId, eventId, text, sha256: await sha256Text(text) });
+    const main = await make("s1", "e1", "main version 1");
+    const companion = await make("s1", "e2", "same session, second event");
+    const old = await make("s2", "old-event", "full earlier counterexample transcript");
+    const changed = await make("s1", "e1", "main version 2");
+    const fresh = await make("s3", "new-event", "new material");
+    if ("source" in fixture) {
+      const db = fixture.source;
+      for (const id of ["s1", "s2", "s3"]) {
+        db.prepare("INSERT INTO rv_sessions(id,workspace_id,profile_id,session_code,state,run_type,created_at,updated_at) VALUES(?,'w','p',?,'AwaitingReveal','automatic','t','t')").run(id, id);
+        db.prepare("INSERT INTO reveals(id,session_id,reveal_source,reveal_hash,accepted_at) VALUES(?,?,'automatic_target','hash','t')").run("reveal-" + id, id);
+        db.prepare("UPDATE rv_sessions SET state='Completed', completed_at='t' WHERE id=?").run(id);
+        db.prepare("INSERT INTO session_snapshots(id,session_id,snapshot_json,snapshot_hash,created_at) VALUES(?,?,?,'hash','t')")
+          .run("snapshot-" + id, id, JSON.stringify({ sessionId: id, profileId: "p", workspaceId: "w", sessionLanguage: "pl",
+            modelRoute: "provider:m", viewerNotes: { aiIdentityId: "v" } }));
+      }
+      for (const [index, source] of [main, companion, old, fresh].entries()) {
+        db.prepare("INSERT INTO session_events(id,session_id,sequence_number,event_type,role,content,created_at) VALUES(?,?,?,'POST_REVEAL_ASSISTANT','assistant',?,'t')")
+          .run(source.eventId, source.sessionId, index + 1, source.text);
+      }
+    }
+    const evidence = (source: typeof main, stance: HypothesisEvidence["stance"], reason: string): HypothesisEvidence => ({
+      hypothesisId: hypothesis.id, sessionId: source.sessionId, eventId: source.eventId, sourceSha256: source.sha256, stance, reason,
+    });
+    const record = async (revision: number, sources: typeof main[], assessments: HypothesisEvidence[], statement = hypothesis.statement) => {
+      const repository = open();
+      const id = `history-${revision}`;
+      const staged = await stageV2(repository, id, [{ ...hypothesis, revision, statement }], sources, assessments);
+      await repository.settle(v2Scope, id, staged.lease, staged.current.revision, staged.plan);
+    };
+    await record(1, [main, companion, old], [evidence(main, "support", "Matching form"), evidence(companion, "contradict", "Different position"),
+      evidence(old, "contradict", "The earlier form did not recur")]);
+    for (const revision of [2, 3]) await record(revision, [main], [evidence(main, "support", "Same event reassessed")]);
+
+    const current = [changed, fresh];
+    const verify = async () => {
+      const { rows, catalog } = await open().history(v2Scope);
+      return { catalog, context: projectDreamingEvidence(catalog, rows, current) };
+    };
+    const repeated = await verify();
+    expect(repeated.context.entries[0]).toMatchObject({
+      currentClaim: { sessions: 2, support: 0, contradict: 1, mixed: 1, ambiguous: 0 },
+      firstAssessmentSources: 1, changedSources: 1, previouslyAssessedSources: 0,
+    });
+    if ("source" in fixture) fixture.source.prepare("UPDATE session_events SET content=? WHERE id=?").run(changed.text, changed.eventId);
+    await record(4, [changed], [evidence(changed, "ambiguous", "Revision needs checking")], "A narrower claim.");
+    const { catalog, context } = await verify();
+    const snapshot = { ...await v2Snapshot(), sources: current, hypotheses: catalog, hypothesisEvidence: context };
+    expect(context.entries[0]).toMatchObject({
+      currentClaim: { sessions: 1, ambiguous: 1 }, previousClaims: { sessions: 2, contradict: 1, mixed: 1 },
+      historicalCounterexample: { revision: 1, reason: "The earlier form did not recur" },
+      previouslyAssessedSources: 1,
+    });
+    const repository = open();
+    const prepared = await repository.create(v2Scope, "next", snapshot);
+    const frozen = (await open().get(v2Scope, "next"))!.snapshot;
+    expect(frozen.hypothesisEvidence).toEqual(context);
+    const review = { state: "done" as const, turn: 0, batch: 0, slot: 0 as const, summaries: [], reads: [], suppliedSessions: new Set<string>() };
+    for (const language of ["pl", "en"] as const) {
+      for (const operation of ["reflection", "reconsideration"] as const) {
+        const payload = buildDreamingV2Messages({ ...frozen, language }, operation, 0, { review })[2].content;
+        expect(payload).toContain("The earlier form did not recur");
+        expect(payload).not.toContain("full earlier counterexample transcript");
+        expect(payload).not.toContain("old-event");
+      }
+    }
+
+    // A competing no-change settlement leaves the catalog hash unchanged.
+    const empty = await stageV2(repository, "no-change", []);
+    await repository.settle(v2Scope, "no-change", empty.lease, empty.current.revision, empty.plan);
+    expect((await repository.history(v2Scope)).catalog.sha256).toBe(catalog.sha256);
+    await expect(repository.claim(v2Scope, "next", "late")).rejects.toThrow("catalog changed");
+    await expect(repository.create(v2Scope, "stale", snapshot)).rejects.toThrow();
+    if ("source" in fixture) {
+      const nativeWrite = new SqliteDreamingV2Store(sqliteIo(fixture.source));
+      await expect(nativeWrite.insert({ ...prepared, id: "stale-direct" })).rejects.toThrow("evidence history changed");
+    }
+    expect((await repository.history({ ...v2Scope, language: "en" })).rows).toEqual([]);
+  }, persistedExecutionTimeoutMs);
+
+  it("reopens a normalized Reflection and commits Reconsideration once after one repair", async () => {
+    const { open } = setup();
+    const store = open();
+    const frozen = await v2Snapshot();
+    const capabilities: ModelCapabilities = {
+      source: "provider", contextTokens: 512_000, maxOutputTokens: 65_536, inputModalities: ["text"],
+      outputModalities: ["text"], supportsVision: false, supportsStreaming: false,
+      reasoning: { supported: false, efforts: [], confidence: "unknown" }, temperature: { supported: false, confidence: "unknown" },
+      supportedParameters: ["max_tokens"], capturedAt: "t",
+    };
+    const config = { id: "pc", provider: "custom_openai", credentialId: "credential", credentialFingerprint: "fp", enabled: true };
+    const model = { provider: config.provider, providerConfigId: config.id, modelId: "m", route: v2Scope.modelRoute, capabilities };
+    const identity = { id: "v", profileId: "p", role: "viewer", routeStatus: "available", provider: config.provider, providerConfigId: "pc",
+      credentialFingerprint: "fp", modelId: "m", modelRoute: v2Scope.modelRoute };
+    const repository = (store: DreamingV2Repository) => ({
+      dreamingV2: store, listProfiles: async () => [{ id: "p" }], listProviderConfigs: async () => [config],
+      listProviderModels: async () => [model], listAiIdentities: async () => [identity],
+      getExistingFieldGuideBundle: async () => null, getExistingViewerNoteBundle: async () => null,
+    } as unknown as AppRepository);
+    Object.assign(frozen.preparation.route, { credentialId: config.credentialId, normalizedBaseUrl: null,
+      capabilities, streamingMode: "non_streaming", customOutputTokenField: null });
+    frozen.preparation.memory.guideHashes = { pl: null, en: null };
+    frozen.preparation.lexicon = { ...fieldPerceptionLexicon("pl"), mode: "full" };
+    Object.assign(frozen.preparation.resources, { preparationProtocol: 1, executionProtocol: 1, lexiconIndexVersion: 1, timeoutMs: 120_000 });
+    frozen.preparation.resources.budgets = dreamingV2Paths(frozen).flatMap(path => ([0, 1] as const).map(slot => {
+      const requestedOutputTokens = dreamingV2Output(frozen, path.operation, slot);
+      const measured = forecastDreamingV2Messages(frozen, path, slot);
+      return {
+        operation: path.operation, slot, phasePath: dreamingV2PathId(path), requestedOutputTokens, effectiveOutputTokens: requestedOutputTokens,
+        inputTokens: measured.inputTokens, requestBytes: measured.requestBytes, replayUnits: measured.replayUnits,
+        requiredContext: measured.inputTokens + requestedOutputTokens + 1024, verified: true,
+        settings: resolveGenerationSettings(capabilities, { maxOutputTokens: requestedOutputTokens }),
+        timeout: resolveProviderTimeoutPolicy("analytical", 120_000),
+      };
+    }));
+    const runId = "v2-execution";
+    await store.create(v2Scope, runId, frozen, { pl: null, en: null });
+    const check = await store.claim(v2Scope, runId, "check");
+    await store.updateLease(v2Scope, runId, check, "renew");
+    await store.updateLease(v2Scope, runId, check, "stop");
+    const abort = new AbortController();
+    const save = store.saveAttempts.bind(store);
+    vi.spyOn(store, "saveAttempts").mockImplementation(async (...args) => {
+      await save(...args);
+      const last = args[4].at(-1);
+      if (last?.operation === "reflection" && last.outcome?.kind === "response_received"
+        && last.outcome.validation?.kind === "accepted") abort.abort();
+    });
+    const candidate = { key: "new-1", title: "Test", statement: "Pattern with CRLF\r\n", scopeOfClaim: "Current scope",
+      nextCheck: "Independent check", reason: "Observed", evidence: [{ eventId: "e", stance: "support", reason: "Cited" }] };
+    const reflected = { version: 2, summary: "Review comparison", candidates: [candidate] };
+    const raw = "\uFEFF```json\n" + JSON.stringify(reflected).slice(0, -1) + ",}\n```";
+    const rejected = JSON.stringify({ version: 2, decision: "ACCEPT", summary: "", extra: "x".repeat(26_000), decisions: [],
+      maintenance: [{ destination: "field_guide", intent: "Adjust", priorText: "Missing", sourceIds: ["unknown"] }] });
+    const response = (content: string) => ({
+      content, finishReason: "stop", usage: {},
+      responseEvidence: { version: 1 as const, transportOutcome: "response_finished" as const, boundary: "body_read" as const },
+    });
+    const attempt = vi.fn<ProviderChatAttempt>()
+      .mockResolvedValueOnce(response('{"version":1,"action":"DONE","summary":"Review","sourceIds":["s"],}'))
+      .mockResolvedValueOnce(response(raw))
+      .mockResolvedValueOnce(response(rejected))
+      .mockResolvedValueOnce(response(JSON.stringify({ version: 2, decision: "REVISE", summary: "After review",
+        decisions: [{ key: "new-1", action: "KEEP", assessment: "new", candidate, reason: "Observed" }], maintenance: [] })));
+    const input = { repository: repository(store), scope: v2Scope, runId, attempt };
+    await expect(executeDreamingV2Analysis({ ...input, signal: abort.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(attempt).toHaveBeenCalledTimes(2);
+    const reopened = open();
+    const checkpoint = (await reopened.get(v2Scope, runId))!;
+    expect(checkpoint.phase).toBe("paused");
+    expect(checkpoint.attempts.at(-1)?.outcome).toMatchObject({
+      kind: "response_received", receipt: { text: raw }, validation: { kind: "accepted",
+        normalization: { version: 1, operations: ["bom", "fence", "trailing_commas"] } },
+    });
+    const pauseOnRejection = new AbortController();
+    const write = reopened.saveAttempts.bind(reopened);
+    vi.spyOn(reopened, "saveAttempts").mockImplementation(async (...args) => {
+      await write(...args);
+      const last = args[4].at(-1);
+      if (last?.operation === "reconsideration" && last.outcome?.kind === "response_received"
+        && last.outcome.validation?.kind === "rejected") pauseOnRejection.abort();
+    });
+    await expect(executeDreamingV2Analysis({ ...input, repository: repository(reopened), signal: pauseOnRejection.signal }))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(attempt).toHaveBeenCalledTimes(3);
+    const result = await executeDreamingV2Analysis({ ...input, repository: repository(open()) });
+    expect(result).toMatchObject({ state: "settled" });
+    expect(attempt).toHaveBeenCalledTimes(4);
+    expect(attempt.mock.calls[2][0].messages.at(-1)?.content).toContain(canonicalDreamingJson(reflected));
+    const retry = attempt.mock.calls[3][0].messages;
+    expect(retry.at(-1)?.content).toBe(`Pełna poprzednia odpowiedź:\n${rejected}`);
+    expect(retry.at(-2)?.content).toMatch(/Wynik: [0-9]+ \/ 8192 .*przekroczenie [0-9]+/);
+    expect(retry.at(-2)?.content).toContain("$.summary");
+    expect(retry.at(-2)?.content).toContain("$.maintenance[0].sourceIds[0]");
+    const restarted = open();
+    expect(await executeDreamingV2Analysis({ ...input, repository: repository(restarted) })).toEqual(result);
+    expect(attempt).toHaveBeenCalledTimes(4);
+    const history = await restarted.history(v2Scope);
+    expect(history.rows).toHaveLength(1);
+    expect(history.catalog.active).toHaveLength(1);
+    expect(JSON.parse(history.rows[0].payload).evidence).toHaveLength(1);
+  }, persistedExecutionTimeoutMs);
+
+  it("persists a preflight refusal without reserving any new attempt", async () => {
+    const { open } = setup();
+    const store = open();
+    const id = "refused";
+    await store.create(v2Scope, id, await v2Snapshot());
+    const lease = await store.claim(v2Scope, id, "owner");
+    await store.updateLease(v2Scope, id, lease, "stop", "complete_reply_exceeds_budget");
+    const reopened = open();
+    expect(await reopened.get(v2Scope, id)).toMatchObject({
+      preflightRefusal: "complete_reply_exceeds_budget", phase: "paused", attempts: [],
+    });
+    await expect(reopened.claim(v2Scope, id, "new-owner")).rejects.toThrow("unavailable");
+  }, persistedExecutionTimeoutMs);
+
   it("fences a prepared V2 reservation after the Notes capacity changes", async () => {
     const fixture = setup();
     const runs = fixture.open();

@@ -5,10 +5,10 @@ import { indexDreamingLexicon, MAX_READ_IDS, MAX_READ_TOKENS, type LexiconRead }
 import { buildDreamingReviewMessages, type DreamingReviewProgress } from "./review";
 import { dreamingJsonInstruction, dreamingRetryInstruction, type DreamingReplyFailure } from "./responseJson";
 import { DREAMING_MAX_REVIEW_TURNS } from "./run";
-import { DREAMING_V2_LIMITS, type DreamingV2Operation, type DreamingV2Snapshot } from "./v2StorageContract";
+import { DREAMING_V2_DIAGNOSTIC_UNITS, DREAMING_V2_LIMITS, type DreamingV2Operation, type DreamingV2Snapshot } from "./v2StorageContract";
 
 export const DREAMING_V2_PREPARATION_PROTOCOL = 1;
-export const DREAMING_V2_DIAGNOSTIC_UNITS = 2048;
+export { DREAMING_V2_DIAGNOSTIC_UNITS } from "./v2StorageContract";
 // An explicit replay envelope, independent of the provider tokenizer. The
 // runtime check measures the entire actual receipt before reserving an attempt.
 const REPLAY_UNITS_PER_OUTPUT_TOKEN = 8;
@@ -87,6 +87,16 @@ const replyShape = {
   viewer_notes: '{decision:UPDATE|NO_CHANGE,notes:string|null,changeSummary,sourceIds:[],promotedKeys:[]}',
 };
 
+const reflectionContract = {
+  pl: "Klucze to aktywne ID lub new-1…new-8, bez duplikatów. Każdy kandydat cytuje aktualne eventId bez duplikatów. Oddziel obserwację od wyjaśnienia, uwzględnij kontrprzykłady. Nie oceniaj trafności RV.",
+  en: "Use active hypothesis IDs or new-1…new-8, without duplicates. Every candidate cites current event IDs without duplicates. Separate observation from explanation and consider counterexamples. Do not score RV accuracy.",
+};
+const reconsiderationContract = {
+  pl: "Rozstrzygnij każdy klucz Reflection dokładnie raz. KEEP zachowuje tytuł, twierdzenie, zakres i następny test starej hipotezy. PROMOTE wskazuje dokument i literalny fragment. Zależności Notes wskazują wyłącznie promocje Field Guide z tego planu. INSUFFICIENT_EVIDENCE wyklucza PROMOTE i maintenance. Maintenance cytuje literalny fragment bazy i aktualne sessionId, maksymalnie jeden wpis na dokument.",
+  en: "Decide each Reflection key exactly once. KEEP preserves the old title, statement, claim scope and next check. PROMOTE identifies the document and literal fragment. Notes dependencies can only reference Field Guide promotions in this plan. INSUFFICIENT_EVIDENCE forbids PROMOTE and maintenance. Maintenance cites literal base text and current session IDs, at most one entry per document.",
+};
+const fieldLimits = "title ≤120, statement ≤1000, scopeOfClaim ≤400, nextCheck ≤600, reason ≤800, evidence.reason ≤400, promotion.text/priorText ≤1200, maintenance.intent ≤800.";
+
 export function buildDreamingV2Messages(
   snapshot: DreamingV2Snapshot, operation: DreamingV2Operation, slot: 0 | 1, data: DreamingV2MessageData,
 ): ProviderMessage[] {
@@ -107,6 +117,17 @@ export function buildDreamingV2Messages(
     const stage = [
       preparation.resources.controllerInstruction,
       directions[operation][language],
+      examining && snapshot.hypothesisEvidence
+        ? (pl
+          ? "hypothesisEvidence to zestawienie wcześniejszych ocen według hipotezy. Liczby sesji są rozłączne i nie są prawdopodobieństwem. Powtórzenie eventu lub zmiana jego tekstu nie tworzy nowej sesji. previousClaims dotyczy poprzednich twierdzeń. Historyczne uzasadnienia i kontrprzykłady to cytaty z rejestru, nie odczyt dawnych sesji w bieżącym przebiegu. Cytuj wyłącznie bieżące postReveal."
+          : "hypothesisEvidence summarizes prior assessments by hypothesis. Session counts are disjoint and are not probabilities. Reassessment or changed event text does not create a new session. previousClaims concerns earlier claims. Historical reasons and counterexamples quote the ledger without reading older sessions in this run. Cite only current postReveal.")
+        : "",
+      preparation.resources.executionProtocol && examining ? [
+        (operation === "reflection" ? reflectionContract : reconsiderationContract)[language],
+        `${pl ? "Limity znaków" : "Character limits"}: ${fieldLimits}`,
+        `${pl ? "Limit wyniku w tokenach szacowanych" : "Estimated result token limit"}: ${operation === "reflection"
+          ? DREAMING_V2_LIMITS.reflectionTokens : DREAMING_V2_LIMITS.reconsiderationTokens}`,
+      ].join("\n") : "",
       `${pl ? "Schemat odpowiedzi" : "Response shape"}: ${replyShape[operation]}`,
       examining ? "" : `${pl ? "Język dokumentu / pojemność" : "Document language / capacity"}: ${documentLanguage} / ${document.capacityTokens}`,
       dreamingJsonInstruction(pl),
@@ -119,7 +140,7 @@ export function buildDreamingV2Messages(
         postReveal: snapshot.sources.map(source => ({ ...source, previousUse: preparation.resources.sourceHistory?.[source.eventId] ?? "new" })),
         fieldGuide: preparation.memory.fieldGuide,
         viewerNotes: preparation.memory.viewerNotes,
-        ...(examining ? { hypotheses: snapshot.hypotheses } : {}),
+        ...(examining ? { hypotheses: snapshot.hypotheses, hypothesisEvidence: snapshot.hypothesisEvidence?.entries } : {}),
         ...(preparation.lexicon.mode === "full" && !examining ? { lexicon: preparation.lexicon.content } : { lexiconFragments: fragments }),
       })),
       quoted(pl ? "Zaakceptowany przegląd" : "Accepted review", JSON.stringify(data.review.result ?? null)),

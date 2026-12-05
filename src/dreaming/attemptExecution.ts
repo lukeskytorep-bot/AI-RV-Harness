@@ -1,3 +1,4 @@
+import { matchesDreamingEvidenceHistory } from "./v2EvidenceHistory";
 import { requireExistingViewerIdentity } from "../aiCenter/viewerIdentitySelection";
 import { normalizedViewerBaseUrl } from "../aiCenter/viewerIdentityRoute";
 import { sha256Text } from "../application/sha256";
@@ -18,7 +19,7 @@ import { learningObjectOutputAllowance } from "../providers/operationResourcePro
 import { dreamingReplyFailure } from "./responseJson";
 import { buildDreamingV2Messages, DREAMING_V2_DIAGNOSTIC_UNITS, DREAMING_V2_PREPARATION_PROTOCOL,
   dreamingV2Output, dreamingV2PathId, measureDreamingV2Messages } from "./v2Messages";
-import { canonicalDreamingJson, type DreamingV2Run, type HypothesisScope } from "./v2StorageContract";
+import { canonicalDreamingJson, type DreamingV2Attempt, type DreamingV2Run, type HypothesisScope } from "./v2StorageContract";
 
 
 async function currentReviewRoute(repository: AppRepository, run: DreamingReviewRun) {
@@ -246,10 +247,17 @@ interface DreamingV2ReservationInput {
   key: { operation: "review" | "reflection" | "reconsideration"; turn: number; slot: 0 | 1 };
   acceptedReflection?: string;
   diagnostic?: string;
+  signal?: AbortSignal;
 }
 
 function stableJson(value: unknown) {
   return canonicalDreamingJson(JSON.parse(JSON.stringify(value)));
+}
+
+export class DreamingV2PreflightRefusal extends Error {
+  constructor(readonly code: NonNullable<DreamingV2Run["preflightRefusal"]>, message: string) {
+    super(message);
+  }
 }
 
 /** Rebuild the exact request from durable state before consuming a slot. */
@@ -258,13 +266,14 @@ export async function reservePreparedDreamingV2Attempt(input: DreamingV2Reservat
   const store = repository.dreamingV2;
   const run = await store.get(scope, runId);
   if (!run || run.revision !== expectedRevision || run.owner !== lease.owner || run.ownerEpoch !== lease.epoch
-    || run.phase !== "running" || run.expiresAt <= Date.now() || run.memoryConflict || run.settlementSha256) {
+    || run.phase !== "running" || run.expiresAt <= Date.now() || run.memoryConflict || run.preflightRefusal || run.settlementSha256) {
     throw new Error("Dreaming V2 lease or revision changed.");
   }
   const { resources, route } = run.snapshot.preparation;
   if (resources.preparationProtocol !== DREAMING_V2_PREPARATION_PROTOCOL) throw new Error("Unverified Dreaming V2 preparation.");
-  const { catalog } = await store.history(scope);
-  if (catalog.sha256 !== run.snapshot.hypotheses.sha256 || catalog.revision !== run.snapshot.hypotheses.revision) {
+  const { catalog, rows } = await store.history(scope);
+  if (!matchesDreamingEvidenceHistory(run.snapshot.hypothesisEvidence, rows)
+    || catalog.sha256 !== run.snapshot.hypotheses.sha256 || catalog.revision !== run.snapshot.hypotheses.revision) {
     throw new Error("Dreaming V2 hypothesis catalog changed.");
   }
   const review = dreamingReviewProgress(run);
@@ -282,7 +291,8 @@ export async function reservePreparedDreamingV2Attempt(input: DreamingV2Reservat
     && attempt.outcome?.kind === "response_received" && attempt.outcome.validation?.kind === "accepted")?.outcome;
   if (key.operation === "reconsideration"
     && (reflection?.kind !== "response_received" || !input.acceptedReflection
-      || await sha256Text(input.acceptedReflection) !== reflection.validation?.acceptedSha256)) {
+      || reflection.validation?.kind !== "accepted"
+      || await sha256Text(input.acceptedReflection) !== reflection.validation.acceptedSha256)) {
     throw new Error("Dreaming V2 needs the complete accepted Reflection.");
   }
   const budget = resources.budgets.find(item => item.phasePath === dreamingV2PathId({
@@ -295,14 +305,14 @@ export async function reservePreparedDreamingV2Attempt(input: DreamingV2Reservat
   const reason = key.slot === 1 && sameTurn && prior?.slot === 0 ? dreamingReplyFailure(prior.outcome) : undefined;
   if ((key.slot === 1 && !reason) || (raw !== undefined && raw.length > budget.replayUnits)
     || (input.diagnostic?.length ?? 0) > DREAMING_V2_DIAGNOSTIC_UNITS) {
-    throw new Error("Dreaming V2 cannot replay the complete previous response within the frozen budget.");
+    throw new DreamingV2PreflightRefusal("complete_reply_exceeds_budget", "Dreaming V2 cannot replay the complete previous response within the frozen budget.");
   }
   const messages = buildDreamingV2Messages(run.snapshot, key.operation, key.slot, {
     review, acceptedReflection: input.acceptedReflection, previous: { raw, reason, diagnostic: input.diagnostic },
   });
   const measured = measureDreamingV2Messages(messages);
   if (!measured.fitsTransport || measured.requestBytes > budget.requestBytes || measured.inputTokens > budget.inputTokens) {
-    throw new Error("Dreaming V2 payload exceeds the frozen input or transport budget.");
+    throw new DreamingV2PreflightRefusal("payload_exceeds_budget", "Dreaming V2 payload exceeds the frozen input or transport budget.");
   }
 
   const current = await currentReviewRoute(repository, run);
@@ -324,8 +334,77 @@ export async function reservePreparedDreamingV2Attempt(input: DreamingV2Reservat
     throw new Error("Dreaming V2 provider route changed during preflight.");
   }
   const contractSha256 = await sha256Text(stableJson({ snapshotSha256: run.snapshotSha256, key, messages, settings, routing: capacity.routing }));
+  input.signal?.throwIfAborted();
   await store.saveAttempts(scope, runId, lease, expectedRevision, [...run.attempts, {
     operation: key.operation, turn: key.turn, slot: key.slot, ownerEpoch: lease.epoch, contractSha256, outcome: null,
   }]);
   return { messages, config, modelId: model.modelId, settings, routing: capacity.routing, timeout: budget.timeout, contractSha256 };
+}
+
+export type DreamingV2ExecutionInput = Omit<DreamingExecutionInput, "scope"> & { scope: HypothesisScope };
+
+export async function dispatchDreamingV2Attempt(
+  input: DreamingV2ExecutionInput, lease: DreamingLease, run: DreamingV2Run, key: DreamingV2ReservationInput["key"],
+  acceptedReflection?: string, diagnostic?: string,
+) {
+  input.signal?.throwIfAborted();
+  if (!input.attempt && !isTauriRuntime()) throw new Error("Dreaming V2 requires the desktop app.");
+  const { repository, scope, runId } = input;
+  const store = repository.dreamingV2;
+  const dispatch = await reservePreparedDreamingV2Attempt({
+    repository, runId, scope, lease, expectedRevision: run.revision, key, acceptedReflection, diagnostic, signal: input.signal,
+  });
+  const heartbeatAbort = new AbortController();
+  const signal = input.signal ? AbortSignal.any([input.signal, heartbeatAbort.signal]) : heartbeatAbort.signal;
+  let renewal = Promise.resolve();
+  const heartbeat = setInterval(() => {
+    renewal = renewal.then(async () => {
+      if (!signal.aborted) await store.updateLease(scope, runId, lease, "renew");
+    }).catch(error => heartbeatAbort.abort(error));
+  }, 10_000);
+  let outcome: DreamingV2Attempt["outcome"];
+  try {
+    const response = await runWithStreamingRepetitionGuard({
+      parentSignal: signal, language: run.snapshot.language,
+      execute: (guardSignal, internalOnStreamEvent) => executeProviderChat({
+        config: dispatch.config, modelId: dispatch.modelId, messages: dispatch.messages,
+        settings: dispatch.settings, timeoutMs: run.snapshot.preparation.resources.timeoutMs,
+        operationId: `dreaming.v2.${key.operation}`, operationKind: "post_reveal_viewer",
+        configuredRetries: 0, capacityProtectedRouting: true, requireVerifiedRouting: true,
+        providerRouting: dispatch.routing, signal: guardSignal, internalOnStreamEvent, attempt: input.attempt,
+        onAttemptStart: async () => {
+          guardSignal.throwIfAborted();
+          const current = await currentReviewRoute(repository, run);
+          if (stableJson(current.config) !== stableJson(dispatch.config)
+            || stableJson(current.model.capabilities) !== stableJson(run.snapshot.preparation.route.capabilities)) {
+            throw new Error("Dreaming V2 provider changed before dispatch.");
+          }
+        },
+      }),
+    });
+    const parsed = responseReceipt(response, dispatch.contractSha256);
+    outcome = parsed.receipt ? { kind: "response_received", receipt: {
+      ...parsed.receipt, rawSha256: await sha256Text(parsed.receipt.text),
+    } } : parsed.outcome;
+  } catch (error) {
+    const kind = classifyProviderFailure(error);
+    const evidence = providerAttemptOutcomes(error).find(attempt => attempt.outcome === "response_finished")?.responseEvidence;
+    outcome = kind === "dispatch_unknown" || signal.aborted ? { kind: "dispatch_unknown" } : {
+      kind: "failed", reason: isOutputLimitFailure(error) ? "output_limit" : "provider_failure",
+      ...(evidence ? { evidence } : {}),
+    };
+  } finally {
+    clearInterval(heartbeat);
+    await renewal;
+  }
+  heartbeatAbort.signal.throwIfAborted();
+  const current = await store.get(scope, runId);
+  const reservation = current?.attempts.at(-1);
+  if (!current || !reservation || reservation.outcome !== null || reservation.contractSha256 !== dispatch.contractSha256) {
+    throw new Error("Dreaming V2 reservation was lost.");
+  }
+  await store.saveAttempts(scope, runId, lease, current.revision, [
+    ...current.attempts.slice(0, -1), { ...reservation, outcome },
+  ]);
+  input.signal?.throwIfAborted();
 }

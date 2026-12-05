@@ -1,9 +1,10 @@
+import { matchesDreamingEvidenceHistory, projectDreamingEvidence } from "../dreaming/v2EvidenceHistory";
 import { sha256Text } from "../application/sha256";
 import { assertDreamingAttemptTransition, mayRetryDreamingAttempt, sameDreamingTurn, type DreamingLease } from "../dreaming/run";
 import {
-  assertDreamingV2Ledger, assertDreamingV2Snapshot, assertHypothesisEvidence, assertHypothesisRevision, canonicalDreamingJson,
-  DREAMING_V2_LIMITS, hypothesisScope, isDreamingHash, makeHypothesisCatalog, readCanonicalDreamingJson,
-  type DreamingV2Run, type HypothesisCatalog, type HypothesisRevision, type HypothesisScope, type HypothesisSettlement,
+  applyHypothesisRevisions, assertDreamingV2Ledger, assertDreamingV2Snapshot, assertHypothesisEvidence, canonicalDreamingJson,
+  hypothesisScope, isDreamingHash, makeHypothesisCatalog, readCanonicalDreamingJson,
+  type DreamingV2Run, type HypothesisScope, type HypothesisSettlement,
 } from "../dreaming/v2StorageContract";
 import type { DreamingGuideEvidence } from "../dreaming/preparationContract";
 
@@ -28,34 +29,6 @@ export interface DreamingV2Store {
   settle(run: DreamingV2Run, row: DreamingV2SettlementRow): Promise<boolean>;
 }
 
-async function applyRevisions(catalog: HypothesisCatalog, items: HypothesisRevision[]) {
-  const active = new Map(catalog.active.map(item => [item.id, item]));
-  const terminal = [...catalog.terminal];
-  const known = new Set([...active.keys(), ...terminal.map(item => item.id)]);
-  const ids = new Set<string>();
-  let created = 0;
-  for (const item of items) {
-    assertHypothesisRevision(item);
-    const previous = active.get(item.id);
-    if (ids.has(item.id) || item.lifecycle === "promoted" || (known.has(item.id) && !previous)
-      || item.revision !== (previous?.revision ?? 0) + 1
-      || (previous ? previous.relatedHypothesisId !== item.relatedHypothesisId
-        : item.relatedHypothesisId !== undefined && !known.has(item.relatedHypothesisId))) {
-      throw new Error("Invalid Dreaming hypothesis transition.");
-    }
-    ids.add(item.id);
-    if (!previous) created++;
-    if (created > DREAMING_V2_LIMITS.candidates) throw new Error("Too many new Dreaming hypotheses.");
-    if (item.lifecycle === "open") active.set(item.id, item);
-    else {
-      active.delete(item.id);
-      terminal.unshift({ id: item.id, revision: item.revision, title: item.title, lifecycle: item.lifecycle });
-    }
-  }
-  return makeHypothesisCatalog(catalog.revision + (items.length ? 1 : 0), [...active.values()],
-    terminal.slice(0, DREAMING_V2_LIMITS.terminalIndex));
-}
-
 export async function replayHypothesisHistory(rows: DreamingV2SettlementRow[]) {
   let catalog = await makeHypothesisCatalog(0, [], []);
   const knownIds = new Set<string>();
@@ -75,7 +48,7 @@ export async function replayHypothesisHistory(rows: DreamingV2SettlementRow[]) {
       if (item.revision === 1 && knownIds.has(item.id)) throw new Error("Dreaming hypothesis ID was reused.");
       knownIds.add(item.id);
     }
-    catalog = await applyRevisions(catalog, plan.revisions);
+    catalog = await applyHypothesisRevisions(catalog, plan.revisions);
     if (row.resultRevision !== catalog.revision || row.resultSha256 !== catalog.sha256) {
       throw new Error("Invalid Dreaming hypothesis settlement hash.");
     }
@@ -121,16 +94,22 @@ export class DreamingV2Repository {
       throw new Error("Invalid Dreaming V2 run integrity.");
     }
     await assertDreamingV2Snapshot(run.snapshot);
-    await assertDreamingV2Ledger(run.attempts, run.ownerEpoch);
+    if (run.preflightRefusal !== undefined
+      && !["complete_reply_exceeds_budget", "payload_exceeds_budget"].includes(run.preflightRefusal)) {
+      throw new Error("Invalid Dreaming V2 preflight refusal.");
+    }
+    await assertDreamingV2Ledger(run.attempts, run.ownerEpoch, run.snapshot.preparation.resources.executionProtocol);
     return run;
   }
 
   async create(scope: HypothesisScope, id: string, snapshot: DreamingV2Run["snapshot"], evidence?: DreamingGuideEvidence) {
     snapshot = structuredClone(snapshot);
     await assertDreamingV2Snapshot(snapshot);
-    const { catalog } = await this.history(scope);
+    const { catalog, rows } = await this.history(scope);
     if (!id || snapshot.modelRoute !== scope.modelRoute || snapshot.language !== scope.language
-      || canonicalDreamingJson(snapshot.hypotheses) !== canonicalDreamingJson(catalog)) {
+      || canonicalDreamingJson(snapshot.hypotheses) !== canonicalDreamingJson(catalog)
+      || (snapshot.hypothesisEvidence && canonicalDreamingJson(snapshot.hypothesisEvidence)
+        !== canonicalDreamingJson(projectDreamingEvidence(catalog, rows, snapshot.sources)))) {
       throw new Error("Dreaming V2 scope or catalog changed.");
     }
     const run: DreamingV2Run = {
@@ -145,11 +124,11 @@ export class DreamingV2Repository {
 
   async claim(scope: HypothesisScope, id: string, owner: string): Promise<DreamingLease> {
     const previous = await this.get(scope, id);
-    if (!owner || !previous || previous.phase === "cancelled" || previous.memoryConflict || previous.expiresAt > this.clock()) {
+    if (!owner || !previous || previous.phase === "cancelled" || previous.memoryConflict || previous.preflightRefusal || previous.expiresAt > this.clock()) {
       throw new Error("Dreaming V2 run is unavailable.");
     }
     const { rows, catalog } = await this.history(scope);
-    if (rows.some(row => row.runId === id)
+    if (rows.some(row => row.runId === id) || !matchesDreamingEvidenceHistory(previous.snapshot.hypothesisEvidence, rows)
       || catalog.revision !== previous.snapshot.hypotheses.revision || catalog.sha256 !== previous.snapshot.hypotheses.sha256) {
       throw new Error("Dreaming V2 run is settled or its catalog changed.");
     }
@@ -164,7 +143,7 @@ export class DreamingV2Repository {
     const previous = await this.get(scope, id);
     if (!previous || previous.revision !== expectedRevision) throw new Error("Dreaming V2 run changed.");
     assertLease(previous, lease, this.clock());
-    await assertDreamingV2Ledger(attempts, lease.epoch);
+    await assertDreamingV2Ledger(attempts, lease.epoch, previous.snapshot.preparation.resources.executionProtocol);
     assertDreamingAttemptTransition(previous.attempts, attempts);
     for (const [index, before] of previous.attempts.entries()) {
       const after = attempts[index];
@@ -180,12 +159,14 @@ export class DreamingV2Repository {
         }
       }
     }
+    if (previous.preflightRefusal) throw new Error("Dreaming V2 payload was refused.");
     if (attempts.length > previous.attempts.length) {
       const added = attempts.at(-1)!;
       const accepted = (operation: "review" | "reflection") => previous.attempts.some(attempt => attempt.operation === operation
         && attempt.outcome?.kind === "response_received" && attempt.outcome.validation?.kind === "accepted");
       const { rows, catalog } = await this.history(scope);
-      if (catalog.sha256 !== previous.snapshot.hypotheses.sha256 || catalog.revision !== previous.snapshot.hypotheses.revision
+      if (!matchesDreamingEvidenceHistory(previous.snapshot.hypothesisEvidence, rows)
+        || catalog.sha256 !== previous.snapshot.hypotheses.sha256 || catalog.revision !== previous.snapshot.hypotheses.revision
         || added.ownerEpoch !== lease.epoch
         || (added.operation === "review" && previous.attempts.some(attempt => attempt.operation !== "review"))
         || (added.operation === "reflection" && (!accepted("review")
@@ -202,6 +183,19 @@ export class DreamingV2Repository {
     }
   }
 
+  async updateLease(scope: HypothesisScope, id: string, lease: DreamingLease, action: "renew" | "stop",
+    refusal?: DreamingV2Run["preflightRefusal"]) {
+    const previous = await this.get(scope, id);
+    if (!previous) throw new Error("Dreaming V2 run is unavailable.");
+    const now = this.clock();
+    assertLease(previous, lease, now);
+    const run: DreamingV2Run = action === "renew"
+      ? { ...previous, expiresAt: Math.max(previous.expiresAt, now + 30_000), revision: previous.revision + 1 }
+      : { ...previous, phase: "paused", owner: null, expiresAt: 0, revision: previous.revision + 1,
+        ...(refusal ? { preflightRefusal: refusal } : {}) };
+    if (!await this.store.replace(run, previous)) throw new Error("Dreaming V2 run changed.");
+  }
+
   async settle(scope: HypothesisScope, id: string, lease: DreamingLease, expectedRevision: number, plan: HypothesisSettlement) {
     const payload = canonicalDreamingJson(plan);
     plan = readCanonicalDreamingJson<HypothesisSettlement>(payload);
@@ -213,7 +207,9 @@ export class DreamingV2Repository {
       if (replay.payload !== payload) throw new Error("Dreaming V2 settlement already exists with different contents.");
       return replay;
     }
-    if (run.revision !== expectedRevision) throw new Error("Dreaming V2 run changed.");
+    if (run.revision !== expectedRevision || !matchesDreamingEvidenceHistory(run.snapshot.hypothesisEvidence, history.rows)) {
+      throw new Error("Dreaming V2 run or evidence history changed.");
+    }
     assertLease(run, lease, this.clock());
     const accepted = run.attempts.at(-1);
     if (accepted?.operation !== "reconsideration" || accepted.outcome?.kind !== "response_received"
@@ -232,7 +228,7 @@ export class DreamingV2Repository {
       if (citations.has(key)) throw new Error("Duplicate Dreaming hypothesis evidence.");
       citations.add(key);
     }
-    const next = await applyRevisions(catalog, plan.revisions);
+    const next = await applyHypothesisRevisions(catalog, plan.revisions);
     const row: DreamingV2SettlementRow = { runId: id, payload, sha256: await sha256Text(payload),
       baseRevision: catalog.revision, baseSha256: catalog.sha256, resultRevision: next.revision,
       resultSha256: next.sha256, createdAt: new Date(this.clock()).toISOString() };

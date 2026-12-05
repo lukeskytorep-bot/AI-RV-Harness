@@ -1420,6 +1420,17 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
         crate::dreaming_v2_storage::validate_restore_history(&mut transaction).await?;
         transaction.commit().await.map_err(|error| error.to_string())?;
     }
+    if migration_version >= 48 {
+        let objects = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'view' AND name = 'dreaming_v2_stale_evidence') OR (type = 'trigger' AND name IN ('dreaming_v2_evidence_guard_insert','dreaming_v2_evidence_guard_reserve','dreaming_v2_evidence_guard_settle'))",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .map_err(|error| format!("backup database migration 048 schema check failed: {error}"))?;
+        if objects != 4 {
+            return Err("backup database is missing Dreaming V2 evidence history protection".to_string());
+        }
+    }
     Ok(migration_version)
 }
 
@@ -1635,7 +1646,7 @@ mod tests {
         let database = directory.join(DATABASE_FILE_NAME);
         create_database_through(&database, MIGRATION_SPECS.len()).await;
 
-        assert_eq!(CURRENT_MIGRATION_VERSION, 46);
+        assert_eq!(CURRENT_MIGRATION_VERSION, 48);
         validate_current_database(&database)
             .await
             .expect("migration-028 database should pass live validation");

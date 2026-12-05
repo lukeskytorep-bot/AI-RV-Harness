@@ -1,3 +1,6 @@
+import { DreamingCapacityError } from "./v2Diagnostics";
+import { decodeDreamingV2Json } from "./v2Json";
+import { canonicalDreamingJson } from "./v2StorageContract";
 import { estimateProviderInputTokens } from "../providers/inputTokenEstimate";
 import type { ProviderMessage } from "../providers/types";
 import { DREAMING_LEXICON_INDEX_VERSION, indexDreamingLexicon, MAX_READ_IDS, MAX_READ_TOKENS, readDreamingLexicon, type LexiconRead } from "./lexicon";
@@ -54,21 +57,28 @@ function readIds(value: unknown, limit: number): value is string[] {
     && new Set(value).size === value.length;
 }
 
-export function parseDreamingReviewReply(text: string, context: ReturnType<typeof nextDreamingReviewTurn>): ReviewReply {
-  const tokens = estimateProviderInputTokens([{ role: "assistant", content: text }]).estimatedInputTokens;
-  if (tokens > context.maxResultTokens) throw new Error("Dreaming review result exceeds the agreed size.");
-  const { value: reply } = decodeDreamingJson(text);
+export function parseDreamingReviewReply(text: string, context: ReturnType<typeof nextDreamingReviewTurn>, normalizeV2 = false): ReviewReply {
+  const normalized = normalizeV2 ? decodeDreamingV2Json(text) : undefined;
+  const tokens = estimateProviderInputTokens([{ role: "assistant", content: normalized ? canonicalDreamingJson(normalized.value) : text }]).estimatedInputTokens;
+  if (!normalizeV2 && tokens > context.maxResultTokens) throw new Error("Dreaming review result exceeds the agreed size.");
+  const reply = normalized?.value ?? decodeDreamingJson(text).value;
+  let parsed: ReviewReply | undefined;
   if (reply.version === 1 && reply.action === "READ" && Object.keys(reply).length === 3
     && context.allowRead && readIds(reply.ids, MAX_READ_IDS)) {
-    return { version: 1, action: "READ", ids: reply.ids };
+    parsed = { version: 1, action: "READ", ids: reply.ids };
   }
   if (reply.version === 1 && reply.action === "DONE" && Object.keys(reply).length === 4
     && typeof reply.summary === "string" && reply.summary.trim()
     && readIds(reply.sourceIds, 30) && reply.sourceIds.length === context.allowedSourceIds.length
     && reply.sourceIds.every(id => context.allowedSourceIds.includes(id))) {
-    return { version: 1, action: "DONE", summary: reply.summary, sourceIds: reply.sourceIds };
+    parsed = { version: 1, action: "DONE", summary: reply.summary, sourceIds: reply.sourceIds };
   }
-  throw new Error("Dreaming review reply violates its action or source contract.");
+  const invalid = "Dreaming review reply violates its action or source contract.";
+  if (normalizeV2 && tokens > context.maxResultTokens) throw new DreamingCapacityError(
+    [{ name: "result", measured: tokens, limit: context.maxResultTokens }], parsed ? [] : [invalid],
+  );
+  if (!parsed) throw new Error(invalid);
+  return parsed;
 }
 
 export function nextDreamingReviewTurn(run: Pick<DreamingReviewRun, "snapshot" | "attempts">, progress: Pick<DreamingReviewProgress, "batch" | "turn">) {
@@ -106,7 +116,7 @@ export function dreamingReviewProgress(run: DreamingReviewRun): DreamingReviewPr
         continue;
       }
       if (outcome.validation.kind === "accepted") {
-        const reply = parseDreamingReviewReply(outcome.receipt.text, turn);
+        const reply = parseDreamingReviewReply(outcome.receipt.text, turn, run.snapshot.version === 2 && !!run.snapshot.preparation.resources.executionProtocol);
         if (reply.action === "READ") {
           const results = readDreamingLexicon(index, reply.ids, known);
           progress.reads.push({ turn: progress.turn + 1, results, noProgress: !results.some(item => item.status === "read") });

@@ -1,3 +1,4 @@
+import type { DreamingV2SettlementRow } from "../storage/dreamingV2";
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prepareFieldGuideForSession } from "../aiCenter/fieldGuide";
@@ -376,7 +377,7 @@ describe("D2-2 Dreaming V2 preparation", () => {
   function v2Fixture(language: "pl" | "en", requestedSessions: 10 | 20 | 30, lexiconMode: "full" | "concepts") {
     const fixture = fixtures();
     fixture.model.capabilities.contextTokens = 512_000;
-    const history = vi.fn(async () => ({ catalog: await makeHypothesisCatalog(0, [], []) }));
+    const history = vi.fn(async () => ({ rows: [] as DreamingV2SettlementRow[], catalog: await makeHypothesisCatalog(0, [], []) }));
     const create = vi.fn();
     const get = vi.fn();
     const saveAttempts = vi.fn();
@@ -408,6 +409,34 @@ describe("D2-2 Dreaming V2 preparation", () => {
     expect(providerChatAttempt).not.toHaveBeenCalled();
   });
 
+  it("keeps the active text intact and blocks a combined history context above 8192 tokens", async () => {
+    const { input, history, createV2 } = v2Fixture("en", 10, "full");
+    const active = Array.from({ length: 28 }, (_, index) => ({
+      id: `h-${index}`, revision: 1, title: "Test", statement: "x".repeat(540), scopeOfClaim: "This profile",
+      nextCheck: "Independent check", reason: "Observed", lifecycle: "open" as const, assessment: "new" as const,
+    }));
+    history.mockResolvedValue({ rows: [], catalog: await makeHypothesisCatalog(1, active, []) });
+    const preview = await prepareDreamingV2(input);
+    expect(preview.blockers).toContain("hypothesis_capacity");
+    expect(preview.hypothesisContextTokens).toBeGreaterThan(8192);
+    expect(preview.snapshot.hypotheses.active).toEqual(active);
+    expect(preview.snapshotSha256).toBeNull();
+    await expect(startPreparedDreamingV2(input, preview)).rejects.toThrow();
+    expect(createV2).not.toHaveBeenCalled();
+  });
+
+  it("rejects Start if no-change history arrived since Dry Run", async () => {
+    const { input, history, createV2 } = v2Fixture("en", 10, "full");
+    const approved = await prepareDreamingV2(input);
+    const { catalog } = await history();
+    history.mockResolvedValue({ catalog, rows: [{
+      runId: "no-change", sha256: "a".repeat(64), payload: '{"revisions":[],"evidence":[]}',
+      baseRevision: catalog.revision, baseSha256: catalog.sha256, resultRevision: catalog.revision, resultSha256: catalog.sha256, createdAt: "t",
+    }] });
+    await expect(startPreparedDreamingV2(input, approved)).rejects.toThrow();
+    expect(createV2).not.toHaveBeenCalled();
+  });
+
   it("reports inadequate capacity without dropping any eligible evidence", async () => {
     const { input, model, createV2 } = v2Fixture("pl", 30, "concepts");
     model.capabilities.contextTokens = 64_000;
@@ -432,7 +461,7 @@ describe("D2-2 Dreaming V2 preparation", () => {
   it("requires a fresh Dry Run when the hypothesis catalog changes", async () => {
     const { input, history, createV2 } = v2Fixture("pl", 10, "full");
     const approved = await prepareDreamingV2(input);
-    history.mockResolvedValue({ catalog: await makeHypothesisCatalog(1, [], []) });
+    history.mockResolvedValue({ rows: [], catalog: await makeHypothesisCatalog(1, [], []) });
     await expect(startPreparedDreamingV2(input, approved)).rejects.toThrow();
     expect(createV2).not.toHaveBeenCalled();
   });

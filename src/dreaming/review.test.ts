@@ -358,3 +358,13 @@ describe("DREAM-3 review", () => {
     expect(buildDreamingReviewMessages(await harness.load(), progress)[1].content).toContain("DONE is required");
   });
 });
+
+it("reports the V2 Review measurement independently of invalid fields", () => {
+  const raw = JSON.stringify({ version: 1, action: "DONE", summary: "z".repeat(10_000), sourceIds: ["another"] });
+  expect(() => parseDreamingReviewReply(raw, {
+    activeSourceIds: ["s"], allowedSourceIds: ["s"], synthesis: false, maxResultTokens: 2048, allowRead: false,
+  }, true)).toThrow(expect.objectContaining({
+    measurements: [expect.objectContaining({ name: "result", measured: expect.any(Number), limit: 2048 })],
+    details: ["Dreaming review reply violates its action or source contract."],
+  }));
+});

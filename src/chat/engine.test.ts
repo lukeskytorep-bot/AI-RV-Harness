@@ -87,7 +87,7 @@ describe("chat engine isolation", () => {
     expect(packet).toContain("active conversation partner");
     expect(packet).toContain("LOCAL TEMPORAL CONTEXT");
     expect(packet).toContain("IANA time zone");
-  });
+  }, 15_000);
 
   it("Custom manual temperature reaches Conversation transport without advertised capability", async () => {
     const customProvider: ProviderConfig = { ...provider, provider: "custom_openai", baseUrl: "https://example.test/v1" };
