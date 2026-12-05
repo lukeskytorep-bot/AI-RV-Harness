@@ -80,7 +80,10 @@ export class DreamingV2Repository {
 
   async list(scope: HypothesisScope) {
     await this.history(scope);
-    const runs = await Promise.all((await this.store.listIds(scope)).map(id => this.get(scope, id)));
+    const runs = await Promise.all((await this.store.listIds(scope)).map(async id => {
+      const run = await this.store.get(scope, id);
+      return run && await this.validateRun(scope, id, run);
+    }));
     return runs.filter(run => run !== null);
   }
 
@@ -89,6 +92,10 @@ export class DreamingV2Repository {
     const run = await this.store.get(scope, id);
     if (!run) return null;
     await this.history(scope);
+    return this.validateRun(scope, id, run);
+  }
+
+  private async validateRun(scope: HypothesisScope, id: string, run: DreamingV2Run) {
     if (run.id !== id || canonicalDreamingJson(hypothesisScope(run)) !== canonicalDreamingJson(scope)
       || !Number.isSafeInteger(run.revision) || run.revision < 0
       || !Number.isSafeInteger(run.ownerEpoch) || run.ownerEpoch < 0
@@ -128,9 +135,9 @@ export class DreamingV2Repository {
     return run;
   }
 
-  async claim(scope: HypothesisScope, id: string, owner: string): Promise<DreamingLease> {
+  async claim(scope: HypothesisScope, id: string, owner: string, expectedRevision?: number): Promise<DreamingLease> {
     const previous = await this.get(scope, id);
-    if (!owner || !previous || previous.phase === "cancelled" || previous.memoryConflict || previous.preflightRefusal || previous.expiresAt > this.clock()) {
+    if (!owner || !previous || (expectedRevision !== undefined && previous.revision !== expectedRevision) || previous.phase === "cancelled" || previous.memoryConflict || previous.preflightRefusal || previous.expiresAt > this.clock()) {
       throw new Error("Dreaming V2 run is unavailable.");
     }
     const { rows, catalog } = await this.history(scope);
@@ -210,6 +217,40 @@ export class DreamingV2Repository {
       : { ...previous, phase: "paused", owner: null, expiresAt: 0, revision: previous.revision + 1,
         ...(refusal ? { preflightRefusal: refusal } : {}) };
     if (!await this.store.replace(run, previous)) throw new Error("Dreaming V2 run changed.");
+  }
+
+  async cancel(scope: HypothesisScope, id: string, expectedRevision: number) {
+    const run = await this.get(scope, id);
+    if (!run || run.revision !== expectedRevision || run.phase === "cancelled" || run.expiresAt > this.clock()
+      || run.memoryV2?.viewer_notes && ["updated", "no_change", "skipped"].includes(run.memoryV2.viewer_notes.status)
+        && run.memoryV2.field_guide?.status !== "preserved") {
+      throw new Error("Dreaming V2 run is no longer available for cancellation.");
+    }
+    const next = { ...run, phase: "cancelled" as const, owner: null, expiresAt: 0, revision: run.revision + 1 };
+    if (!await this.store.replace(next, run)) throw new Error("Dreaming V2 run changed.");
+  }
+
+  async approveUnknown(scope: HypothesisScope, id: string, expectedRevision: number, reason: string) {
+    const current = await this.get(scope, id);
+    const attempt = current?.attempts.at(-1);
+    const explanation = reason.trim();
+    if (!current || current.revision !== expectedRevision || attempt?.slot !== 0
+      || (attempt.outcome !== null && attempt.outcome.kind !== "dispatch_unknown")
+      || !explanation || explanation.length > 2048) throw new Error("Dreaming V2 retry is no longer available.");
+    const lease = await this.claim(scope, id, crypto.randomUUID(), expectedRevision);
+    try {
+      const owned = await this.get(scope, id);
+      if (!owned || owned.revision !== expectedRevision + 1) throw new Error("Dreaming V2 run changed.");
+      await this.saveAttempts(scope, id, lease, owned.revision, [
+        ...owned.attempts.slice(0, -1),
+        { ...attempt, outcome: { kind: "resolved_unknown", decision: {
+          reason: explanation, at: new Date(this.clock()).toISOString(), epoch: lease.epoch,
+          prior: attempt.outcome === null ? "reserved" : "dispatch_unknown",
+        } } },
+      ]);
+    } finally {
+      await this.updateLease(scope, id, lease, "stop");
+    }
   }
 
   async settleMemory(scope: HypothesisScope, id: string, lease: DreamingLease, stage: DreamingV2MemoryStage, analysisCanonical: string,

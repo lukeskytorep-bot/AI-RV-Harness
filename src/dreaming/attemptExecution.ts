@@ -361,15 +361,18 @@ export async function reservePreparedDreamingV2Attempt(input: DreamingV2Reservat
   }
   const contractSha256 = await sha256Text(stableJson({ snapshotSha256: run.snapshotSha256, key, messages, settings, routing: capacity.routing }));
   input.signal?.throwIfAborted();
-  await store.saveAttempts(scope, runId, lease, expectedRevision, [...run.attempts, {
+  const reservation: DreamingV2Attempt = {
     operation: key.operation, turn: key.turn, slot: key.slot, ownerEpoch: lease.epoch, contractSha256, outcome: null,
     ...(stage === "viewer_notes" ? { guideDependency: { versionId: expectedV2Memory(run).expectedGuideId,
       sha256: expectedV2Memory(run).expectedGuideHash } } : {}),
-  }]);
-  return { messages, config, modelId: model.modelId, settings, routing: capacity.routing, timeout: budget.timeout, contractSha256 };
+  };
+  const attempts = [...run.attempts, reservation];
+  await store.saveAttempts(scope, runId, lease, expectedRevision, attempts);
+  return { messages, config, modelId: model.modelId, settings, routing: capacity.routing, timeout: budget.timeout,
+    contractSha256, reservedRun: { ...run, revision: expectedRevision + 1, attempts } };
 }
 
-export type DreamingV2ExecutionInput = Omit<DreamingExecutionInput, "scope"> & { scope: HypothesisScope };
+export type DreamingV2ExecutionInput = Omit<DreamingExecutionInput, "scope"> & { scope: HypothesisScope; onRun?: (run: DreamingV2Run) => void };
 
 export async function dispatchDreamingV2Attempt(
   input: DreamingV2ExecutionInput, lease: DreamingLease, run: DreamingV2Run, key: DreamingV2ReservationInput["key"],
@@ -393,6 +396,7 @@ export async function dispatchDreamingV2Attempt(
   let outcome: DreamingV2Attempt["outcome"];
   let memoryConflict: DreamingV2MemoryConflict | undefined;
   try {
+    input.onRun?.(dispatch.reservedRun);
     const response = await runWithStreamingRepetitionGuard({
       parentSignal: signal, language: run.snapshot.language,
       execute: (guardSignal, internalOnStreamEvent) => executeProviderChat({

@@ -41,7 +41,7 @@ async function validateReview(run: DreamingV2Run, progress: ReturnType<typeof dr
   }
 }
 
-async function acceptedReflection(run: DreamingV2Run) {
+export async function acceptedReflection(run: DreamingV2Run) {
   const attempt = run.attempts.find(item => item.operation === "reflection"
     && item.outcome?.kind === "response_received" && item.outcome.validation?.kind === "accepted");
   if (attempt?.outcome?.kind !== "response_received" || attempt.outcome.validation?.kind !== "accepted") return undefined;
@@ -52,7 +52,7 @@ async function acceptedReflection(run: DreamingV2Run) {
   return result;
 }
 
-async function acceptedPlan(run: DreamingV2Run) {
+export async function acceptedPlan(run: DreamingV2Run) {
   const prior = run.attempts.find(item => item.operation === "reconsideration"
     && item.outcome?.kind === "response_received" && item.outcome.validation?.kind === "accepted");
   if (prior?.operation !== "reconsideration" || prior.outcome?.kind !== "response_received"
@@ -77,6 +77,7 @@ export async function executeDreamingV2Analysis(input: DreamingV2ExecutionInput)
   };
   input.signal?.throwIfAborted();
   const initial = await load();
+  if (initial.phase === "cancelled") throw new Error("Dreaming V2 run was cancelled.");
   const history = await store.history(scope);
   const committed = history.rows.find(row => row.runId === runId);
   if (committed) {
@@ -90,6 +91,7 @@ export async function executeDreamingV2Analysis(input: DreamingV2ExecutionInput)
     for (;;) {
       input.signal?.throwIfAborted();
       const run = await load();
+      input.onRun?.(run);
       const review = dreamingReviewProgress(run);
       const prior = run.attempts.at(-1);
       if (review.state === "failed") return { state: "failed", reason: review.failureReason } as const;
@@ -176,6 +178,7 @@ export async function executeDreamingV2(input: DreamingV2ExecutionInput) {
     for (;;) {
       signal?.throwIfAborted();
       const run = await load();
+      input.onRun?.(run);
       const result = settled(run);
       if (result) return result;
       const stage = run.memoryV2?.field_guide ? "viewer_notes" : "field_guide";

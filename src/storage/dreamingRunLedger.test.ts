@@ -13,7 +13,7 @@ import { executeDreamingReview } from "../dreaming/reviewExecution";
 import { executeDreamingV2, executeDreamingV2Analysis } from "../dreaming/v2Execution";
 import { dreamingV2Output, dreamingV2PathId, dreamingV2Paths, forecastDreamingV2Messages } from "../dreaming/v2Messages";
 import { inspectDreamingRun } from "../dreaming/history";
-import { dreamingExport } from "../exports/dreaming";
+import { dreamingExport, dreamingV2Export } from "../exports/dreaming";
 import type { DreamingPreparation } from "../dreaming/preparationContract";
 import { resolveGenerationSettings } from "../providers/capabilities";
 import { learningObjectOutputAllowance } from "../providers/operationResourceProfiles";
@@ -1027,6 +1027,40 @@ async function checkLostDocumentSettlement(fixture: ReturnType<typeof sqliteV2>,
 }
 
 describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dreaming V2 storage", (_name, setup) => {
+  it("approves an uncertain reservation once, fences active and stale writers, and preserves the ledger on Cancel", async () => {
+    const { open } = setup();
+    const id = "operator-resolution";
+    const store = open();
+    await store.create(v2Scope, id, await v2Snapshot());
+    const lease = await store.claim(v2Scope, id, "reservation");
+    const claimed = (await store.get(v2Scope, id))!;
+    const attempt = { ...slot0, ownerEpoch: lease.epoch, contractSha256, outcome: null };
+    await store.saveAttempts(v2Scope, id, lease, claimed.revision, [attempt]);
+    const running = (await open().get(v2Scope, id))!;
+    await expect(open().approveUnknown(v2Scope, id, running.revision, "Checked provider")).rejects.toThrow();
+    await expect(open().cancel(v2Scope, id, running.revision)).rejects.toThrow();
+    await store.updateLease(v2Scope, id, lease, "stop");
+    const stopped = (await open().get(v2Scope, id))!;
+    await expect(open().approveUnknown(v2Scope, id, running.revision, "Stale window")).rejects.toThrow();
+    await open().approveUnknown(v2Scope, id, stopped.revision, "Checked provider");
+    const approved = (await open().get(v2Scope, id))!;
+    expect(approved.phase).toBe("paused");
+    expect(approved.attempts).toEqual([{ ...attempt, outcome: { kind: "resolved_unknown", decision: {
+      prior: "reserved", reason: "Checked provider", at: expect.any(String), epoch: approved.ownerEpoch,
+    } } }]);
+    await expect(open().approveUnknown(v2Scope, id, approved.revision, "Duplicate")).rejects.toThrow();
+    const retryLease = await open().claim(v2Scope, id, "retry");
+    const retry = (await open().get(v2Scope, id))!;
+    await open().saveAttempts(v2Scope, id, retryLease, retry.revision, [...retry.attempts,
+      { ...attempt, slot: 1, ownerEpoch: retryLease.epoch }]);
+    await store.updateLease(v2Scope, id, retryLease, "stop");
+    const exhausted = (await open().get(v2Scope, id))!;
+    await expect(open().approveUnknown(v2Scope, id, exhausted.revision, "Third call")).rejects.toThrow();
+    await open().cancel(v2Scope, id, exhausted.revision);
+    expect(await open().get(v2Scope, id)).toMatchObject({ phase: "cancelled", attempts: exhausted.attempts });
+    await expect(open().claim(v2Scope, id, "after-cancel")).rejects.toThrow();
+  }, persistedExecutionTimeoutMs);
+
   it("projects repeat assessments, earlier claims and a historical counterexample from independent runs", async () => {
     const fixture = setup();
     const { open } = fixture;
@@ -1110,7 +1144,7 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
     expect((await repository.history({ ...v2Scope, language: "en" })).rows).toEqual([]);
   }, persistedExecutionTimeoutMs);
 
-  it.each(["analysis", "consolidation", "no changes", "conflict", "blocked dependency", "rollback", "repair promotion"] as const)("reopens normalized V2 checkpoints through %s", async mode => {
+  it.each(["analysis", "consolidation", "no changes", "conflict", "blocked dependency", "rollback", "repair promotion", "unknown through all phases"] as const)("reopens normalized V2 checkpoints through %s", async mode => {
     const fixture = setup();
     const { open } = fixture;
     const analysisOnly = mode === "analysis";
@@ -1212,6 +1246,38 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
           promotion: { destination: "viewer_notes", text: notesText, requiresGuideKeys: ["new-1"] } },
       ];
     const reviewIds = JSON.stringify(frozen.sources.map(source => source.sessionId));
+    if (mode === "unknown through all phases") {
+      const completedAnalysis = JSON.stringify({ version: 2, decision: "REVISE", summary: "After review", decisions, maintenance: [] });
+      const guide = JSON.stringify({ decision: "UPDATE", fieldGuide: guideText, changeSummary: "Added",
+        sourceIds: ["s", "s2"], promotedKeys: ["new-1"] });
+      const notes = JSON.stringify({ decision: "UPDATE", notes: notesText, changeSummary: "Added",
+        sourceIds: ["s", "s2"], promotedKeys: ["new-2"] });
+      const responses = [
+        ["review", `{"version":1,"action":"DONE","summary":"Review","sourceIds":${reviewIds}}`],
+        ["reflection", raw], ["reconsideration", completedAnalysis], ["field_guide", guide], ["viewer_notes", notes],
+      ] as const;
+      const transport = vi.fn<ProviderChatAttempt>();
+      for (const [, receipt] of responses) {
+        transport.mockRejectedValueOnce(new Error("Connection ended after dispatch")).mockResolvedValueOnce(response(receipt));
+      }
+      const restart = () => executeDreamingV2({ repository: repository(open()), scope: v2Scope, runId, attempt: transport });
+      for (const [index, [operation]] of responses.entries()) {
+        expect(await restart()).toMatchObject({ state: "uncertain" });
+        const before = (await open().get(v2Scope, runId))!;
+        expect(before.attempts.at(-1)).toMatchObject({ operation, slot: 0, outcome: { kind: "dispatch_unknown" } });
+        expect(transport).toHaveBeenCalledTimes(index * 2 + 1);
+        expect(await restart()).toMatchObject({ state: "uncertain" });
+        expect(transport).toHaveBeenCalledTimes(index * 2 + 1);
+        const awaiting = (await open().get(v2Scope, runId))!;
+        await open().approveUnknown(v2Scope, runId, awaiting.revision, "Confirmed one additional attempt");
+      }
+      expect(await restart()).toMatchObject({ state: "completed" });
+      expect(transport).toHaveBeenCalledTimes(10);
+      const finished = (await open().get(v2Scope, runId))!;
+      expect(finished.attempts.map(item => [item.operation, item.slot])).toEqual(responses.flatMap(([operation]) => [[operation, 0], [operation, 1]]));
+      expect((await open().history(v2Scope)).catalog.terminal.map(item => item.lifecycle)).toEqual(["promoted", "promoted"]);
+      return;
+    }
     const attempt = vi.fn<ProviderChatAttempt>()
       .mockResolvedValueOnce(response(`{"version":1,"action":"DONE","summary":"Review","sourceIds":${reviewIds},}`))
       .mockResolvedValueOnce(response(raw))
@@ -1366,6 +1432,15 @@ ${guideText}`)).toBe(true);
     expect(committed.rows.map(row => row.stage)).toEqual([undefined, "field_guide", "viewer_notes"]);
     expect(committed.catalog.active).toEqual([]);
     expect(committed.catalog.terminal.map(item => item.lifecycle)).toEqual(["promoted", "promoted"]);
+    const exported = JSON.parse((await dreamingV2Export({ ...input, repository: repository(open()) })).content);
+    expect(exported).toMatchObject({ version: 2, state: "complete", attemptsUsed: 6,
+      documents: [{ result: { status: "updated" }, promoted: [expect.objectContaining({ lifecycle: "promoted" })] },
+        { result: { status: "updated" }, promoted: [expect.objectContaining({ lifecycle: "promoted" })] }] });
+    expect(exported.snapshot.preparation.route).not.toHaveProperty("credentialId");
+    expect(exported.snapshot.preparation.route).not.toHaveProperty("credentialFingerprint");
+    expect(exported.snapshot.preparation.route).not.toHaveProperty("normalizedBaseUrl");
+    expect(exported).not.toHaveProperty("owner");
+
     if (mode === "consolidation" && "source" in fixture) {
       await checkLostDocumentSettlement(fixture, runId, "viewer_notes", "updated");
       emulateSqlite049(fixture.source);
