@@ -1,3 +1,4 @@
+import { dreamingEvidenceHistoryHead } from "../dreaming/v2EvidenceHistory";
 import { inspectDreamingV2Run } from "../dreaming/v2History";
 import type { DreamingV2ExecutionInput } from "../dreaming/attemptExecution";
 import { inspectDreamingRun } from "../dreaming/history";
@@ -36,11 +37,17 @@ export async function dreamingExport(input: DreamingExecutionInput) {
 export async function dreamingV2Export(input: DreamingV2ExecutionInput) {
   const { repository, scope, runId } = input;
   const store = repository.dreamingV2;
+  const history = await store.history(scope);
+  const head = dreamingEvidenceHistoryHead(history.rows);
   const run = await store.get(scope, runId);
   if (!run) throw new Error("Dreaming V2 run not found.");
-  const details = await inspectDreamingV2Run(input, run);
+  const details = await inspectDreamingV2Run(input, run, history.rows);
   const latest = await store.get(scope, runId);
-  if (latest?.revision !== run.revision || latest.snapshotSha256 !== run.snapshotSha256) {
+  const latestHistory = await store.history(scope);
+  const latestHead = dreamingEvidenceHistoryHead(latestHistory.rows);
+  if (latest?.revision !== run.revision || latest.snapshotSha256 !== run.snapshotSha256
+    || latestHistory.catalog.sha256 !== history.catalog.sha256 || latestHead.count !== head.count
+    || latestHead.lastRunId !== head.lastRunId || latestHead.lastSha256 !== head.lastSha256) {
     throw new Error("Dreaming progress changed during export. Reopen the run and try again.");
   }
   const { preparation, ...snapshot } = run.snapshot;

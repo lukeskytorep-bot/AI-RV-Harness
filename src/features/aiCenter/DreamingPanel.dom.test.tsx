@@ -194,9 +194,18 @@ it("opens a saved V2 run without changing the new-run variant, approves without 
   }));
   const execute = vi.spyOn(v2Execution, "executeDreamingV2").mockImplementation(async ({ signal }) =>
     new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true })));
-  const approveUnknown = vi.fn(async () => { state = "paused"; run = { ...run, revision: 2 }; });
+  const approveUnknown = vi.fn(async (_scope, _id, revision: number) => {
+    expect(revision).toBe(run.revision);
+    state = "paused";
+    run = { ...run, revision: revision + 1 };
+  });
+  const cancel = vi.fn(async (_scope, _id, revision: number) => {
+    expect(revision).toBe(run.revision);
+    state = "cancelled";
+    run = { ...run, revision: revision + 1 };
+  });
   const repository = { dreaming: { list: async () => [] }, dreamingV2: {
-    list: async () => [run], get: async () => run, approveUnknown,
+    list: async () => [run], get: async () => run, approveUnknown, cancel,
     history: async () => ({ catalog: { active: [], terminal: [] }, rows: [] }),
   }, getExistingViewerNoteBundle: async () => null, getExistingFieldGuideBundle: async () => null } as unknown as AppRepository;
   const button = (label: string) => [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === label);
@@ -216,8 +225,9 @@ it("opens a saved V2 run without changing the new-run variant, approves without 
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(reason, "Checked the provider");
       reason.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    run = { ...run, revision: 2 };
     await click("Approve one additional attempt");
-    expect(approveUnknown).toHaveBeenCalledWith(scope, run.id, 1, "Checked the provider");
+    expect(approveUnknown).toHaveBeenCalledWith(scope, run.id, 2, "Checked the provider");
     expect(execute).not.toHaveBeenCalled();
     await click("Resume");
     expect(button("STOP")).toBeDefined();
@@ -225,6 +235,18 @@ it("opens a saved V2 run without changing the new-run variant, approves without 
     await click("STOP");
     expect(button("STOP")).toBeUndefined();
     expect(button("Resume")).toBeDefined();
+    run = { ...run, revision: 4 };
+    cancel.mockImplementationOnce(async (_scope, _id, revision) => {
+      expect(revision).toBe(4);
+      run = { ...run, revision: 5 };
+      throw new Error("Dreaming V2 progress changed. Reopen the run.");
+    });
+    await click("Cancel run");
+    expect(host.textContent).toContain("Dreaming V2 progress changed");
+    expect(state).toBe("paused");
+    await click("Cancel run");
+    expect(cancel).toHaveBeenLastCalledWith(scope, run.id, 5);
+    expect(state).toBe("cancelled");
   } finally {
     await act(async () => root.unmount());
     status.mockRestore();

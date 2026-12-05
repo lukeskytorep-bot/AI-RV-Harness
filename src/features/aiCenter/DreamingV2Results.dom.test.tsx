@@ -2,7 +2,8 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { canonicalDreamingJson, type DreamingV2Run, type HypothesisRevision } from "../../dreaming/v2StorageContract";
+import { sha256Text } from "../../application/sha256";
+import { canonicalDreamingJson, type DreamingV2Run, type HypothesisEvidence, type HypothesisRevision } from "../../dreaming/v2StorageContract";
 import type { DreamingV2SettlementRow } from "../../storage/dreamingV2";
 import type { AppRepository } from "../../storage/repository";
 import { DreamingHypotheses, DreamingV2Results } from "./DreamingV2Results";
@@ -12,16 +13,14 @@ const hypothesis: HypothesisRevision = {
   nextCheck: "Check", reason: "Reason", lifecycle: "open", assessment: "new",
 };
 const catalogue = { revision: 1, sha256: "", active: [hypothesis], terminal: [] };
-const rows = [{
-  runId: "run", createdAt: "2026-01-01",
-  payload: canonicalDreamingJson({
-    revisions: [hypothesis],
-    evidence: ["present", "missing", "foreign", "failed"].map(sessionId => ({
-      hypothesisId: hypothesis.id, sessionId, eventId: sessionId, reason: sessionId,
-    })),
-  }),
-}] as DreamingV2SettlementRow[];
 const scope = { viewerId: "viewer", profileId: "p", modelRoute: "provider/model", language: "en" as const };
+function row(runId: string, revision: HypothesisRevision, evidence: HypothesisEvidence[] = []): DreamingV2SettlementRow {
+  return { runId, createdAt: "2026-01-01", payload: canonicalDreamingJson({ revisions: [revision], evidence }) } as DreamingV2SettlementRow;
+}
+function source(sessionId: string, eventId = sessionId, stance: HypothesisEvidence["stance"] = "support", sourceSha256 = "") {
+  return { hypothesisId: hypothesis.id, sessionId, eventId, stance, sourceSha256, reason: eventId };
+}
+const rows = [row("run", hypothesis, ["present", "missing", "foreign", "failed"].map(id => source(id)))];
 const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let previous: boolean | undefined;
 let host: HTMLElement;
@@ -49,23 +48,40 @@ async function expandSources() {
 it.each([
   { pl: true, variant: 1 }, { pl: false, variant: 2 },
 ] as const)("checks sources on disclosure in variant $variant (PL: $pl) without a selected run", async ({ pl, variant }) => {
-  const getRvSession = vi.fn(async (id: string) => {
-    if (id === "failed") throw new Error("storage");
-    if (id === "missing") return null;
-    return { profileId: id === "present" ? "p" : "another-profile" };
+  const exactRows = [row("run", hypothesis, await Promise.all(
+    ["present", "missing", "foreign", "deleted-event", "changed-event", "failed"].map(async id =>
+      source(id, id, "support", await sha256Text(`original-${id}`)),
+    ),
+  ))];
+  const getRvSession = vi.fn(async (id: string) => id === "missing" ? null : {
+    profileId: id === "foreign" ? "another-profile" : "p", workspaceId: "workspace",
   });
-  const repository = { getRvSession } as unknown as AppRepository;
-  await act(async () => root.render(<DreamingHypotheses {...{ repository, scope, pl, catalogue, rows, variant }} />));
+  const listSessionEvents = vi.fn(async (id: string) => {
+    if (id === "failed") throw new Error("storage");
+    if (id === "deleted-event") return [];
+    return [{ id, sessionId: id, eventType: "POST_REVEAL_ASSISTANT", role: "assistant",
+      content: id === "changed-event" ? "changed" : `original-${id}` }];
+  });
+  const getSessionSnapshot = vi.fn(async (id: string) => ({
+    sessionId: id, profileId: "p", workspaceId: "workspace", sessionLanguage: "en", modelRoute: scope.modelRoute,
+    viewerNotes: { aiIdentityId: scope.viewerId },
+  }));
+  const repository = { getRvSession, listSessionEvents, getSessionSnapshot } as unknown as AppRepository;
+  await act(async () => root.render(<DreamingHypotheses {...{ repository, scope, pl, catalogue, variant }} rows={exactRows} />));
   expect(getRvSession).not.toHaveBeenCalled();
   await expandSources();
-  const evidence = [...host.querySelectorAll(".dreaming-document li")].slice(-4);
-  expect(evidence.map(row => row.querySelector("small")?.textContent)).toEqual([
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(host.textContent).toContain(pl ? "Źródło zweryfikowane." : "Source verified.");
+  });
+  const evidence = [...host.querySelectorAll(".dreaming-document li")].slice(-6);
+  expect(evidence.map(row => row.querySelector("small:last-child")?.textContent)).toEqual([
     pl ? "Nie udało się sprawdzić źródła." : "Could not check the source.",
-    pl ? "Źródło jest niedostępne." : "Source is unavailable.",
-    pl ? "Źródło jest niedostępne." : "Source is unavailable.",
-    undefined,
+    ...Array(4).fill(pl ? "Źródło jest niedostępne." : "Source is unavailable."),
+    pl ? "Źródło zweryfikowane." : "Source verified.",
   ]);
-  expect(getRvSession).toHaveBeenCalledTimes(4);
+  expect(listSessionEvents.mock.calls.flat().sort()).toEqual(["changed-event", "deleted-event", "failed", "present"]);
+  expect(getRvSession).toHaveBeenCalledTimes(6);
 });
 
 it("discards source reads started for a previous profile", async () => {
@@ -81,6 +97,57 @@ it("discards source reads started for a previous profile", async () => {
   await act(async () => render("other"));
   await act(async () => complete(null));
   expect(host.textContent).not.toContain("Source is unavailable.");
+});
+
+it("counts each session once, marks replay, and separates evidence after a material revision", async () => {
+  const repository = { getRvSession: vi.fn(async () => null) } as unknown as AppRepository;
+  const second = { ...hypothesis, revision: 2, assessment: "mixed" as const };
+  const third = { ...second, revision: 3, statement: "Revised claim" };
+  const firstRows = [
+    row("initial", hypothesis, [
+      source("s", "support"), source("s", "contradict", "contradict"), source("s", "ambiguous", "ambiguous"),
+    ]),
+    row("replay", second, [source("s", "support")]),
+  ];
+  const render = (active: HypothesisRevision, history: DreamingV2SettlementRow[]) =>
+    root.render(<DreamingHypotheses repository={repository} scope={scope} pl={false}
+      catalogue={{ ...catalogue, active: [active] }} rows={history} variant={2} />);
+  await act(async () => render(second, firstRows));
+  const card = host.querySelector("article")!;
+  expect(card.textContent).toContain("Sessions with evidence for the current claim · 1");
+  expect(card.textContent).toContain("Mixed · 1");
+  expect(card.textContent).toContain("Repeated source");
+  expect(card.textContent).toContain("Historical assessment");
+  await act(async () => render(third, [...firstRows, row("revise", third, [source("s", "contradict", "support")])]));
+  expect(card.textContent).toContain("Revised claim");
+  expect(card.textContent).toContain("Support · 1");
+  expect(card.textContent).toContain("Mixed · 0");
+  expect(card.textContent).toContain("Contradiction · Revision 1 · Historical assessment");
+  expect(card.textContent).toContain("Support · Revision 3 · Current assessment");
+});
+
+it.each(["archived", "rejected", "promoted"] as const)("shows the exact %s revision and the older run snapshot", async lifecycle => {
+  const final = { ...hypothesis, revision: 2, lifecycle, statement: "Terminal claim", assessment: "unchanged" as const };
+  const { id, revision, title } = final;
+  const last = row("last", final, [
+    source("s", "new evidence"), source("s", "first evidence", "support", "changed content hash"),
+  ]);
+  const detail = {
+    run: { id: "last", snapshot: { hypotheses: catalogue } },
+    settlements: [{ ...last, result: JSON.parse(last.payload) }],
+  } as unknown as Parameters<typeof DreamingHypotheses>[0]["detail"];
+  await act(async () => root.render(<DreamingHypotheses repository={{} as AppRepository} scope={scope} pl={false}
+    catalogue={{ ...catalogue, active: [], terminal: [{ id, revision, title, lifecycle }] }}
+    rows={[row("initial", hypothesis, [source("s", "first evidence")]), last]} detail={detail} variant={2} />));
+  const resolved = [...host.querySelectorAll("button")].find(button => button.textContent?.startsWith("Resolved"))!;
+  await act(async () => resolved.click());
+  expect(host.querySelector("article")?.textContent).toContain("Terminal claim");
+  expect(host.querySelector("article")?.textContent).toContain("Scope of claim Scope");
+  expect(host.querySelector("article")?.textContent).toContain("To investigate Check");
+  expect(host.querySelector("article")?.textContent).toContain("Revision 2");
+  expect(host.textContent).toContain("Catalogue at the start of this run");
+  expect(host.textContent).toContain("Hypothesis · Open · Revision 1");
+  expect(host.textContent).toContain("New sources in this run · 1");
 });
 
 it("shows usage for failed and saved attempts separately and marks unreported values", async () => {

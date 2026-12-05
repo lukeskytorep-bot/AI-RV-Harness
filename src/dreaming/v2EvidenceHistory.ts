@@ -60,7 +60,7 @@ function latestAssessments(items: Assessment[]) {
   return result;
 }
 
-function countSessions(assessments: Iterable<Assessment>): Counts {
+export function countDreamingEvidenceSessions(assessments: Iterable<Pick<HypothesisEvidence, "sessionId" | "stance">>): Counts {
   const sessions = new Map<string, Set<HypothesisEvidence["stance"]>>();
   for (const item of assessments) {
     const stances = sessions.get(item.sessionId) ?? new Set();
@@ -142,9 +142,9 @@ export function projectDreamingEvidence(catalog: HypothesisCatalog, rows: readon
       }
       return {
         hypothesisId: hypothesis.id, claimSinceRevision,
-        currentClaim: countSessions(current.values()),
-        currentClaimOutsideWindow: countSessions([...current.values()].filter(outside)),
-        previousClaims: countSessions(earlier.values()),
+        currentClaim: countDreamingEvidenceSessions(current.values()),
+        currentClaimOutsideWindow: countDreamingEvidenceSessions([...current.values()].filter(outside)),
+        previousClaims: countDreamingEvidenceSessions(earlier.values()),
         firstAssessmentSources, changedSources, previouslyAssessedSources, unassessedForCurrentClaim,
         ...(historicalReason ? { historicalReason: shortQuote(historicalReason) } : {}),
         ...(historicalCounterexample ? { historicalCounterexample: shortQuote(historicalCounterexample) } : {}),

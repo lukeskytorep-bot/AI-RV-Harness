@@ -228,8 +228,8 @@ function DreamingPanelSession({ repository, profile, viewers, initialViewerId, s
         return;
       }
       const current = await loadV2(row.run);
-      if (action === "approve") await repository.dreamingV2.approveUnknown(input.scope, input.runId, row.run.revision, retryReason);
-      if (action === "cancel" && current.canCancel) await repository.dreamingV2.cancel(input.scope, input.runId, row.run.revision);
+      if (action === "approve" && current.retry) await repository.dreamingV2.approveUnknown(input.scope, input.runId, current.run.revision, retryReason);
+      if (action === "cancel" && current.canCancel) await repository.dreamingV2.cancel(input.scope, input.runId, current.run.revision);
       const next = action === "open" ? current : await loadV2(row.run);
       showRun();
       setSaved("");

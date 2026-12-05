@@ -3,10 +3,14 @@ import { memoryCompressionTarget } from "../../aiCenter/memoryValidation";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import type { inspectDreamingV2Run } from "../../dreaming/v2History";
 import {
-  readCanonicalDreamingJson, type DreamingV2Run, type HypothesisCatalog, type HypothesisSettlement, type HypothesisScope,
+  type DreamingV2Run, type HypothesisCatalog, type HypothesisEvidence, type HypothesisRevision, type HypothesisScope,
 } from "../../dreaming/v2StorageContract";
 import type { DreamingV2SettlementRow } from "../../storage/dreamingV2";
 import type { AppRepository } from "../../storage/repository";
+
+import {
+  checkDreamingEvidenceSources, dreamingSourceKey, indexDreamingHypotheses, summarizeDreamingHypothesis, type SourceAvailability,
+} from "./dreamingHypothesisEvidence";
 
 type Detail = Awaited<ReturnType<typeof inspectDreamingV2Run>>;
 type Stage = Detail["documents"][number]["stage"];
@@ -170,8 +174,6 @@ export function DreamingV2Results({
   </section>;
 }
 
-type SourceAvailability = "available" | "unavailable" | "read_failed";
-
 export function DreamingHypotheses({ repository, scope, pl, catalogue, rows, detail, variant }: {
   repository: AppRepository; scope: HypothesisScope; pl: boolean; catalogue: HypothesisCatalog;
   rows: DreamingV2SettlementRow[]; detail?: Detail; variant: 1 | 2;
@@ -188,25 +190,38 @@ export function DreamingHypotheses({ repository, scope, pl, catalogue, rows, det
     return () => current.clear();
   }, [scopeKey, repository]);
 
-  async function checkSources(ids: string[]) {
+  async function checkSources(sources: HypothesisEvidence[]) {
     const active = pending.current;
     const request = Symbol();
-    for (const id of ids) active.set(id, request);
-    const results = await Promise.allSettled(ids.map(async id => (await repository.getRvSession(id))?.profileId === scope.profileId));
-    const completed = results.flatMap((result, index): Array<[string, SourceAvailability]> => {
-      const id = ids[index];
-      if (active.get(id) !== request) return [];
-      active.delete(id);
-      return [[id, result.status === "rejected" ? "read_failed" : result.value ? "available" : "unavailable"]];
-    });
+    const groups = new Map<string, HypothesisEvidence[]>();
+    for (const [key, source] of new Map(sources.map(source => [dreamingSourceKey(source), source]))) {
+      active.set(key, request);
+      const group = groups.get(source.sessionId) ?? [];
+      group.push(source);
+      groups.set(source.sessionId, group);
+    }
+    const checks = await Promise.all([...groups.values()].map(async group => {
+      try {
+        return await checkDreamingEvidenceSources(repository, scope, group);
+      } catch {
+        return group.map(() => "read_failed" as const);
+      }
+    }));
+    const completed = [...groups.values()].flatMap((group, groupIndex) =>
+      group.flatMap((source, index): Array<[string, SourceAvailability]> => {
+        const key = dreamingSourceKey(source);
+        if (active.get(key) !== request) return [];
+        active.delete(key);
+        return [[key, checks[groupIndex][index]]];
+      }));
     if (completed.length) setChecks(previous => {
       const next = new Map(previous?.key === scopeKey && previous.repository === repository ? previous.results : []);
-      for (const [id, status] of completed) next.set(id, status);
+      for (const [key, status] of completed) next.set(key, status);
       return { key: scopeKey, repository, results: next };
     });
   }
   const [limit, setLimit] = useState(8);
-  const revisions = useMemo(() => rows.map(row => ({ ...row, result: readCanonicalDreamingJson<HypothesisSettlement>(row.payload) })), [rows]);
+  const histories = useMemo(() => indexDreamingHypotheses(rows), [rows]);
   const entries = resolved ? catalogue.terminal : catalogue.active;
   const label = pl ? "Pamięć hipotez" : "Dreaming hypotheses";
   const lifecycle = {
@@ -218,6 +233,30 @@ export function DreamingHypotheses({ repository, scope, pl, catalogue, rows, det
     strengthened: pl ? "Wzmocniona" : "Strengthened", weakened: pl ? "Osłabiona" : "Weakened",
     mixed: pl ? "Mieszana" : "Mixed", insufficient_evidence: pl ? "Za mało dowodów" : "Insufficient evidence",
   };
+  const stances = {
+    support: pl ? "Poparcie" : "Support", contradict: pl ? "Sprzeczność" : "Contradiction",
+    mixed: pl ? "Mieszane" : "Mixed", ambiguous: pl ? "Niejednoznaczne" : "Ambiguous",
+  };
+  const sourceStatus = {
+    available: pl ? "Źródło zweryfikowane." : "Source verified.",
+    unavailable: pl ? "Źródło jest niedostępne." : "Source is unavailable.",
+    read_failed: pl ? "Nie udało się sprawdzić źródła." : "Could not check the source.",
+    unchecked: pl ? "Źródło niezweryfikowane." : "Source unverified.",
+  };
+  const revisionText = (revision: HypothesisRevision["revision"]) => `${pl ? "Rewizja" : "Revision"} ${revision}`;
+  function revisionContent(revision: HypothesisRevision) {
+    return <>
+      <small>{assessments[revision.assessment]}</small>
+      <p>{revision.statement}</p>
+      <p><strong>{pl ? "Zakres twierdzenia" : "Scope of claim"}</strong> {revision.scopeOfClaim}</p>
+      <p><strong>{pl ? "Do sprawdzenia" : "To investigate"}</strong> {revision.nextCheck}</p>
+    </>;
+  }
+  function fullRevision(entry: HypothesisRevision | HypothesisCatalog["terminal"][number]): HypothesisRevision | undefined {
+    if ("statement" in entry) return entry as HypothesisRevision;
+    return histories.get(entry.id)?.revisions.get(entry.revision)?.revision;
+  }
+  const frozen = detail?.run.snapshot.hypotheses;
   return <section className="dreaming-card dreaming-hypotheses" aria-label={label}>
     <div className="dreaming-card-heading"><div><h3>{label}</h3>
       <p>{variant === 1 ? (pl ? "Hipotezy są wykorzystywane w wariancie V2." : "Hypotheses are used in V2.")
@@ -228,35 +267,63 @@ export function DreamingHypotheses({ repository, scope, pl, catalogue, rows, det
         <strong>{item.candidate.title}</strong> · {item.reason}
         {item.promotion && <p>{pl ? "Planowana promocja" : "Proposed consolidation"} · {item.promotion.text}</p>}
       </li>)}</ul>}
+      {frozen && <details className="dreaming-disclosure">
+        <summary>{pl ? "Katalog na początku przebiegu" : "Catalogue at the start of this run"}</summary>
+        <ul className="dreaming-evidence-list">{[...frozen.active, ...frozen.terminal].map(entry => {
+          const revision = fullRevision(entry);
+          return <li key={entry.id}><strong>{entry.title}</strong> · {lifecycle[entry.lifecycle]} · {revisionText(entry.revision)}
+            {revision && revisionContent(revision)}</li>;
+        })}</ul>
+      </details>}
       <ul className="dreaming-evidence-list">{detail.settlements.flatMap(item => item.result.revisions.map(revision =>
-        <li key={`${revision.id}:${revision.revision}`}>{revision.title} · {lifecycle[revision.lifecycle]}</li>))}</ul>
+        <li key={`${revision.id}:${revision.revision}`}>
+          <strong>{revision.title}</strong> · {lifecycle[revision.lifecycle]} · {revisionText(revision.revision)}
+          {revisionContent(revision)}
+          <small>{pl ? "Nowe źródła w tym przebiegu" : "New sources in this run"} · {
+            histories.get(revision.id)?.newSourcesByRun.get(detail.run.id) ?? 0}</small>
+        </li>))}</ul>
     </details>}
     <div className="dreaming-actions" role="group" aria-label={label}>
       <button className="secondary-button" aria-pressed={!resolved} onClick={() => { setResolved(false); setLimit(8); }}>{pl ? "Otwarte" : "Open"} ({catalogue.active.length})</button>
       <button className="secondary-button" aria-pressed={resolved} onClick={() => { setResolved(true); setLimit(8); }}>{pl ? "Zakończone" : "Resolved"} ({catalogue.terminal.length})</button>
     </div>
-    {!entries.length && <p>{pl ? "Nie ma hipotez w tej grupie." : "There are no hypotheses in this group."}</p>}
+    {!entries.length && <p>{resolved
+      ? (pl ? "Brak zakończonych hipotez." : "No resolved hypotheses.")
+      : (pl ? "Brak otwartych hipotez. Pierwsze mogą powstać podczas Dreaming V2." : "No open hypotheses. They can be created during Dreaming V2.")}</p>}
     <div className="dreaming-hypothesis-grid">{entries.slice(0, limit).map(entry => {
-      const active = catalogue.active.find(item => item.id === entry.id);
-      const relevant = revisions.filter(row => row.result.revisions.some(revision => revision.id === entry.id));
-      const evidence = relevant.flatMap(row => row.result.evidence.filter(item => item.hypothesisId === entry.id));
+      const history = histories.get(entry.id);
+      const revision = fullRevision(entry);
+      const { counts, evidence } = summarizeDreamingHypothesis(history);
+      const recentRevisions = Array.from(history?.revisions.values() ?? []).slice(-8).reverse();
       return <article className="dreaming-document" key={entry.id}><div>
         <strong>{entry.title}</strong>
-        <small>{lifecycle[entry.lifecycle]}{active && ` · ${assessments[active.assessment]}`}</small>
-        {active && <p>{active.statement}</p>}
-        {active && <p><strong>{pl ? "Do sprawdzenia" : "To investigate"}</strong> {active.nextCheck}</p>}
+        <small>{lifecycle[entry.lifecycle]} · {revisionText(entry.revision)}</small>
+        {revision ? revisionContent(revision) : <p>{pl ? "Treść rewizji niedostępna." : "Revision content unavailable."}</p>}
         <details className="dreaming-disclosure" onToggle={event => {
-          if (event.currentTarget.open) {
-            void checkSources([...new Set(evidence.slice(-12).map(item => item.sessionId))]);
-          }
+          if (event.currentTarget.open) void checkSources(evidence);
         }}><summary>{pl ? "Dowody i historia" : "Evidence and history"}</summary>
-          <p>{pl ? "Sesje z zapisanym dowodem" : "Sessions with recorded evidence"} · {new Set(evidence.map(item => item.sessionId)).size}</p>
-          <ul className="dreaming-evidence-list">{relevant.slice(-8).reverse().map(row => {
-            const revision = row.result.revisions.find(item => item.id === entry.id)!;
-            return <li key={`${row.runId}:${revision.revision}`}>{new Date(row.createdAt).toLocaleDateString(pl ? "pl" : "en")} · {assessments[revision.assessment]} · {revision.reason}</li>;
-          })}</ul>
-          <ul className="dreaming-evidence-list">{evidence.slice(-12).reverse().map((item, index) => <li key={`${item.eventId}:${index}`}>{item.reason}{availability?.get(item.sessionId) === "unavailable" && <small>{pl ? "Źródło jest niedostępne." : "Source is unavailable."}</small>}
-            {availability?.get(item.sessionId) === "read_failed" && <small>{pl ? "Nie udało się sprawdzić źródła." : "Could not check the source."}</small>}</li>)}</ul>
+          <p>{pl ? "Sesje z dowodami dla aktualnej treści" : "Sessions with evidence for the current claim"} · {counts.sessions}</p>
+          <ul className="dreaming-evidence-list">{Object.entries(stances).map(([key, name]) =>
+            <li key={key}>{name} · {counts[key as keyof typeof stances]}</li>)}</ul>
+          <ul className="dreaming-evidence-list">{recentRevisions.map(({ revision, createdAt, runId }) =>
+            <li key={`${runId}:${revision.revision}`}>{new Date(createdAt).toLocaleDateString(pl ? "pl" : "en")} · {
+              revisionText(revision.revision)} · {assessments[revision.assessment]} · {revision.reason}</li>)}</ul>
+          {[false, true].map(historical => {
+            const assessments = evidence.filter(item => item.historical === historical);
+            if (!assessments.length) return null;
+            return <div key={String(historical)}>
+              <strong>{historical ? (pl ? "Oceny historyczne" : "Historical assessments")
+                : (pl ? "Aktualne oceny" : "Current assessments")}</strong>
+              <ul className="dreaming-evidence-list">{assessments.map((item, index) =>
+                <li key={`${item.eventId}:${index}`}>
+                  <strong>{stances[item.stance]}</strong> · {revisionText(item.revision)} · {historical
+                    ? (pl ? "Ocena historyczna" : "Historical assessment") : (pl ? "Aktualna ocena" : "Current assessment")}
+                  {item.repeated && <small>{pl ? "Powtórne źródło" : "Repeated source"}</small>}
+                  <p>{item.reason}</p>
+                  <small>{sourceStatus[availability?.get(dreamingSourceKey(item)) ?? "unchecked"]}</small>
+                </li>)}</ul>
+            </div>;
+          })}
           <code>{entry.id}</code>
         </details>
       </div></article>;

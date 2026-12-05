@@ -1061,6 +1061,28 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
     await expect(open().claim(v2Scope, id, "after-cancel")).rejects.toThrow();
   }, persistedExecutionTimeoutMs);
 
+  it("rejects export when another run settles in the same scope during inspection", async () => {
+    const { open } = setup();
+    const id = "exported";
+    const store = open();
+    await store.create(v2Scope, id, await v2Snapshot());
+    const staged = await stageV2(store, "concurrent", [hypothesis]);
+    const exporter = open();
+    const read = exporter.get.bind(exporter);
+    const run = (await read(v2Scope, id))!;
+    const repository = { dreamingV2: exporter } as unknown as AppRepository;
+    const input = { repository, scope: v2Scope, runId: id };
+    await expect(dreamingV2Export(input)).resolves.toMatchObject({ fileName: "dreaming-v2-exported.json" });
+    vi.spyOn(exporter, "get").mockImplementationOnce(async (scope, runId) => {
+      const result = await read(scope, runId);
+      await open().settle(v2Scope, "concurrent", staged.lease, staged.current.revision, staged.plan);
+      return result;
+    });
+    await expect(dreamingV2Export(input)).rejects.toThrow("Dreaming progress changed during export");
+    expect(await read(v2Scope, id)).toMatchObject({ revision: run.revision, snapshotSha256: run.snapshotSha256 });
+    expect((await open().history(v2Scope)).catalog.active).toEqual([hypothesis]);
+  }, persistedExecutionTimeoutMs);
+
   it("exports the failed attempt's known usage after reopening", async () => {
     const { open } = setup();
     const id = "failed-usage";
