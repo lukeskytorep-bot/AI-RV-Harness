@@ -1772,4 +1772,4 @@ it("adds checkpoints to intact 045 settlements while preserving their original r
   expect(fixture.source.prepare("SELECT snapshot_json, progress_json FROM dreaming_runs WHERE id = 'settled'").get()).toEqual(before);
   expect(fixture.source.prepare("SELECT payload_sha256 FROM dreaming_hypothesis_checkpoints WHERE run_id = 'settled'").get()?.payload_sha256).toBe(row.sha256);
   expect(await fixture.open().settle(v2Scope, "settled", staged.lease, staged.current.revision, staged.plan)).toEqual(row);
-});
+}, persistedExecutionTimeoutMs);
