@@ -51,6 +51,8 @@ export interface TelepathicConversationRoundView {
   assignment: TelepathicRoundAssignment;
   status: TelepathicSeriesState["rounds"][number]["status"];
   target?: TelepathicConversationTargetView;
+  targetStatus?: TelepathicLockedTarget["status"];
+  topic?: TelepathicTopic;
   blindByParticipant: Record<string, TelepathicConversationBlindView>;
   reflectionsByParticipant: Record<string, TelepathicReflectionRecord>;
   revealedAt?: string;
@@ -161,6 +163,8 @@ export function buildTelepathicConversationView(state: TelepathicSeriesState): T
     return {
       assignment: { ...structuredClone(round.assignment), ...(!revealed && !humanIsSender ? { targetGeography: undefined } : {}) },
       status: round.status,
+      ...(round.target ? { targetStatus: round.target.status } : {}),
+      ...(revealed || humanIsSender || state.config.discloseTopicToReceivers ? { topic: state.config.topic } : {}),
       ...(round.target && (revealed || humanIsSender) ? { target: targetView(round.target) } : {}),
       blindByParticipant,
       reflectionsByParticipant: revealed ? structuredClone(round.reflectionsByParticipant) : {},

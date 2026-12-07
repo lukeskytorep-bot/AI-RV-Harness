@@ -53,34 +53,44 @@ export function ConversationsScreen({
       <div className="page workspace-page conversations-page">
         <PageHeader
           title={copy.conversationsNav}
-          subtitle={`${workspace.name} · ${profile ? aiIsBeDisplayName(profile) : "—"}`}
-          action={<div className="module-header-actions"><ProfileSelector profiles={profiles} value={workspace.profileId} onChange={onProfileChange} language={settings.interfaceLanguage} disabled={operationBusy} /><ModuleHelpButton label={surface === "telepathic" ? (settings.interfaceLanguage === "pl" ? "Jak działa wymiana telepatyczna?" : "How does telepathic exchange work?") : (settings.interfaceLanguage === "pl" ? "Jak działa rozmowa?" : "How does Conversation work?")} icon={surface === "telepathic" ? BrainCircuit : MessageCircle} expanded={helpOpen} controlsId="conversation-help-panel" onToggle={() => setHelpOpen((current) => !current)} /></div>}
+          subtitle={surface === "telepathic" && exchangeKind === "ai-ai"
+            ? (pl ? "Wymiana między profilami AI" : "Exchange between AI Profiles")
+            : `${workspace.name} · ${profile ? aiIsBeDisplayName(profile) : "—"}`}
+          action={<div className="module-header-actions"><ProfileSelector profiles={profiles} value={workspace.profileId} onChange={onProfileChange} language={settings.interfaceLanguage} disabled={operationBusy} />{surface === "conversation" && <ModuleHelpButton
+            label={pl ? "Jak działa rozmowa?" : "How does Conversation work?"} icon={MessageCircle}
+            expanded={helpOpen} controlsId="conversation-help-panel" onToggle={() => setHelpOpen(current => !current)} />}</div>}
         />
-        {helpOpen && (surface === "telepathic" ? <TelepathicExchangeHelpPanel language={settings.interfaceLanguage} aiOnly={exchangeKind === "ai-ai"} /> : <ConversationHelpPanel language={settings.interfaceLanguage} />)}
+        {helpOpen && surface === "conversation" && <ConversationHelpPanel language={settings.interfaceLanguage} />}
         <div className="conversation-surface-switch" role="tablist" aria-label={settings.interfaceLanguage === "pl" ? "Tryb rozmowy" : "Conversation mode"}><button role="tab" aria-selected={surface === "conversation"} className={surface === "conversation" ? "active" : ""} disabled={operationBusy} onClick={() => { if (!operationBusyRef.current) setSurface("conversation"); }}>{settings.interfaceLanguage === "pl" ? "Zwykła rozmowa" : "Normal conversation"}</button><button role="tab" aria-selected={surface === "telepathic"} className={surface === "telepathic" ? "active" : ""} disabled={operationBusy} onClick={() => { if (!operationBusyRef.current) setSurface("telepathic"); }}>{settings.interfaceLanguage === "pl" ? "Wymiana telepatyczna" : "Telepathic exchange"}</button></div>
         {createdNotice && <div className="workspace-created-notice"><Check size={16} /><span><strong>{copy.workspaceCreated}</strong><small>{createdNotice.profileName} → {createdNotice.workspaceName}</small></span><button className="icon-button" onClick={onDismissCreatedNotice}><X size={14} /></button></div>}
         {surface === "conversation"
           ? <ChatPanel copy={copy} settings={settings} profile={profile} workspace={workspace} repository={repository} fixedMode="conversation" onBusyChange={handleBusyChange} />
-          : <>
-            <div className="conversation-surface-switch telepathic-kind-switch" role="group"
+          : <div className="telepathic-conversation">
+            <div className="telepathic-kind-switch" role="group"
               aria-label={pl ? "Uczestnicy wymiany" : "Exchange participants"}>
               <button type="button" aria-pressed={exchangeKind === "human-ai"}
                 className={exchangeKind === "human-ai" ? "active" : ""} disabled={operationBusy}
                 onClick={() => { if (!operationBusyRef.current) setExchangeKind("human-ai"); }}>
-                {pl ? "Człowiek + AI" : "Human + AI"}
+                <strong>{pl ? "Człowiek + AI" : "Human + AI"}</strong>
+                <small>{pl ? "Weź udział jako prowadzący lub odbiorca" : "Join as the lead or a receiver"}</small>
               </button>
               <button type="button" aria-pressed={exchangeKind === "ai-ai"}
                 className={exchangeKind === "ai-ai" ? "active" : ""} disabled={operationBusy}
                 onClick={() => { if (!operationBusyRef.current) setExchangeKind("ai-ai"); }}>
-                AI ↔ AI
+                <strong>AI ↔ AI</strong>
+                <small>{pl ? "Obserwuj wymianę 2–6 modeli" : "Observe an exchange between 2–6 models"}</small>
               </button>
             </div>
+            <details className="panel telepathic-help">
+              <summary>{pl ? "Jak działa wymiana telepatyczna?" : "How does telepathic exchange work?"}</summary>
+              <TelepathicExchangeHelpPanel language={settings.interfaceLanguage} aiOnly={exchangeKind === "ai-ai"} />
+            </details>
             {exchangeKind === "human-ai"
               ? <TelepathicExchangePanel key={workspace.id} copy={copy} settings={settings} profile={profile}
                 workspace={workspace} repository={repository} profiles={profiles} workspaces={workspaces} onBusyChange={handleBusyChange} />
-              : <TelepathicTrainingPanel key={workspace.id} copy={copy} settings={settings}
+              : <TelepathicTrainingPanel copy={copy} settings={settings}
                 repository={repository} profiles={profiles} workspaces={workspaces} onBusyChange={handleBusyChange} />}
-          </>}
+          </div>}
       </div>
     </>
   );

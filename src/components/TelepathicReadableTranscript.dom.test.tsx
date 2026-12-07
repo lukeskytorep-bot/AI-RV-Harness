@@ -44,11 +44,11 @@ for (const mode of ["conversation_exchange", "ai_ai_training"] as const) for (co
       expect(container.textContent).not.toMatch(/FG PRIVATE|VN PRIVATE|READ-ONLY|OWN_BLIND_DATA|CONTRACT:|CURRENT_ROUND_DATA|RECEIVER ANSWERS AND REFLECTIONS/);
       expect(container.textContent).toContain("ACTUAL MODEL ANSWER with notes and system words");
       expect(container.textContent).toContain(language === "pl" ? "Kontroler programu" : "Program controller");
-      expect(container.textContent).toContain(language === "pl" ? "Prowadzący — lead" : "Lead — lead");
+      expect(container.querySelector('.telepathic-participant-card[data-role="lead"] h3')?.textContent).toBe("lead");
       expect(container.textContent).toContain(language === "pl" ? "Refleksja po Revealu — a" : "Post-Reveal reflection — a");
       expect(container.textContent).not.toMatch(/"finishRound"|"finishParticipantIds"|"broadcast"|"individual"/);
       expect(container.textContent).toContain(language === "pl" ? "Prowadzący zakończył tę rundę." : "The lead ended this round.");
-      const leadSection = [...container.querySelectorAll(".telepathic-participant-section")].find(section => section.querySelector("h3")?.textContent?.includes(language === "pl" ? "Prowadzący" : "Lead"));
+      const leadSection = [...container.querySelectorAll(".telepathic-participant-section")].find(section => section.getAttribute("data-role") === "lead");
       expect(leadSection?.textContent?.match(/Describe motion/g) ?? []).toHaveLength(1);
       const doc = telepathicExportDocument(state); expect(doc).toContain("Describe motion"); expect(doc).toContain("ACTUAL MODEL ANSWER with notes and system words"); expect(doc).not.toMatch(/FG PRIVATE|VN PRIVATE|READ-ONLY|OWN_BLIND_DATA|"finishRound"|"broadcast"/);
       const persisted = (await store.getTelepathicSeries("display"))!;

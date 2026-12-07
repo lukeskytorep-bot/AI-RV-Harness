@@ -3,10 +3,12 @@ import { useId, useState } from "react";
 import { HistoryPanelShell } from "./HistoryPanelShell";
 import { TooltipButton } from "./TooltipButton";
 
-interface Item { id: string; name: string; updatedAt: string; status: string; archivedAt?: string; }
+interface Item { id: string; name: string; updatedAt: string; status: string; kind?: string; roundCount?: number; archivedAt?: string; }
 interface Props {
   sessionKind?: "training" | "exchange";
   items: Item[];
+  activeId?: string;
+  scope?: string;
   pl: boolean;
   busy: boolean;
   loading?: boolean; error?: string | null; hasMore?: boolean; onLoadMore?(): void; onRetry?(): void;
@@ -15,7 +17,7 @@ interface Props {
   onArchive(id: string, archived: boolean): void;
 }
 
-export function TelepathicHistory({ items, pl, busy, onOpen, onSave, onArchive, sessionKind = "training", loading = false, error, hasMore = false, onLoadMore, onRetry }: Props) {
+export function TelepathicHistory({ items, activeId, scope, pl, busy, onOpen, onSave, onArchive, sessionKind = "training", loading = false, error, hasMore = false, onLoadMore, onRetry }: Props) {
   const noun = sessionKind === "exchange" ? (pl ? "wymianę" : "exchange") : (pl ? "trening" : "training");
   const [open, setOpen] = useState(true);
   const panelId = useId();
@@ -23,7 +25,8 @@ export function TelepathicHistory({ items, pl, busy, onOpen, onSave, onArchive, 
     label={pl ? (open ? "Zwiń historię" : "Rozwiń historię") : (open ? "Collapse history" : "Expand history")}
     className="telepathic-history" toggleClassName="telepathic-history-toggle" panelClassName="telepathic-history-panel">
     <div className="panel-header"><span><Database size={18} aria-hidden="true" /></span><h2>{pl ? "Historia telepatii" : "Telepathy history"}</h2></div>
-    <div className="training-run-list telepathic-history-list">{items.map(item => <article className="telepathic-history-card" key={item.id}>
+    {scope && <p className="telepathic-history-scope">{scope}</p>}
+    <div className="training-run-list telepathic-history-list">{items.map(item => <article className="telepathic-history-card" key={item.id} aria-current={item.id === activeId ? "true" : undefined}>
       <div className="training-run-header telepathic-history-row">
         <span className="training-history-title">{item.name}</span>
         <div className="training-run-icon-actions telepathic-history-icons">
@@ -35,7 +38,9 @@ export function TelepathicHistory({ items, pl, busy, onOpen, onSave, onArchive, 
           </TooltipButton>
         </div>
       </div>
-      <div className="training-run-details"><small><time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleString()}</time> · {item.status}</small>
+      <div className="training-run-details">
+        {item.kind && <small>{item.kind} · {pl ? "Rundy" : "Rounds"} {item.roundCount}</small>}
+        <small><time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleString()}</time> · {item.status}</small>
         {item.archivedAt && <small className="telepathic-history-archived">{pl ? "Zarchiwizowano" : "Archived"}</small>}
       </div>
     </article>)}</div>

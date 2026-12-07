@@ -118,7 +118,14 @@ for(const pl of [false,true])it(`receiver form ${pl?"PL":"EN"}: draft survives r
   expect([...f.host.querySelectorAll("button")].some(b=>b.textContent===(pl?"Zapisz pierwszy opis":"Save first description"))).toBe(false);
   state=(await f.getState())!;const round=state.rounds[1];round.target={...structuredClone(state.rounds[0].target!),roundId:round.assignment.roundId,senderParticipantId:"a"};round.status="blind";
   await f.setState(state);await f.refresh();await f.wait(()=>expect(first()).not.toBeNull());expect(first().value).toBe("");
-  await type("Second round draft");await f.restart();expect(first().value).toBe("Second round draft");
+  await type("Second round draft");
+  const rounds = f.host.querySelectorAll<HTMLButtonElement>(".telepathic-round-picker button");
+  await act(async () => rounds[0].click());
+  expect(first()).toBeNull();
+  expect((await f.getState())!.currentRoundIndex).toBe(1);
+  await act(async () => rounds[1].click());
+  expect(first().value).toBe("Second round draft");
+  await f.restart();expect(first().value).toBe("Second round draft");
   state=(await f.getState())!;state.currentRoundIndex=0;await f.setState(state);await f.refresh();await f.wait(()=>expect(first().value).toBe("Current round unsaved perception"));
   expect(mock.dispatch).not.toHaveBeenCalled();
  }finally{await f.cleanup();}

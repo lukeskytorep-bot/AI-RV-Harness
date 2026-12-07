@@ -25,7 +25,8 @@ describe("STEP 4B telepathic training UI boundary", () => {
   });
 
   it("shows the operator readable round content while leaving provider isolation to the shared engine", () => {
-    expect(panel).toContain("<TelepathicTranscript");
+    expect(panel).toContain("<TelepathicRound");
+    expect(panel).toContain("events={events}");
     expect(panel).toContain("visibleTranscript(activeSeries)");
     expect(panel).toContain('import { visibleTranscript } from "../../telepathicExchange/transcript"');
     expect(panel).toContain("telepathicRuntimeMetrics(activeSeries)");

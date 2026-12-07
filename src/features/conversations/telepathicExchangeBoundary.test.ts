@@ -21,7 +21,7 @@ describe("TELEPATHIC-EXCHANGE-STEP3B Conversation boundary", () => {
     expect(source).toContain("workspaceId: aiWorkspace.id");
     expect(source).toContain("aiIdentityId: eligible.identity.id");
     expect(source).toContain("credentialFingerprint: eligible.identity.credentialFingerprint");
-    expect(source).toContain("Harmonogram przed startem");
+    expect(source).toContain("<TelepathicPlan pl={pl} schedule={schedule}");
     expect(source).toContain("saveHumanTelepathicTarget");
     expect(source).toContain("saveHumanTelepathicFirstBlind");
     expect(source).toContain("sealHumanTelepathicBlind");

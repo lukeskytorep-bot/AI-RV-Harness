@@ -18,7 +18,7 @@ describe("telepathic Training mounted actions",()=>{
  it("retains the viewed round when collapsing history and stops the current operation",async()=>{
   const participants=["lead","a"].map(id=>({id,kind:"ai" as const,displayName:id,ai:{profileId:id,profileName:id,workspaceId:"w",aiIdentityId:id,providerConfigId:id,credentialId:id,credentialFingerprint:id,modelId:id,route:id}}));
   const config:TelepathicSeriesConfig={schemaVersion:1,protocolVersion:"fixed_lead_v1",leadInstructionVersion:"v1",maxGuidanceCycles:3,seriesId:"mounted",seriesWorkspaceId:"w",mode:"ai_ai_training",language:"en",participants,roundCount:2,topic:"any",discloseTopicToReceivers:false,senderPolicy:{kind:"fixed_ai",participantId:"lead"}};
-  const state=createTelepathicSeriesState(config);state.status="paused";
+  const state=createTelepathicSeriesState(config);state.status="paused"; state.currentRoundIndex=1; state.rounds[0].status = "completed"; state.rounds[0].revealedAt = "t";
   const repository={getTelepathicSeriesLeaseState:async()=>"idle" as const,listProviderConfigs:vi.fn(async()=>[]),listProviderModels:vi.fn(async()=>[]),listTelepathicSeries:vi.fn(async()=>[state]),getTelepathicSeries:vi.fn(async()=>state)} as unknown as AppRepository;
  vi.mocked(repository).listTelepathicSeriesSummaries=vi.fn(async(query:TelepathicHistoryQuery)=>{
   const limit=validateHistoryQuery(query);
@@ -29,8 +29,8 @@ describe("telepathic Training mounted actions",()=>{
   let signal:AbortSignal|undefined;mock.run.mockImplementation((deps:{signal:AbortSignal})=>{signal=deps.signal;return new Promise((_resolve,reject)=>signal!.addEventListener("abort",()=>reject(new DOMException("Stopped","AbortError")),{once:true}));});
   await act(async()=>root.render(<TelepathicTrainingPanel copy={getCopy("en")} settings={{...createDefaultSettings(),interfaceLanguage:"en",sessionLanguage:"en"}} profiles={[]} workspaces={[]} repository={repository}/>));
   expect(container.textContent).not.toContain("Run preflight");expect(container.textContent).not.toContain("Generate final");
-  const roundButtons=container.querySelectorAll<HTMLButtonElement>(".telepathic-round-tabs button");await act(async()=>roundButtons[1].click());const selected=container.querySelector(".telepathic-round-tabs button.active")?.textContent;
-  await act(async()=>container.querySelector<HTMLButtonElement>(".telepathic-history-toggle")!.click());expect(container.querySelector(".telepathic-round-tabs button.active")?.textContent).toBe(selected);
+  const roundButtons=container.querySelectorAll<HTMLButtonElement>(".telepathic-round-picker button");await act(async()=>roundButtons[0].click());const selected=container.querySelector(".telepathic-round-picker button[aria-pressed=true]")?.textContent;
+  await act(async()=>container.querySelector<HTMLButtonElement>(".telepathic-history-toggle")!.click());expect(container.querySelector(".telepathic-round-picker button[aria-pressed=true]")?.textContent).toBe(selected);
   const run=[...container.querySelectorAll<HTMLButtonElement>("button")].find(b=>(b.textContent?.includes("Run / continue") || b.textContent?.trim()==="Resume"))!;
   await act(async()=>{run.click();await Promise.resolve();});expect(signal?.aborted).toBe(false);
   const stop=[...container.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="Stop")!;expect(stop).toBeTruthy();await act(async()=>stop.click());expect(signal?.aborted).toBe(true);expect(mock.run).toHaveBeenCalledTimes(1);expect(container.textContent).not.toContain("Uncertain provider calls");

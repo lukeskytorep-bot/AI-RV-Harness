@@ -44,14 +44,14 @@ for (const pl of [false, true]) for (const mode of ["ai_ai_training", "conversat
     const missing = pl ? "brak danych" : "unavailable";
     expect(host.querySelector(".session-run-metrics > span:nth-child(2) strong")?.textContent).toBe(missing);
     expect(host.querySelector(".session-run-metrics > span:nth-child(3) strong")?.textContent).toBe(missing);
-    const roundSelector = mode === "ai_ai_training" ? ".telepathic-round-tabs button.active" : ".telepathic-schedule button.active";
+    const roundSelector = ".telepathic-round-picker button[aria-pressed=true]";
     const viewed = host.querySelector(roundSelector)?.textContent;
     const toggle = history.querySelector<HTMLButtonElement>(".training-history-toggle")!;
     await act(async () => toggle.click()); expect(history.querySelector("aside")?.hidden).toBe(true);
     await act(async () => toggle.click()); expect(host.querySelector(roundSelector)?.textContent).toBe(viewed);
     expect(history.querySelector(".telepathic-history-archived")).toBeNull();
     const summary=vi.spyOn(repository,"listTelepathicSeriesSummaries");
-    await act(async()=>history.querySelector<HTMLButtonElement>(`button[aria-label="${pl?"Archiwizuj":"Archive"} ${mode==="ai_ai_training"?(pl?"trening":"training"):(pl?"wymianę":"exchange")}"]`)!.click());
+    await act(async()=>history.querySelector<HTMLButtonElement>(`button[aria-label="${pl?"Archiwizuj":"Archive"} ${pl?"wymianę":"exchange"}"]`)!.click());
     expect(history.querySelectorAll("article")).toHaveLength(0);expect(summary).toHaveBeenCalledTimes(1);
     expect(host.querySelector(".telepathic-runtime-metrics")).toBeNull();
     expect((await repository.getTelepathicSeries("active"))?.providerCalls).toEqual(active.providerCalls);
@@ -81,7 +81,7 @@ for(const mode of ["ai_ai_training","conversation_exchange"] as const)for(const 
  try{
   if(held)await new Promise(r=>setTimeout(r,0));
   const card=host.querySelectorAll(".telepathic-history article")[1];
-  await act(async()=>card.querySelector<HTMLButtonElement>(`button[aria-label="Archive ${mode==="ai_ai_training"?"training":"exchange"}"]`)!.click());
+  await act(async()=>card.querySelector<HTMLButtonElement>(`button[aria-label="Archive ${"exchange"}"]`)!.click());
   expect(host.querySelector(".telepathic-runtime-metrics")).not.toBeNull();expect(host.textContent).toContain("newest");
   expect(host.querySelectorAll(".telepathic-history article")).toHaveLength(operation==="other"||operation==="read-failure"?1:2);
   expect((await repository.getTelepathicSeries("newest"))!.archivedAt).toBeUndefined();

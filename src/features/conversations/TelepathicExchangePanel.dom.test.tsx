@@ -37,14 +37,14 @@ describe("mounted Conversation audit regressions",()=>{
   let signal:AbortSignal|undefined;
   mock.advance.mockImplementation((deps:{signal:AbortSignal})=>{signal=deps.signal;return new Promise((_resolve,reject)=>signal!.addEventListener("abort",()=>reject(new DOMException("Stopped","AbortError")),{once:true}));});
   await render();
-  await act(async()=>container.querySelector<HTMLButtonElement>(".telepathic-schedule button")!.click());
-  const selected=container.querySelector(".telepathic-schedule button.active")?.textContent;
+  await act(async()=>container.querySelector<HTMLButtonElement>(".telepathic-round-picker button")!.click());
+  const selected=container.querySelector(".telepathic-round-picker button[aria-pressed=true]")?.textContent;
   await act(async()=>[...container.querySelectorAll<HTMLButtonElement>("button")].find(b=>(b.textContent?.includes("Continue / Resume") || b.textContent?.trim()==="Resume"))!.click());
   state.transcript=[{id:"checkpoint",seriesId:"mounted",roundId:state.rounds[0].assignment.roundId,sequence:1,stage:"reflection",kind:"reflection",authorId:"a",recipientIds:[],text:"FIRST_DURABLE_RESULT",createdAt:"t"}];
   state.providerCalls=[{id:"call",seriesId:"mounted",roundId:"r",participantId:"a",callStage:"receiver_first",technicalAttempt:1,status:"succeeded",scopeKey:"k",requestSha256:"h",usage:{totalTokens:42,costUsd:0.01},createdAt:"t",updatedAt:"t"}];
   publishTelepathicCheckpoint("mounted", "w");
   await act(async()=>vi.advanceTimersByTimeAsync(25));
-  expect(container.textContent).toContain("FIRST_DURABLE_RESULT");expect(container.querySelector(".session-run-metrics > span:nth-child(2) strong")?.textContent).toBe("42");expect(mock.advance).toHaveBeenCalledTimes(1);expect(signal?.aborted).toBe(false);expect(container.querySelector(".telepathic-schedule button.active")?.textContent).toBe(selected);
+  expect(container.textContent).toContain("FIRST_DURABLE_RESULT");expect(container.querySelector(".session-run-metrics > span:nth-child(2) strong")?.textContent).toBe("42");expect(mock.advance).toHaveBeenCalledTimes(1);expect(signal?.aborted).toBe(false);expect(container.querySelector(".telepathic-round-picker button[aria-pressed=true]")?.textContent).toBe(selected);
   await act(async()=>[...container.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="Stop")!.click());expect(signal?.aborted).toBe(true);
  });
  it("retains legacy answers/reflections after reveal and hides other blinds before reveal",async()=>{
@@ -65,13 +65,13 @@ describe("mounted Conversation audit regressions",()=>{
   vi.mocked(repository.listTelepathicSeries).mockResolvedValue([]);
   await render("other-workspace");
   state.finalReflections.a="LATE_PRIVATE_OLD_VIEW";await act(async()=>release(state));
-  expect(container.textContent).not.toContain("LATE_PRIVATE_OLD_VIEW");expect(container.querySelector(".telepathic-run-head")).toBeNull();
+  expect(container.textContent).not.toContain("LATE_PRIVATE_OLD_VIEW");expect(container.querySelector(".telepathic-hero [role=status]")).toBeNull();
  });
  it("keeps archived series outside current history and does not load an active detail",async()=>{
   const {state,repository,render}=fixture();state.archivedAt="t";state.archiveRevision=1;state.status="blocked";
   await render();expect(container.querySelector('.telepathic-history input[type="checkbox"]')).toBeNull();
   expect(container.querySelector('button[aria-label="Open exchange"]')).toBeNull();
-  expect(container.querySelector(".telepathic-run-head")).toBeNull();expect(container.querySelector(".telepathic-action-box")).toBeNull();
+  expect(container.querySelector(".telepathic-hero [role=status]")).toBeNull();expect(container.querySelector(".telepathic-action-box")).toBeNull();
   expect(repository.getTelepathicSeries).not.toHaveBeenCalled();
  });
 

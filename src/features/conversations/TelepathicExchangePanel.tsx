@@ -15,7 +15,8 @@ import { TelepathicSetupStep } from "../../components/TelepathicSetupStep";
 import { useTelepathicSetupConfirmation } from "../../components/useTelepathicSetupConfirmation";
 import { telepathicStageLabel } from "../../telepathicExchange/stageLabels";
 import { TelepathicHistory } from "../../components/TelepathicHistory";
-import { TelepathicTranscript } from "../../components/TelepathicTranscript";
+import { TelepathicFinalReflections, TelepathicRound } from "./TelepathicRound";
+import { TelepathicHeading, TelepathicPlan, TelepathicRules, TelepathicSeriesSummary, TelepathicWorkspace, topicLabel } from "./TelepathicWorkspace";
 import { TelepathicMetrics } from "../../components/TelepathicMetrics";
 import { HumanLeadGuidanceForm } from "../../components/HumanLeadGuidanceForm";
 import { legacyEvents } from "../../telepathicExchange/transcript";
@@ -24,7 +25,7 @@ import { saveTelepathicDocument } from "../../exports/telepathy";
 import { LEAD_INSTRUCTION_VERSION } from "../../telepathicExchange/leadGuidance";
 import { freezeTelepathicTrainingLearning } from "../../telepathicExchange/trainingLearning";
 import { saveHumanTelepathicSharing, saveHumanLeadGuidance, saveHumanGuidanceResponse } from "../../telepathicExchange/engine";
-import { Check, CircleStop, Eye, LockKeyhole, Play, RadioTower, RefreshCw, Users } from "lucide-react";
+import { Check, CircleStop, LockKeyhole, Play, RadioTower, RefreshCw, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { listEligibleViewerIdentities, preferredViewerIdentityId, viewerIdentityLabel, type EligibleViewerIdentity } from "../../aiCenter/viewerIdentitySelection";
@@ -82,19 +83,7 @@ interface TelepathicExchangePanelProps {
 
 type RouteSelections = Record<string, { workspaceId: string; identityId: string }>;
 
-const TOPICS: TelepathicTopic[] = ["location", "structure_or_object", "human_or_machine_activity", "event", "person", "any"];
 
-function topicLabel(topic: TelepathicTopic, pl: boolean): string {
-  const labels: Record<TelepathicTopic, [string, string]> = {
-    location: ["Lokalizacja", "Location"],
-    structure_or_object: ["Struktura / obiekt", "Structure / object"],
-    human_or_machine_activity: ["Aktywność człowieka / maszyny", "Human / machine activity"],
-    event: ["Zdarzenie", "Event"],
-    person: ["Człowiek", "Person"],
-    any: ["Dowolny", "Any"],
-  };
-  return labels[topic][pl ? 0 : 1];
-}
 
 function humanParticipantId(seriesId: string): string {
   return `${seriesId}:human`;
@@ -180,7 +169,7 @@ export function TelepathicExchangePanel({ copy, settings, profile, workspace, re
       if (!cancelled && epoch === detailGeneration.current) {
         if (recentView && recentView.config.seriesWorkspaceId !== workspace.id) throw new Error("Exchange not found in this Workspace.");
         setActiveSeries(recentView);
-        setViewRoundId(recentView?.rounds[Math.min(recentView.currentRoundIndex, Math.max(0, recentView.rounds.length - 1))]?.assignment.roundId ?? null);
+        setViewRoundId(null);
       }
     })().catch((cause) => { if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause)); });
     return () => { cancelled = true; };
@@ -308,7 +297,6 @@ export function TelepathicExchangePanel({ copy, settings, profile, workspace, re
       if(applyResult)setActiveSeries(next);
       await history.reset();
       if (epoch !== executionEpoch.current) return false;
-      if(applyResult){const nextVisible = next.rounds[Math.min(next.currentRoundIndex, Math.max(0, next.rounds.length - 1))];setViewRoundId(nextVisible?.assignment.roundId ?? null);}
       return true;
     } catch (cause) {
       if (epoch !== executionEpoch.current) return false;
@@ -320,8 +308,6 @@ export function TelepathicExchangePanel({ copy, settings, profile, workspace, re
           if (persisted && epoch === executionEpoch.current) {
             setActiveSeries(persisted);
             await history.reset();
-            const persistedVisible = persisted.rounds[Math.min(persisted.currentRoundIndex, Math.max(0, persisted.rounds.length - 1))];
-            setViewRoundId(persistedVisible?.assignment.roundId ?? null);
           }
         } catch {
           // Keep the original operation error visible. Manual Refresh remains available.
@@ -374,7 +360,7 @@ export function TelepathicExchangePanel({ copy, settings, profile, workspace, re
       const initial = createTelepathicSeriesState(frozen);
       await repository.saveTelepathicSeries(initial);
       setActiveSeries(buildTelepathicConversationView(initial));
-      setViewRoundId(initial.rounds[0]?.assignment.roundId ?? null);
+      setViewRoundId(null);
       return advanceTelepathicConversationSeries(engineDeps(), seriesId);
     }, seriesId);
   };
@@ -402,8 +388,6 @@ export function TelepathicExchangePanel({ copy, settings, profile, workspace, re
   const recoveryDecision = blockTelepathicRecoveryForCheckpoint(activeSeries?.recoveryDecision ?? { canResume: !unresolvedCalls.length, needsManualResolution: Boolean(unresolvedCalls.length), automatic: false }, checkpointFailure);
   const resumeSeries = () => { if (!activeSeries || busy || unavailable || !recoveryDecision.canResume) return; const id = activeSeries.config.seriesId; void execute(async () => { if (activeSeries.status === "blocked") await resumeBlockedTelepathicSeries(engineDeps(), id); return activeSeries.currentRoundIndex >= activeSeries.rounds.length ? runTelepathicFinalReflections(engineDeps(), id) : advanceTelepathicConversationSeries(engineDeps(), id); }); };
   const endSeries = () => { if (!activeSeries || busy || unavailable) return; void execute(() => endTelepathicSeries(engineDeps(), activeSeries.config.seriesId)); };
-
-  const unresolvedFinalReflectionCalls = unresolvedCalls.filter((call) => call.callStage === "series_reflection" || call.roundId === "series-complete");
 
   const saveTarget = async () => {
     if (!activeSeries || !targetText.trim()) return;
@@ -440,8 +424,7 @@ export function TelepathicExchangePanel({ copy, settings, profile, workspace, re
       if (epoch !== detailGeneration.current) return;
       if (!series || series.config.seriesWorkspaceId !== workspace.id) throw new Error("Exchange not found in this Workspace.");
       setCheckpointFailure(false); setActiveSeries(series);
-      const visible = series.rounds[Math.min(series.currentRoundIndex, Math.max(0, series.rounds.length - 1))];
-      setViewRoundId(visible?.assignment.roundId ?? null); setError(null);
+      setViewRoundId(null); setError(null);
     } catch (cause) { if (epoch === detailGeneration.current) setError(cause instanceof Error ? cause.message : String(cause)); }
   };
   const retryHistory = async () => {
@@ -458,29 +441,14 @@ export function TelepathicExchangePanel({ copy, settings, profile, workspace, re
 
   if (!repository || !profile) return <div className="panel telepathic-exchange-panel"><p>{pl ? "Repozytorium lub Profil nie jest gotowy." : "Repository or Profile is not ready."}</p></div>;
 
-  const historyPanel = <TelepathicHistory sessionKind="exchange" pl={pl} busy={busy} items={history.items.map(item=>({id:item.seriesId,name:`${pl?"Wymiana":"Exchange"} · ${item.roundCount}`,status:telepathicStatusLabel(item.status,pl),updatedAt:item.updatedAt,archivedAt:item.archivedAt}))}
+  const historyPanel = <TelepathicHistory sessionKind="exchange" pl={pl} busy={busy} activeId={activeSeries?.config.seriesId} scope={workspace.name} items={history.items.map(item=>({id:item.seriesId,name:item.participantNames.join(" · "),kind:pl ? "Człowiek + AI" : "Human + AI", roundCount:item.roundCount,status:telepathicStatusLabel(item.status,pl),updatedAt:item.updatedAt,archivedAt:item.archivedAt}))}
     loading={history.loading} error={history.error} hasMore={Boolean(history.nextCursor)} onLoadMore={()=>void history.loadMore()} onRetry={()=>void retryHistory()}
     onOpen={id=>{if(!busy)void openSeries(id);}}
     onSave={id=>void execute(async()=>{const state=await repository.getTelepathicSeries(id);if(!state)throw new Error("Series not found.");await saveTelepathicDocument(state);return state;})}
     onArchive={(id,archived)=>void execute(()=>setTelepathicArchived(repository,id,archived),id,false).then(success=>{if(success){history.remove(id);if(currentView.current.activeId===id){detailGeneration.current++;setActiveSeries(null);setViewRoundId(null);}}})}/>;
 
-  if (!activeSeries) return <div className="telepathic-with-history"><div className="telepathic-exchange-stack">
-    {history.items.length > 0 && <section className="panel telepathic-exchange-panel">
-      <div className="telepathic-section-heading"><div><RefreshCw size={18} /><span><strong>{pl ? "Zapisane wymiany" : "Saved exchanges"}</strong><small>{pl ? "Otwórz dowolną wcześniejszą serię, także wstrzymaną lub zablokowaną." : "Open any earlier series, including paused or blocked exchanges."}</small></span></div></div>
-
-    </section>}
-    <section className="panel telepathic-exchange-panel">
-      <div className="telepathic-section-heading"><div><RadioTower size={18} /><span><strong>{pl ? "Wymiana telepatyczna" : "Telepathic exchange"}</strong><small>{pl ? "Skonfiguruj uczestników i harmonogram przed startem." : "Configure participants and the schedule before starting."}</small></span></div></div>
-      <fieldset className="telepathic-setup-fields" disabled={busy || unavailable}><div className="telepathic-config-grid">
-        <label><span>{pl ? "Liczba rund" : "Rounds"}</span><input type="number" min={1} max={20} value={roundCount} onChange={(event) => setRoundCount(Math.max(1, Math.min(20, Number(event.target.value) || 1)))} /></label>
-        <label><span>{pl ? "Temat" : "Topic"}</span><select value={topic} onChange={(event) => setTopic(event.target.value as TelepathicTopic)}>{TOPICS.map((item) => <option key={item} value={item}>{topicLabel(item, pl)}</option>)}</select></label>
-
-        <TelepathicRecoveryPolicy pl={pl} automatic={automaticRecovery} disabled={busy || unavailable} onChange={setAutomaticRecovery}/>
-        <label className="telepathic-check"><input type="checkbox" checked={discloseTopic} onChange={(event) => setDiscloseTopic(event.target.checked)} /><span>{pl ? "Pokaż temat odbiorcom" : "Disclose topic to receivers"}</span></label>
-      </div></fieldset>
-
-    </section>
-
+  if (!activeSeries) return <TelepathicWorkspace heading={<TelepathicHeading pl={pl} />} history={historyPanel}
+    sidebar={<TelepathicPlan pl={pl} schedule={schedule} workspaceName={workspace.name} />}>
     <TelepathicSetupStep step={1} pl={pl} valid={participantsValid} confirmed={setup.participantsConfirmed} busy={busy} onConfirm={() => { setFixedAiProfileId(""); setup.confirmParticipants(); }} onEdit={editParticipants}>
       <div className="telepathic-section-heading"><div><Users size={18} /><span><strong>{pl ? "Uczestnicy AI" : "AI participants"}</strong><small>{pl ? "Każdy AI używa własnego Profilu, Workspace i trasy Viewera." : "Each AI uses its own Profile, Workspace, and Viewer route."}</small></span></div></div>
       <p>{pl ? "Uczestniczysz jako człowiek" : "You participate as a human"}: {profile ? humanIsBeDisplayName(profile) : "—"}</p>
@@ -500,65 +468,196 @@ export function TelepathicExchangePanel({ copy, settings, profile, workspace, re
       {senderKind === "fixed_ai" && <label><span>{pl ? "Stały AI nadawca" : "Fixed AI sender"}</span><select value={fixedAiProfileId} onChange={(event) => setFixedAiProfileId(event.target.value)}><option value="">{pl ? "Wybierz Profil" : "Select Profile"}</option>{selectedAiParticipants.map(({ profile: item }) => <option key={item.id} value={item.id}>{aiIsBeDisplayName(item)}</option>)}</select></label>}
     </TelepathicSetupStep>
 
-    {schedule.length > 0 && <section className="panel telepathic-exchange-panel"><div className="telepathic-section-heading"><div><Eye size={18} /><span><strong>{pl ? "Harmonogram przed startem" : "Schedule before start"}</strong><small>{pl ? "Plan zostanie zamrożony razem z serią." : "The plan will be frozen with the series."}</small></span></div></div><div className="telepathic-schedule">{schedule.map((item) => <span key={item.roundId}><strong>{pl ? "Runda" : "Round"} {item.roundNumber}</strong> → {item.sender}</span>)}</div></section>}
-    {error && <div className="provider-error">{leadDecisionErrorMessage(error,pl)}</div>}
-    <button className="primary-button telepathic-start" disabled={!setupComplete || busy || unavailable} onClick={() => void startSeries()}><Play size={15} />{pl ? "Rozpocznij wymianę" : "Start exchange"}</button>
-  </div>{historyPanel}</div>;
+    <TelepathicRules pl={pl} disabled={busy || unavailable} roundCount={roundCount} maxRounds={20} topic={topic}
+      discloseTopic={discloseTopic} automatic={automaticRecovery} onRounds={setRoundCount} onTopic={setTopic}
+      onDisclose={setDiscloseTopic} onRecovery={setAutomaticRecovery}>
+      {!setupComplete && <small>{!participantsValid
+        ? (pl ? "Wybierz uczestnika AI z dostępną trasą Viewera." : "Choose an AI participant with an available Viewer route.")
+        : !setup.participantsConfirmed ? (pl ? "Zatwierdź uczestników." : "Confirm participants.")
+        : (pl ? "Wybierz i zatwierdź prowadzącego." : "Choose and confirm the lead.")}</small>}
+      {error && <div className="provider-error">{leadDecisionErrorMessage(error, pl)}</div>}
+      <button className="primary-button telepathic-start" disabled={!setupComplete || busy || unavailable} onClick={() => void startSeries()}>
+        <Play size={15} />{pl ? "Rozpocznij wymianę" : "Start exchange"}
+      </button>
+    </TelepathicRules>
+  </TelepathicWorkspace>;
 
   const fallbackVisibleRound = activeSeries.rounds[Math.min(activeSeries.currentRoundIndex, Math.max(0, activeSeries.rounds.length - 1))] ?? null;
   const visibleRound = activeSeries.rounds.find((round) => round.assignment.roundId === viewRoundId) ?? fallbackVisibleRound;
-  const revealed = Boolean(visibleRound?.revealedAt);
   const participantName = (id: string) => activeSeries.config.participants.find((item) => item.id === id)?.displayName ?? id;
-  const roundResults = revealed && visibleRound ? activeSeries.config.participants.map((item) => {
-    const isSender = visibleRound.assignment.senderParticipantId === item.id;
-    const blind = visibleRound.blindByParticipant[item.id];
-    const review = visibleRound.reflectionsByParticipant[item.id];
-    return <article key={item.id}>
-      <div className="telepathic-result-head"><strong>{item.displayName}</strong><small>{isSender ? (pl ? "nadawca" : "sender") : (pl ? "odbiorca" : "receiver")}</small></div>
-      {!isSender && <p><b>{pl ? "Pierwszy opis" : "First blind"}:</b> {blind?.first || "NO_SUBMISSION"}</p>}
-      {!isSender && blind?.second && <p><b>{pl ? "Drugie spojrzenie" : "Second look"}:</b> {blind.second}</p>}
-      {review?.reflection !== undefined && <p><b>{pl ? "Refleksja" : "Reflection"}:</b> {review.reflection || "—"}</p>}
-      {item.kind === "ai" && review?.shareOthersConsent && <p><b>{pl ? "Cudze odpowiedzi" : "Others’ answers"}:</b> {review.shareOthersConsent === "yes" ? (pl ? "TAK" : "YES") : (pl ? "NIE" : "NO")}</p>}
-      {item.kind === "ai" && review?.sharedAnswersComment !== undefined && <p><b>{pl ? "Komentarz po poznaniu odpowiedzi" : "Comment after reading others"}:</b> {review.sharedAnswersComment || "—"}</p>}
-    </article>;
-  }) : null;
-
-  return <div className="telepathic-with-history"><div className="telepathic-exchange-stack">
-    {!activeSeries.archivedAt && activeSeries.status !== "cancelled" && <TelepathicRecoveryPolicy pl={pl} automatic={activeSeries.config.recoveryPolicy?.mode === "automatic"} disabled={busy || unavailable || checkpointFailure} onChange={value => void execute(() => setTelepathicRecoveryPolicy(engineDeps(), activeSeries.config.seriesId, value))}/>}
-    {activeSeries.metrics&&<TelepathicMetrics pl={pl} metrics={activeSeries.metrics} actions={<TelepathicSeriesActions pl={pl} busy={busy} stopping={stopping} unavailable={unavailable} recovery={showRecoveryActions} uncertain={unresolvedCalls.length > 0} resumeBlocked={!recoveryDecision.canResume} resumeReason={telepathicRecoveryMessage(recoveryDecision, pl)} canRetry={Boolean(activeSeries.manualRetryCallId) && !checkpointFailure} onRetry={() => void execute(async () => { await authorizeTelepathicStepRetry(engineDeps(), activeSeries.config.seriesId, activeSeries.manualRetryCallId!); return advanceTelepathicConversationSeries(engineDeps(), activeSeries.config.seriesId); })} onStop={stopSeries} onResume={resumeSeries} onEnd={endSeries}/>}/>}
-    {(presentation === "waiting" || presentation === "working" || presentation === "other" || presentation === "checking") && <div role="status" className="telepathic-action-row"><span>{presentation === "waiting" ? (pl ? "Oczekiwanie na odpowiedź" : "Waiting for response") : presentation === "other" ? (pl ? "Praca trwa w innym oknie" : "Work is running in another window") : presentation === "checking" ? (pl ? "Sprawdzanie stanu wykonania" : "Checking execution state") : (pl ? "Praca trwa…" : "Work is running…")}</span></div>}
-    <section className="panel telepathic-exchange-panel">
-      <div className="telepathic-run-head"><div><RadioTower size={18} /><span><strong>{pl ? "Wymiana telepatyczna" : "Telepathic exchange"}</strong><small>{telepathicStatusLabel(activeSeries.status, pl)} · {pl ? "runda" : "round"} {Math.min(activeSeries.currentRoundIndex + 1, activeSeries.rounds.length)}/{activeSeries.rounds.length}</small></span></div><div className="telepathic-run-actions"><button className="secondary-button" disabled={busy} onClick={() => void refreshSeries()}><RefreshCw size={14} />{pl ? "Odśwież" : "Refresh"}</button><button className="secondary-button" disabled={busy || unavailable} onClick={() => { detailGeneration.current++; setActiveSeries(null); setViewRoundId(null); setError(null); }}>{pl ? "Nowa wymiana" : "New exchange"}</button></div></div>
-      <div className="telepathic-schedule compact">{activeSeries.plan.rounds.map((item) => { const round = activeSeries.rounds[item.roundNumber - 1]; const selectable = Boolean(round && (round.revealedAt || item.roundNumber <= activeSeries.currentRoundIndex + 1)); return <button type="button" key={item.roundId} disabled={busy || unavailable || !selectable} className={item.roundId === visibleRound?.assignment.roundId ? "active" : ""} onClick={() => setViewRoundId(item.roundId)}><strong>{item.roundNumber}</strong> → {participantName(item.senderParticipantId)}</button>; })}</div>
-    </section>
-
-    {visibleRound && <section className="panel telepathic-exchange-panel">
-      <div className="telepathic-round-title"><strong>{pl ? "Runda" : "Round"} {visibleRound.assignment.roundNumber}</strong><span>{pl ? "Prowadzący" : "Lead"}: {participantName(visibleRound.assignment.senderParticipantId)}</span><small>{visibleRound.status}</small></div>
-      {!revealed && <div className="telepathic-status-grid">{visibleRound.assignment.receiverParticipantIds.map((id) => { const blind = visibleRound.blindByParticipant[id]; return <div key={id}><strong>{participantName(id)}</strong><small>{blind?.status ?? "waiting"}</small></div>; })}</div>}
-      {revealed && visibleRound.target && <div className="telepathic-reveal"><div><LockKeyhole size={17} /><strong>Reveal</strong></div><p>{visibleRound.target.content}</p>{visibleRound.target.assets.map((asset) => <small key={asset.artifactId}>▣ {asset.originalFileName}{asset.shortDescription ? ` · ${asset.shortDescription}` : ""}</small>)}</div>}
-      <TelepathicTranscript callPresentation={callPresentation} seriesId={activeSeries.config.seriesId} roundId={visibleRound.assignment.roundId} leadId={visibleRound.assignment.senderParticipantId} participants={activeSeries.config.participants} events={activeSeries.transcript ?? legacyEvents(activeSeries)} pl={pl} legacy={activeSeries.legacyTranscript}/>
+  const hasHumanAction = step.kind !== "none" && Boolean(currentRound);
+  const showingHumanAction = hasHumanAction && currentRound?.assignment.roundId === visibleRound?.assignment.roundId;
+  const humanInputDisabled = busy || unavailable;
+  const humanAction = showingHumanAction ? <>
+    {step.kind === "prepare_target" && <section className="telepathic-action-box telepathic-human-task">
+      <h3>{pl ? "Przygotuj i zamroź cel" : "Prepare and lock the target"}</h3>
+      <p>{pl ? "Kategoria" : "Category"} · {topicLabel(activeSeries.config.topic ?? "any", pl)}</p>
+      <p>{pl ? "Opisz własny cel z tej kategorii. Zapisz go i zamroź, a potem osobno potwierdź przekaz."
+        : "Describe your own target in this category. Save and lock it, then confirm transmission separately."}</p>
+      <textarea rows={6} disabled={humanInputDisabled} value={targetText} onChange={event => setTargetText(event.target.value)}
+        aria-label={pl ? "Opis celu" : "Target description"} />
+      <div className="telepathic-image-row">
+        <label className="secondary-button">{pl ? "Dodaj obraz" : "Add image"}
+          <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" disabled={humanInputDisabled || !isTauriRuntime()}
+            onChange={event => setTargetImage(event.target.files?.[0] ?? null)} />
+        </label>
+        {targetImage && <span>▣ {targetImage.name}</span>}
+      </div>
+      {targetImage && <label>
+        <span>{pl ? "Krótki opis obrazu" : "Short image description"}</span>
+        <input value={targetImageDescription} disabled={humanInputDisabled}
+          onChange={event => setTargetImageDescription(event.target.value)} />
+      </label>}
+      <small>{pl ? "Dołącz krótki opis tekstowy dla modeli, które nie odczytują obrazów."
+        : "Include a short text description for models that cannot read images."}</small>
+      <button className="primary-button" disabled={humanInputDisabled || !targetText.trim() || Boolean(targetImage && !targetImageDescription.trim())}
+        onClick={() => void saveTarget()}>
+        <LockKeyhole size={14} />{pl ? "Zapisz i zamroź cel" : "Save and lock target"}
+      </button>
     </section>}
 
-    {step.kind === "prepare_target" && <section className="panel telepathic-action-box"><h3>{pl ? "Przygotuj i zamroź cel" : "Prepare and lock the target"}</h3><p>{pl?"Kategoria":"Category"}: {topicLabel(activeSeries.config.topic ?? "any",pl)}</p><p>{pl ? "Wybierz i opisz własny cel w tej kategorii. Odbiorcy nie zobaczą celu. Najpierw zapisz go i zamroź, a następnie osobno potwierdź przekaz." : "Choose and describe your own target in this category. Receivers will not see it. Save and lock it first, then confirm transmission separately."}</p><textarea rows={6} value={targetText} onChange={(event) => setTargetText(event.target.value)} placeholder={pl ? "Wpisz i opisz cel" : "Enter and describe the target"} /><div className="telepathic-image-row"><label className="secondary-button">{pl ? "Dodaj obraz" : "Add image"}<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" disabled={!isTauriRuntime()} onChange={(event) => setTargetImage(event.target.files?.[0] ?? null)} /></label>{targetImage && <span>▣ {targetImage.name}</span>}</div>{targetImage && <input value={targetImageDescription} onChange={(event) => setTargetImageDescription(event.target.value)} placeholder={pl ? "Krótki opis obrazu dla modeli bez vision" : "Short image description for models without vision"} />}<small>{pl ? "Nie każdy model odczytuje obrazy. Dołącz przynajmniej krótki opis tekstowy." : "Not every model can read images. Please include at least a short text description."}</small><button className="primary-button" disabled={busy || unavailable || !targetText.trim() || Boolean(targetImage && !targetImageDescription.trim())} onClick={() => void saveTarget()}><LockKeyhole size={14} />{pl ? "Zapisz i zamroź cel" : "Save and lock target"}</button></section>}
+    {step.kind === "confirm_transmission" && <section className="telepathic-action-box telepathic-human-task">
+      <h3>{pl ? "Cel został zamrożony" : "Target locked"}</h3>
+      {humanIsSender && currentRound?.target && <p>{currentRound.target.content}</p>}
+      <button className="primary-button" disabled={humanInputDisabled}
+        onClick={() => void afterHumanAction(() => confirmHumanTelepathicTransmission(engineDeps(), activeSeries.config.seriesId), true)}>
+        <RadioTower size={14} />{pl ? "Przekaz gotowy" : "Transmission ready"}
+      </button>
+    </section>}
 
-    {step.kind === "confirm_transmission" && <section className="panel telepathic-action-box"><h3>{pl ? "Cel został zamrożony" : "Target locked"}</h3>{humanIsSender && currentRound?.target && <p>{currentRound.target.content}</p>}<button className="primary-button" disabled={busy || unavailable} onClick={() => void afterHumanAction(() => confirmHumanTelepathicTransmission(engineDeps(), activeSeries.config.seriesId), true)}><RadioTower size={14} />{pl ? "Przekaz gotowy" : "Transmission ready"}</button></section>}
+    {step.kind === "blind_first" && <section className="telepathic-action-box telepathic-human-task">
+      <h3>{pl ? "Pierwsze wrażenia" : "First impressions"}</h3>
+      <p>{pl ? "Opisz prostymi słowami pierwsze wrażenia. Możesz wrócić do tej rundy później albo anulować ją bez Revealu."
+        : "Describe your first impressions in simple words. You can return to this round later or cancel it without Reveal."}</p>
+      <textarea rows={6} aria-label={pl ? "Twoje pierwsze wrażenia" : "Your first impressions"} disabled={humanInputDisabled}
+        value={firstBlind} onChange={event => setFirstBlind(event.target.value)} />
+      <div className="telepathic-action-row">
+        <button className="secondary-button danger-action" disabled={humanInputDisabled}
+          onClick={() => void afterHumanAction(() => cancelCurrentTelepathicRoundBeforeReveal(engineDeps(), activeSeries.config.seriesId))}>
+          <CircleStop size={14} />{pl ? "Anuluj rundę bez Revealu" : "Cancel round without Reveal"}
+        </button>
+        <button className="primary-button" disabled={humanInputDisabled || !firstBlind.trim()}
+          onClick={() => void afterHumanAction(() => saveHumanTelepathicFirstBlind(engineDeps(), activeSeries.config.seriesId, firstBlind.trim()), true)}>
+          {pl ? "Zapisz pierwszy opis" : "Save first description"}
+        </button>
+      </div>
+    </section>}
 
-    {step.kind === "blind_first" && <section className="panel telepathic-action-box"><h3>{pl ? "Pierwsze wrażenia" : "First impressions"}</h3><p>{pl ? "Cel został przygotowany i zamrożony. Nie widzisz go jeszcze. Opisz prostymi słowami pierwsze wrażenia. Nie musisz zgadywać ani nazywać celu. Możesz pozostawić rundę w tym stanie i wrócić później albo anulować ją bez Revealu." : "The target has been prepared and locked. You cannot see it yet. Describe your first impressions in simple words. You do not need to guess or name it. You may leave the round here and return later, or cancel it without Reveal."}</p><textarea rows={6} value={firstBlind} onChange={(event) => setFirstBlind(event.target.value)} /><div className="telepathic-action-row"><button className="secondary-button danger-action" disabled={busy || unavailable} onClick={() => void afterHumanAction(() => cancelCurrentTelepathicRoundBeforeReveal(engineDeps(), activeSeries.config.seriesId))}><CircleStop size={14} />{pl ? "Anuluj rundę bez Revealu" : "Cancel round without Reveal"}</button><button className="primary-button" disabled={busy || unavailable || !firstBlind.trim()} onClick={() => void afterHumanAction(() => saveHumanTelepathicFirstBlind(engineDeps(), activeSeries.config.seriesId, firstBlind.trim()), true)}>{pl ? "Zapisz pierwszy opis" : "Save first description"}</button></div></section>}
+    {step.kind === "lead_guidance" && <HumanLeadGuidanceForm draftKey={draftScope ?? undefined}
+      key={JSON.stringify([activeSeries.config.seriesId, currentRound?.assignment.roundId, step.cycle])}
+      cycle={step.cycle} participants={step.activeIds.map(id => ({ id, displayName: participantName(id) }))} pl={pl}
+      disabled={humanInputDisabled || unresolvedCalls.length > 0}
+      onDecision={decision => void afterHumanAction(() => saveHumanLeadGuidance(engineDeps(), activeSeries.config.seriesId, decision), true)} />}
 
-    {step.kind === "lead_guidance" && <HumanLeadGuidanceForm draftKey={draftScope ?? undefined} key={JSON.stringify([activeSeries.config.seriesId,currentRound?.assignment.roundId,step.cycle])} cycle={step.cycle} participants={step.activeIds.map(id=>({id,displayName:participantName(id)}))} pl={pl} disabled={busy||unavailable||unresolvedCalls.length>0} onDecision={decision=>void afterHumanAction(()=>saveHumanLeadGuidance(engineDeps(),activeSeries.config.seriesId,decision),true)}/>}
-    {step.kind === "receiver_guidance" && <section className="panel telepathic-action-box"><h3>{pl?"Pytanie od prowadzącego":"Instruction from lead"} · {step.cycle}/3</h3><p>{step.instruction}</p><textarea value={guidanceText} onChange={e=>setGuidanceText(e.target.value)}/><button type="button" className="primary-button" disabled={busy || unavailable||!guidanceText.trim()} onClick={()=>void afterHumanAction(()=>saveHumanGuidanceResponse(engineDeps(),activeSeries.config.seriesId,guidanceText),true)}>{pl?"Zapisz odpowiedź":"Save response"}</button></section>}
-    {step.kind === "blind_second" && <section className="panel telepathic-action-box"><h3>{pl ? "Drugie spojrzenie" : "Second look"}</h3><p>{pl ? "Dopisz tylko nowe lub wyraźniejsze wrażenia. To nie jest lista do wypełnienia. Możesz zostawić pole puste, jeśli nie masz dalszych wrażeń." : "Add only new or clearer impressions. This is not a checklist. You may leave the field empty if you have no further impressions."}</p><blockquote>{step.first}</blockquote><textarea rows={5} value={secondBlind} onChange={(event) => setSecondBlind(event.target.value)} /><div className="telepathic-action-row"><button className="secondary-button danger-action" disabled={busy || unavailable} onClick={() => void afterHumanAction(() => cancelCurrentTelepathicRoundBeforeReveal(engineDeps(), activeSeries.config.seriesId))}><CircleStop size={14} />{pl ? "Anuluj rundę bez Revealu" : "Cancel round without Reveal"}</button><button className="primary-button" disabled={busy || unavailable} onClick={() => void afterHumanAction(() => sealHumanTelepathicBlind(engineDeps(), activeSeries.config.seriesId, secondBlind), true)}><Check size={14} />{pl ? "Zamknij opis i przejdź dalej" : "Seal blind and continue"}</button></div></section>}
+    {step.kind === "receiver_guidance" && <section className="telepathic-action-box telepathic-human-task">
+      <h3>{pl ? "Pytanie od prowadzącego" : "Instruction from lead"} · {step.cycle}/3</h3>
+      <p>{step.instruction}</p>
+      <textarea aria-label={pl ? "Twoja odpowiedź" : "Your response"} disabled={humanInputDisabled}
+        value={guidanceText} onChange={event => setGuidanceText(event.target.value)} />
+      <button type="button" className="primary-button" disabled={humanInputDisabled || !guidanceText.trim()}
+        onClick={() => void afterHumanAction(() => saveHumanGuidanceResponse(engineDeps(), activeSeries.config.seriesId, guidanceText), true)}>
+        {pl ? "Zapisz odpowiedź" : "Save response"}
+      </button>
+    </section>}
 
-    {step.kind === "reflection" && <section className="panel telepathic-action-box"><h3>{pl ? "Twoja refleksja po Revealu" : "Your post-Reveal reflection"}</h3><p>{step.role === "receiver" ? (pl ? "Porównaj wcześniejsze słowa z celem. Oddziel zgodności potwierdzone od możliwości dotyczących otoczenia. Nie dopisuj nowych percepcji wstecz." : "Compare your earlier words with the target. Keep confirmed agreement separate from possible surroundings. Do not add new perceptions retroactively.") : (pl ? "Możesz krótko opisać, jak wybierałeś i przedstawiałeś cel." : "You may briefly describe how you chose and presented the target.")}</p><textarea rows={6} value={reflection} onChange={(event) => setReflection(event.target.value)} /><button className="primary-button" disabled={busy || unavailable} onClick={() => void afterHumanAction(() => saveHumanTelepathicReflection(engineDeps(), activeSeries.config.seriesId, reflection), true)}>{pl ? "Zapisz refleksję i kontynuuj" : "Save reflection and continue"}</button></section>}
+    {step.kind === "blind_second" && <section className="telepathic-action-box telepathic-human-task">
+      <h3>{pl ? "Drugie spojrzenie" : "Second look"}</h3>
+      <p>{pl ? "Dopisz tylko nowe lub wyraźniejsze wrażenia. Możesz zostawić pole puste."
+        : "Add only new or clearer impressions. You can leave the field empty."}</p>
+      <blockquote>{step.first}</blockquote>
+      <textarea rows={5} aria-label={pl ? "Twoje dalsze wrażenia" : "Your further impressions"} disabled={humanInputDisabled}
+        value={secondBlind} onChange={event => setSecondBlind(event.target.value)} />
+      <div className="telepathic-action-row">
+        <button className="secondary-button danger-action" disabled={humanInputDisabled}
+          onClick={() => void afterHumanAction(() => cancelCurrentTelepathicRoundBeforeReveal(engineDeps(), activeSeries.config.seriesId))}>
+          <CircleStop size={14} />{pl ? "Anuluj rundę bez Revealu" : "Cancel round without Reveal"}
+        </button>
+        <button className="primary-button" disabled={humanInputDisabled}
+          onClick={() => void afterHumanAction(() => sealHumanTelepathicBlind(engineDeps(), activeSeries.config.seriesId, secondBlind), true)}>
+          <Check size={14} />{pl ? "Zamknij opis i przejdź dalej" : "Seal blind and continue"}
+        </button>
+      </div>
+    </section>}
 
-    {step.kind==="sharing_consent"&&<section className="panel telepathic-action-box"><h3>{pl?"Czy chcesz zobaczyć wypowiedzi innych?":"Would you like to see others' statements?"}</h3>{(["yes","no"] as const).map(consent=><button type="button" className="secondary-button" disabled={busy || unavailable} key={consent} onClick={()=>void afterHumanAction(()=>saveHumanTelepathicSharing(engineDeps(),activeSeries.config.seriesId,consent),true)}>{consent==="yes"?(pl?"Tak":"Yes"):(pl?"Nie":"No")}</button>)}</section>}
-    {step.kind==="sharing_comment"&&<section className="panel telepathic-action-box"><h3>{pl?"Komentarz po wymianie":"Comment after sharing"}</h3><p>{step.sharedText}</p><textarea value={guidanceText} onChange={e=>setGuidanceText(e.target.value)}/><button type="button" className="primary-button" disabled={busy || unavailable} onClick={()=>void afterHumanAction(()=>saveHumanTelepathicSharing(engineDeps(),activeSeries.config.seriesId,"yes",guidanceText),true)}>{pl?"Zapisz i kontynuuj":"Save and continue"}</button></section>}
+    {step.kind === "reflection" && <section className="telepathic-action-box telepathic-human-task">
+      <h3>{pl ? "Twoja refleksja po Revealu" : "Your post-Reveal reflection"}</h3>
+      <p>{step.role === "receiver" ? (pl ? "Porównaj zapisane wrażenia z celem. Oddziel potwierdzone zgodności od możliwości. Zachowaj pierwotny zapis."
+        : "Compare your saved impressions with the target. Separate confirmed matches from possibilities. Keep the original record.")
+        : (pl ? "Możesz krótko opisać, jak wybierałeś i przedstawiałeś cel." : "You can briefly describe how you chose and presented the target.")}</p>
+      <textarea rows={6} aria-label={pl ? "Twoja refleksja" : "Your reflection"} disabled={humanInputDisabled}
+        value={reflection} onChange={event => setReflection(event.target.value)} />
+      <button className="primary-button" disabled={humanInputDisabled}
+        onClick={() => void afterHumanAction(() => saveHumanTelepathicReflection(engineDeps(), activeSeries.config.seriesId, reflection), true)}>
+        {pl ? "Zapisz refleksję i kontynuuj" : "Save reflection and continue"}
+      </button>
+    </section>}
+
+    {step.kind === "sharing_consent" && <section className="telepathic-action-box telepathic-human-task">
+      <h3>{pl ? "Czy chcesz zobaczyć wypowiedzi innych?" : "Would you like to see others' statements?"}</h3>
+      <div className="telepathic-action-row">
+        {(["yes", "no"] as const).map(consent => <button type="button" className="secondary-button" disabled={humanInputDisabled} key={consent}
+          onClick={() => void afterHumanAction(() => saveHumanTelepathicSharing(engineDeps(), activeSeries.config.seriesId, consent), true)}>
+          {consent === "yes" ? (pl ? "Tak" : "Yes") : (pl ? "Nie" : "No")}
+        </button>)}
+      </div>
+    </section>}
+
+    {step.kind === "sharing_comment" && <section className="telepathic-action-box telepathic-human-task">
+      <h3>{pl ? "Komentarz po wymianie" : "Comment after sharing"}</h3>
+      <p>{step.sharedText}</p>
+      <textarea aria-label={pl ? "Twój komentarz" : "Your comment"} disabled={humanInputDisabled}
+        value={guidanceText} onChange={event => setGuidanceText(event.target.value)} />
+      <button type="button" className="primary-button" disabled={humanInputDisabled}
+        onClick={() => void afterHumanAction(() => saveHumanTelepathicSharing(engineDeps(), activeSeries.config.seriesId, "yes", guidanceText), true)}>
+        {pl ? "Zapisz i kontynuuj" : "Save and continue"}
+      </button>
+    </section>}
+  </> : undefined;
+
+  const completed = activeSeries.status === "completed" &&
+    (activeSeries.finalization === "completed" || !activeSeries.finalization && activeSeries.config.participants
+      .filter(item => item.kind === "ai").every(item => Object.hasOwn(activeSeries.finalReflections, item.id)));
+  const status = activeSeries.archivedAt ? (pl ? "Zarchiwizowana" : "Archived")
+    : stopping ? (pl ? "Zatrzymywanie…" : "Stopping…")
+    : presentation === "other" ? (pl ? "Praca trwa w innym oknie" : "Work is running in another window")
+    : presentation === "checking" ? (pl ? "Sprawdzanie stanu wykonania" : "Checking execution state")
+    : presentation === "waiting" ? (pl ? "Oczekiwanie na odpowiedź" : "Waiting for response")
+    : busy ? (pl ? "Praca trwa…" : "Work is running…")
+    : hasHumanAction ? (pl ? "Twoja kolej" : "Your turn") : activeSeries.status === "completed" && !completed ? (pl ? "Oczekuje na refleksje końcowe" : "Awaiting final reflections")
+    : telepathicStatusLabel(activeSeries.status, pl);
+  const roundTopic = visibleRound?.topic;
+  const events = activeSeries.transcript ?? [];
+  const heading = <TelepathicHeading pl={pl} status={status} complete={completed}
+    detail={`${activeSeries.config.participants.map(item => item.displayName).join(" · ")} · ${pl ? "runda" : "round"} ${fallbackVisibleRound?.assignment.roundNumber ?? "—"}/${activeSeries.rounds.length}`}
+    actions={<>
+      <button className="secondary-button" disabled={busy} onClick={() => void refreshSeries()}><RefreshCw size={14} />{pl ? "Odśwież" : "Refresh"}</button>
+      <button className="secondary-button" disabled={busy || unavailable} onClick={() => {
+        detailGeneration.current++; setActiveSeries(null); setViewRoundId(null); setError(null);
+      }}>{pl ? "Nowa wymiana" : "New exchange"}</button>
+    </>} />;
+
+  return <TelepathicWorkspace heading={heading} history={historyPanel} sidebar={<TelepathicSeriesSummary pl={pl}
+    workspaceName={workspace.name} completedRounds={activeSeries.rounds.filter(round => round.status === "completed").length}
+    totalRounds={activeSeries.rounds.length} participantCount={activeSeries.config.participants.length} />}>
+    {activeSeries.metrics&&<TelepathicMetrics pl={pl} metrics={activeSeries.metrics} actions={<TelepathicSeriesActions pl={pl} busy={busy} stopping={stopping} unavailable={unavailable} recovery={showRecoveryActions} awaitingHuman={hasHumanAction && unresolvedCalls.length === 0 && !checkpointFailure} uncertain={unresolvedCalls.length > 0} resumeBlocked={!recoveryDecision.canResume} resumeReason={telepathicRecoveryMessage(recoveryDecision, pl)} canRetry={Boolean(activeSeries.manualRetryCallId) && !checkpointFailure} onRetry={() => void execute(async () => { await authorizeTelepathicStepRetry(engineDeps(), activeSeries.config.seriesId, activeSeries.manualRetryCallId!); return advanceTelepathicConversationSeries(engineDeps(), activeSeries.config.seriesId); })} onStop={stopSeries} onResume={resumeSeries} onEnd={endSeries}/>}/>}
+
+    {!activeSeries.archivedAt && activeSeries.status !== "cancelled" && activeSeries.status !== "completed" &&
+      <TelepathicRecoveryPolicy pl={pl} automatic={activeSeries.config.recoveryPolicy?.mode === "automatic"}
+        disabled={busy || unavailable || checkpointFailure} onChange={value => void execute(() => setTelepathicRecoveryPolicy(engineDeps(), activeSeries.config.seriesId, value))} />}
+
+    {visibleRound && <TelepathicRound pl={pl} seriesId={activeSeries.config.seriesId} round={visibleRound}
+      rounds={activeSeries.rounds} activeRoundIndex={activeSeries.currentRoundIndex} participants={activeSeries.config.participants}
+      events={activeSeries.transcript ?? legacyEvents(activeSeries)} legacy={activeSeries.legacyTranscript} locked={busy || unavailable}
+      onRoundChange={id => setViewRoundId(id === fallbackVisibleRound?.assignment.roundId ? null : id)} callPresentation={callPresentation} humanAction={humanAction}
+      topic={roundTopic ? topicLabel(roundTopic, pl) : undefined} />}
+
     {(activeSeries.status !== "completed" || Object.keys(activeSeries.finalReflections).length < activeSeries.config.participants.filter(p=>p.kind==="ai").length) && activeSeries.status !== "blocked" && activeSeries.status !== "cancelled" && !showRecoveryActions && step.kind === "none" && <button className="primary-button telepathic-start" disabled={busy || unavailable||Boolean(activeSeries.archivedAt)||unresolvedCalls.length>0} onClick={() => void execute(() => activeSeries.status==="completed" ? runTelepathicFinalReflections(engineDeps(),activeSeries.config.seriesId) : advanceTelepathicConversationSeries(engineDeps(), activeSeries.config.seriesId))}><Play size={15} />{pl ? "Kontynuuj / Resume" : "Continue / Resume"}</button>}
 
-    {Object.keys(activeSeries.finalReflections).length>0 && <section className="panel telepathic-exchange-panel"><TelepathicTranscript callPresentation={callPresentation} seriesId={activeSeries.config.seriesId} leadId={activeSeries.plan.rounds[0]?.senderParticipantId ?? ""} participants={activeSeries.config.participants} events={activeSeries.transcript ?? []} pl={pl}/></section>}
-
+    {Object.keys(activeSeries.finalReflections).length > 0 && <TelepathicFinalReflections pl={pl}
+      seriesId={activeSeries.config.seriesId} leadId={activeSeries.plan.rounds[0]?.senderParticipantId ?? ""}
+      participants={activeSeries.config.participants} events={events} callPresentation={callPresentation} />}
 
     {presentation === "recovery" && <section className="panel telepathic-action-box telepathic-blocked-resolution"><h3>{pl ? "Seria zatrzymana" : "Series blocked"}</h3>{activeSeries.repetitionStopped && <p>{pl ? "Wykryto zapętlenie odpowiedzi. Nie przyjęto niepełnego wyniku." : "Response repetition detected. The incomplete output was not accepted."}</p>}<p>{leadDecisionErrorMessage(activeSeries.rounds[activeSeries.currentRoundIndex]?.blockedReason ?? (pl ? "Wynik wywołania nie został potwierdzony." : "The provider result was not confirmed."),pl)}</p>{unresolvedCalls.length > 0 && recoveryDecision.needsManualResolution ? <><p>{pl ? "Co najmniej jedno wywołanie providera ma niepewny wynik po wysłaniu. Program nie ponowi go sam. Jeżeli świadomie uznasz tę próbę za nieudaną, możesz pozwolić zwykłemu Resume zdecydować, czy pozostała jeszcze bezpieczna próba." : "At least one provider call has an uncertain result after dispatch. The program will not retry it automatically. If you explicitly treat that attempt as failed, normal Resume can decide whether a safe attempt remains."}</p>{unresolvedCalls.map((call) => <div className="telepathic-uncertain-call" key={call.id}><span><strong>{telepathicStageLabel(call.callStage,pl)}</strong><small>{call.participantId} · attempt {call.technicalAttempt} · {call.status}</small></span><button className="secondary-button" disabled={busy || unavailable} onClick={() => void execute(() => allowRetryForUncertainTelepathicCall(engineDeps(), activeSeries.config.seriesId, call.id))}>{call.technicalAttempt<2?(pl ? "Zezwól na ponowienie" : "Allow retry"):(pl?"Rozstrzygnij wyczerpaną próbę":"Resolve exhausted attempt")}</button></div>)}</> : null}</section>}
     {error && <div className="provider-error">{leadDecisionErrorMessage(error,pl)}</div>}
-  </div>{historyPanel}</div>;
+  </TelepathicWorkspace>;
 }

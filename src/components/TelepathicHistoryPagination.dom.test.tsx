@@ -42,13 +42,13 @@ for (const mode of ["ai_ai_training", "conversation_exchange"] as const) for (co
   expect(f.page.mock.calls[0][0]).toEqual({ mode, ...(mode === "conversation_exchange" ? { seriesWorkspaceId: "w" } : {}), archive: "active", limit: 50 });
   expect(f.page).toHaveBeenCalledTimes(1);
   expect(host.querySelectorAll(".telepathic-history article")).toHaveLength(50); expect(f.detail.mock.calls).toEqual([["s-060"]]);
-  const viewed = host.querySelector(".telepathic-round-tabs button.active, .telepathic-schedule button.active")?.textContent;
+  const viewed = host.querySelector(".telepathic-round-picker button[aria-pressed=true]")?.textContent;
   await click(button(pl ? "Pokaż więcej" : "Load more"));
   expect(f.page.mock.calls[1][0].cursor).toBeTruthy(); expect(host.querySelectorAll(".telepathic-history article")).toHaveLength(61);
   const toggle = host.querySelector<HTMLButtonElement>(".training-history-toggle")!; await click(toggle); await click(toggle);
-  expect(host.querySelector(".telepathic-round-tabs button.active, .telepathic-schedule button.active")?.textContent).toBe(viewed);
+  expect(host.querySelector(".telepathic-round-picker button[aria-pressed=true]")?.textContent).toBe(viewed);
   expect(f.full).not.toHaveBeenCalled(); expect(f.save).not.toHaveBeenCalled(); expect(f.dispatch).not.toHaveBeenCalled();
-  const exportButton = host.querySelector<HTMLButtonElement>(`button[aria-label="${pl ? 'Zapisz' : 'Save'} ${mode === 'ai_ai_training' ? (pl ? 'trening' : 'training') : (pl ? 'wymianę' : 'exchange')}"]`)!;
+  const exportButton = host.querySelector<HTMLButtonElement>(`button[aria-label="${pl ? 'Zapisz' : 'Save'} ${pl ? 'wymianę' : 'exchange'}"]`)!;
   await click(exportButton); expect(exported.save).toHaveBeenCalledTimes(1); expect(f.detail).toHaveBeenCalledTimes(2);
   expect(host.querySelectorAll(".telepathic-history article")).toHaveLength(50); // successful operation resets first page
 });
@@ -83,8 +83,8 @@ it("Conversation ignores late pages and details after workspace change; detail e
 for (const mode of ["ai_ai_training", "conversation_exchange"] as const) it(`${mode} ignores a late detail when the user returns to a new draft`, async () => {
   const f = await fixture(mode); await f.render(); let release!: (value: ReturnType<typeof state>) => void;
   f.detail.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
-  await click(host.querySelector<HTMLButtonElement>(`button[aria-label="Open ${mode === 'ai_ai_training' ? 'training' : 'exchange'}"]`)!);
-  await click(button(mode === "ai_ai_training" ? "New training" : "New exchange"));
+  await click(host.querySelector<HTMLButtonElement>(`button[aria-label="Open exchange"]`)!);
+  await click(button("New exchange"));
   await act(async () => release(state(60, mode)));
   expect(host.querySelector('[data-setup-step="1"]')).not.toBeNull(); expect(f.dispatch).not.toHaveBeenCalled();
 });

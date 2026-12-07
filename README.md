@@ -17,7 +17,7 @@ Use the Wiki links for user guides. Wiki publication is independent of this bran
 - Use Profiles, typed Workspaces, bundled protocols and your own targets. For supported protocols, choose whether models receive the target code in [Sessions and Protocols](docs/wiki/Sessions-and-Protocols.md#target-code-mode).
 - Run classic Training with versioned Field Guides and Viewer Notes. If an optional learning update fails after its bounded attempts, previous learning is retained and Training continues; diagnostics remain available in the learning records.
 - Use Dreaming in AI Center to review up to 10, 20, or 30 eligible sessions for a Viewer in one language, using the full field lexicon or selected sections. V1 can update the Field Guide and Viewer Notes from saved post-Reveal Viewer reviews. V2 also keeps a scoped catalogue of hypotheses, revisits them against evidence and can consolidate supported findings into those documents. Both variants provide a Dry Run and allow saved runs to be reopened and exported as JSON. See the [acceptance and comparison procedure](docs/development/DREAMING_ACCEPTANCE.md).
-- Run AI–AI exchanges with a fixed lead and separate participants.
+- Use Telepathic exchange in Conversations for Human + AI or AI ↔ AI with a fixed lead, round progress and shared history layout.
 - Design frozen Research studies, including sampling comparisons, with blind session assignments and optional independent AI Judges.
 - Inspect and export partial Research judgments, complete missing judgments, or create a separate evaluation panel without rerunning the Viewer sessions or overwriting the original study results.
 - Review token, cost and timing information, archive records, export data and manage backups.

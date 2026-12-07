@@ -160,3 +160,173 @@
 .chat-response-actions .compact-stop-button, .chat-response-actions .compact-response-button { min-height: 32px; padding: 5px 9px; border-radius: 10px; font-size: 11px; flex: 0 0 auto; }
 .chat-response-actions button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .chat-response-actions button:disabled { opacity: .5; cursor: default; }
+
+/* Shared Human + AI and AI ↔ AI workspace. */
+.telepathic-conversation,
+.telepathic-workspace {
+  container-type: inline-size;
+  width: 100%;
+  max-width: 1440px;
+  min-width: 0;
+  margin-inline: auto;
+  display: grid;
+  gap: 14px;
+}
+.telepathic-conversation { padding-inline: clamp(0px, 1.4vw, 28px); }
+.telepathic-workspace-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 286px;
+  align-items: start;
+  gap: 16px;
+}
+.telepathic-workspace-side { display: grid; gap: 12px; min-width: 0; }
+.telepathic-workspace-side .telepathic-history { width: 100%; min-width: 0; }
+.telepathic-workspace .panel,
+.telepathic-conversation .telepathic-help { border-radius: 14px; min-width: 0; }
+.telepathic-conversation .telepathic-help { padding: 12px 16px; }
+.telepathic-help summary,
+.telepathic-workspace summary { cursor: pointer; font-weight: 650; }
+.telepathic-help .module-help-panel { margin-top: 10px; }
+.telepathic-kind-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.telepathic-kind-switch button {
+  display: grid;
+  gap: 4px;
+  min-height: 48px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 10px 14px;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.telepathic-kind-switch [aria-pressed="true"] { border-color: var(--violet); background: var(--violet-soft); }
+.telepathic-kind-switch button small,
+.telepathic-workspace small { color: var(--muted-strong); }
+.telepathic-kind-switch button:disabled { opacity: .65; cursor: default; }
+.telepathic-conversation :is(button, summary, select, input, textarea):focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 3px;
+}
+.telepathic-workspace .telepathic-hero {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  border-inline-start: 4px solid var(--violet);
+  padding: 16px 20px;
+}
+.telepathic-hero h2 { margin: 0; font-size: clamp(21px, 3cqi, 28px); }
+.telepathic-hero p { margin: 4px 0 0; color: var(--muted-strong); }
+.telepathic-status-chip {
+  display: inline-block;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-weight: 650;
+  border-radius: 7px;
+  background: var(--violet-soft);
+}
+.telepathic-workspace :is(h3, p, ul) { margin-block: 0; }
+.telepathic-workspace { overflow-wrap: anywhere; }
+.telepathic-workspace .telepathic-history-card[aria-current="true"] {
+  border-color: var(--violet);
+  background: var(--violet-soft);
+}
+.telepathic-history-scope { color: var(--muted-strong); font-size: 12px; }
+.telepathic-workspace .telepathic-setup-fields { min-width: 0; }
+.telepathic-workspace .telepathic-setup-fields select { width: min(100%, 34rem); }
+.telepathic-workspace .telepathic-profile-list,
+.telepathic-participant-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.telepathic-workspace :is(.telepathic-profile-row, .telepathic-route-grid, .telepathic-config-grid) { min-width: 0; }
+.telepathic-progress {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 0;
+  margin: 0;
+  gap: 8px;
+  list-style: none;
+}
+.telepathic-progress li {
+  border-block-start: 3px solid var(--border-strong);
+  padding-block-start: 8px;
+  display: flex;
+  align-items: start;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted-strong);
+}
+.telepathic-progress li[aria-current="step"] { border-color: var(--violet); color: var(--text); font-weight: 750; }
+.telepathic-progress li[data-done="true"] { border-color: var(--green); }
+.telepathic-progress svg { flex: none; }
+.telepathic-progress .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.telepathic-round-picker { display: flex; flex-wrap: wrap; gap: 6px; }
+.telepathic-round-picker button[aria-pressed="true"] { border-color: var(--violet); background: var(--violet-soft); }
+.telepathic-workspace .telepathic-reveal { border-inline-start: 4px solid var(--green); padding: 14px; }
+.telepathic-visibility-note { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-radius: 9px; background: var(--surface-soft); }
+.telepathic-visibility-note svg { flex: none; }
+.telepathic-participant-card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.telepathic-participant-card > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border-radius: 11px 11px 0 0;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, #288cd6 17%, var(--surface-strong));
+}
+.telepathic-participant-card[data-role="lead"] > header { background: color-mix(in srgb, #d98e2e 20%, var(--surface-strong)); }
+.telepathic-participant-card header h3 { display: block; padding: 0; border: 0; background: none; font-size: 16px; }
+.telepathic-participant-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--surface-strong);
+  font-weight: 750;
+}
+.telepathic-participant-body { display: grid; gap: 8px; min-width: 0; padding: 12px; }
+.telepathic-workspace .telepathic-transcript-message { margin: 0; padding: 9px 11px; border-radius: 8px; background: var(--surface-soft); }
+.telepathic-card-state { font-size: 12px; color: var(--muted-strong); }
+.telepathic-participant-body .telepathic-action-box { min-width: 0; border-inline-start: 3px solid var(--violet); padding: 10px 0 10px 10px; }
+.telepathic-participant-body .telepathic-action-box h3 { padding: 0; border: 0; background: none; font-size: 15px; }
+.telepathic-workspace :is(.markdown-content, .telepathic-raw-fallback) { min-width: 0; }
+.telepathic-workspace :is(pre, .markdown-table-wrapper) { max-width: 100%; overflow-x: auto; }
+.telepathic-workspace img { max-width: 100%; height: auto; }
+.telepathic-chronology ol { list-style: none; padding: 0; margin-bottom: 0; }
+.telepathic-chronology li { display: grid; grid-template-columns: minmax(0, 10rem) minmax(0, 1fr); gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); }
+
+@container (width < 1050px) {
+  .telepathic-workspace-layout { grid-template-columns: minmax(0, 1fr); }
+  .telepathic-workspace-side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (width < 680px) {
+  .telepathic-workspace-side,
+  .telepathic-workspace .telepathic-profile-list,
+  .telepathic-workspace .telepathic-config-grid,
+  .telepathic-workspace .telepathic-route-grid,
+  .telepathic-participant-grid { grid-template-columns: minmax(0, 1fr); }
+  .telepathic-progress { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .telepathic-workspace .telepathic-hero { padding: 12px; }
+  .telepathic-workspace .telepathic-history-row { flex-wrap: wrap; }
+}
+.telepathic-workspace .telepathic-message-direction {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--muted-strong);
+  font-size: 11px;
+  font-weight: 650;
+}
+.telepathic-summary-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.telepathic-summary-stats div { display: flex; flex-direction: column-reverse; gap: 2px; padding: 8px; border-radius: 8px; background: var(--surface-soft); }
+.telepathic-summary-stats dt { font-size: 11px; color: var(--muted-strong); }
+.telepathic-summary-stats dd { margin: 0; font-size: 17px; font-weight: 750; font-variant-numeric: tabular-nums; }

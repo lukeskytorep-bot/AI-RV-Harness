@@ -74,27 +74,27 @@ function fixture(mode: TelepathicMode, pl = false, throughConversations = false)
     getExistingFieldGuideBundle: vi.fn(async () => null), getExistingViewerNoteBundle: vi.fn(async () => null),
   }) as unknown as AppRepository;
   const settings = { ...createDefaultSettings(), interfaceLanguage: pl ? "pl" as const : "en" as const, sessionLanguage: pl ? "pl" as const : "en" as const };
-  const render = async () => {
+  const render = async (conversationWorkspace = workspace) => {
     await act(async () => {
       const props = { repository, settings, copy: getCopy(settings.interfaceLanguage), profiles, workspaces };
       const profile = { id: "human", name: "Human" } as Profile;
-      if (throughConversations) root.render(<ConversationsScreen {...props} profile={profile} workspace={workspace}
+      if (throughConversations) root.render(<ConversationsScreen {...props} profile={profile} workspace={conversationWorkspace}
         createdNotice={null} onDismissCreatedNotice={() => {}} onProfileChange={() => {}} />);
       else root.render(mode === "ai_ai_training"
         ? <TelepathicTrainingPanel {...props} /> : <TelepathicExchangePanel {...props} profile={profile} workspace={workspace} />);
     });
     if (throughConversations && !host.querySelector(".telepathic-kind-switch")) {
       await click(host.querySelectorAll<HTMLButtonElement>(".conversation-surface-switch [role=tab]")[1]);
-      if (mode === "ai_ai_training") await click(textButton("AI ↔ AI"));
+      if (mode === "ai_ai_training") await click(host.querySelector<HTMLButtonElement>(".telepathic-kind-switch button:nth-child(2)")!);
     }
   };
-  const labels = { participants: pl ? "Zatwierdź uczestników" : "Confirm participants", lead: pl ? "Zatwierdź prowadzącego" : "Confirm lead", edit: pl ? "Zmień uczestników" : "Change participants", start: mode === "ai_ai_training" ? (pl ? "Rozpocznij trening telepatyczny" : "Start telepathic training") : (pl ? "Rozpocznij wymianę" : "Start exchange") };
+  const labels = { participants: pl ? "Zatwierdź uczestników" : "Confirm participants", lead: pl ? "Zatwierdź prowadzącego" : "Confirm lead", edit: pl ? "Zmień uczestników" : "Change participants", start: pl ? "Rozpocznij wymianę" : "Start exchange" };
   const pick = async (index: number) => click(step(1).querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[index]);
   const selectLead = async (id = "b") => {
     if (mode === "conversation_exchange") await change(step(2).querySelector("select")!, "fixed_ai");
     await change(step(2).querySelectorAll<HTMLSelectElement>("select")[mode === "ai_ai_training" ? 0 : 1], id);
   };
-  const newSeriesLabel = mode === "ai_ai_training" ? (pl ? "Nowy trening" : "New training") : (pl ? "Nowa wymiana" : "New exchange");
+  const newSeriesLabel = pl ? "Nowa wymiana" : "New exchange";
   const waitForSettledStart = async () => {
     await waitForUi(() => {
       const button = textButton(newSeriesLabel);
@@ -197,11 +197,11 @@ for (const mode of ["ai_ai_training", "conversation_exchange"] as const) {
     await f.repository.saveTelepathicSeries(state);
     // Refresh via props to load history; no setup state is overwritten by loading.
     f.setProfiles([...f.profiles]); await f.render();
-    const newLabel = mode === "ai_ai_training" ? "New training" : "New exchange";
+    const newLabel = "New exchange";
     expect(host.querySelector('[data-setup-step]')).toBeNull();
     await click(textButton(newLabel)); expect(textButton(f.labels.start).disabled).toBe(false);
     expect(step(2).querySelectorAll<HTMLSelectElement>("select")[mode === "ai_ai_training" ? 0 : 1].value).toBe("b");
-    await click(action(mode === "ai_ai_training" ? "Open training" : "Open exchange"));
+    await click(action("Open exchange"));
     expect((await f.repository.getTelepathicSeries("old"))?.config.leadInstructionVersion).toBe("fixed_lead_guidance_v1");
     expect((await f.repository.getTelepathicSeries("old"))?.config.senderPolicy).toEqual(config.senderPolicy);
     expect((await f.repository.getTelepathicSeries("old"))?.providerCalls).toEqual(state.providerCalls);
@@ -216,7 +216,7 @@ for (const mode of ["ai_ai_training", "conversation_exchange"] as const) {
     runner.mockImplementation((deps) => new Promise((_resolve, reject) => deps.signal.addEventListener("abort", () => reject(new DOMException("Stop", "AbortError")), { once: true })));
     await f.start(true);
     expect(host.querySelector('[data-setup-step]')).toBeNull();
-    expect(textButton(mode === "ai_ai_training" ? "New training" : "New exchange").disabled).toBe(true);
+    expect(textButton("New exchange").disabled).toBe(true);
     await click(textButton("Stop"));
     if (mode === "ai_ai_training") await f.waitForSettledStart();
     expect((await f.repository.listTelepathicSeries())[0].config.senderPolicy).toEqual({ kind: "fixed_ai", participantId: "ai:b" });
@@ -266,7 +266,7 @@ for (const pl of [false, true]) for (const mode of ["ai_ai_training", "conversat
   series.config.recoveryPolicy!.mode = "manual";
   series.finalReflections = Object.fromEntries(series.config.participants.filter(p => p.kind === "ai").map(p => [p.id, "saved final"]));
   await f.repository.saveTelepathicSeries(series);
-  await click(action(mode === "ai_ai_training" ? (pl ? "Otwórz trening" : "Open training") : (pl ? "Otwórz wymianę" : "Open exchange")));
+  await click(action(pl ? "Otwórz wymianę" : "Open exchange"));
   expect(textButton(pl ? "Wznów" : "Resume").disabled).toBe(true);
   expect(host.textContent).toContain(pl ? "Zezwól na ponowienie" : "Allow retry");
   const policyCheckbox = () => [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(input => input.closest("label")?.textContent?.includes(pl ? "Automatycznie kontynuuj" : "Continue automatically"))!;
@@ -284,7 +284,7 @@ for (const pl of [false, true]) for (const mode of ["ai_ai_training", "conversat
   exhausted.providerCalls[0].recovery = { action: "transport_retry", originalStatus: "uncertain", at: "t" };
   exhausted.providerCalls.push({ ...exhausted.providerCalls[0], id: "lost-again", status: "uncertain", recovery: undefined, retryOfCallId: "lost" });
   await f.repository.saveTelepathicSeries(exhausted);
-  await click(action(mode === "ai_ai_training" ? (pl ? "Otwórz trening" : "Open training") : (pl ? "Otwórz wymianę" : "Open exchange")));
+  await click(action(pl ? "Otwórz wymianę" : "Open exchange"));
   expect(textButton(pl ? "Wznów" : "Resume").disabled).toBe(true);
   expect(host.textContent).toContain(pl ? "limit odzyskiwania" : "recovery is exhausted");
   expect(host.textContent).not.toContain(pl ? "Zezwól na ponowienie" : "Allow retry");
@@ -297,7 +297,7 @@ for (const pl of [false, true]) for (const mode of ["ai_ai_training", "conversat
   await click(action(f.labels.participants)); await f.selectLead("a"); await click(action(f.labels.lead)); await f.start();
   const [series] = await f.repository.listTelepathicSeries(); series.status = "paused";
   await f.repository.saveTelepathicSeries(series);
-  const openLabel = mode === "ai_ai_training" ? (pl ? "Otwórz trening" : "Open training") : (pl ? "Otwórz wymianę" : "Open exchange");
+  const openLabel = pl ? "Otwórz wymianę" : "Open exchange";
   await click(action(openLabel));
   const failure = new TelepathicSeriesCheckpointError(new Error("disk full"), series);
   (mode === "ai_ai_training" ? execution.next : execution.advance).mockRejectedValueOnce(failure);
@@ -320,3 +320,22 @@ for (const mode of ["ai_ai_training", "conversation_exchange"] as const) {
   expect((await f.repository.listTelepathicSeries())[0].config.recoveryPolicy?.mode).toBe("manual");
  });
 }
+
+
+it("keeps the AI-only draft in the same exchange window when the Conversation Workspace changes", async () => {
+  const f = fixture("ai_ai_training", false, true);
+  await f.render();
+  await f.pick(0);
+  await f.pick(1);
+  await click(action(f.labels.participants));
+  await f.selectLead("b");
+  await click(action(f.labels.lead));
+  expect(textButton(f.labels.start).disabled).toBe(false);
+  await f.render({ id: "another-chat", profileId: "human", name: "Another chat", kind: "conversation" } as Workspace);
+  expect(textButton(f.labels.start).disabled).toBe(false);
+  expect(host.querySelector(".telepathic-history-scope")?.textContent).toContain("across RV Workspaces");
+  expect(host.querySelector(".telepathic-workspace-side")?.textContent).toContain("Workspace a");
+  expect(await f.repository.listTelepathicSeries()).toEqual([]);
+  expect(execution.next).not.toHaveBeenCalled();
+  expect(execution.advance).not.toHaveBeenCalled();
+});

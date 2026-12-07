@@ -121,7 +121,7 @@ it.each([
   expect(mock.dispatch).not.toHaveBeenCalled();
   const selectors = () => [...f.container.querySelectorAll<HTMLButtonElement>(".telepathic-kind-switch button")];
   const selectedKind = mode === "ai_ai_training" ? "ai-ai" : "human-ai";
-  expect(selectors().map(button => button.textContent?.trim())).toEqual([
+  expect(selectors().map(button => button.querySelector("strong")?.textContent?.trim())).toEqual([
    language === "pl" ? "Człowiek + AI" : "Human + AI", "AI ↔ AI",
   ]);
   await f.selectExchange(mode === "ai_ai_training" ? "human-ai" : "ai-ai");
@@ -173,7 +173,7 @@ for (const mode of ["conversation_exchange","ai_ai_training"] as const) {
    await f.mount();await f.run();await f.waiting();const dispatched=(await f.store.getTelepathicSeries("execution"))!;
    await f.stop();const stopped=(await f.store.getTelepathicSeries("execution"))!;expect(stopped.status).toBe("paused");expect(stopped.providerCalls[0].status).toBe("uncertain");expect(f.container.textContent).not.toContain("Unblock and resume");
    await f.remount(dispatched,new BrowserTelepathicExchangeRepository());await f.wait(()=>expect(f.button(language === "pl" ? "Zezwól na ponowienie" : "Allow retry")?.disabled).toBe(false));
-   expect((await f.store.getTelepathicSeries("execution"))!.providerCalls[0].status).toBe("dispatched");expect(f.container.textContent).not.toMatch(/Waiting for response|Oczekiwanie na odpowiedź/);expect(mock.dispatch).toHaveBeenCalledTimes(1);expect(f.container.querySelector(".telepathic-transcript-message small")?.textContent).toContain(language === "pl" ? "wysłanie niepotwierdzone" : "delivery unconfirmed");
+   expect((await f.store.getTelepathicSeries("execution"))!.providerCalls[0].status).toBe("dispatched");expect(f.container.textContent).not.toMatch(/Waiting for response|Oczekiwanie na odpowiedź/);expect(mock.dispatch).toHaveBeenCalledTimes(1);expect(f.container.querySelector(".telepathic-final-reflections .telepathic-transcript-message small")?.textContent).toContain(language === "pl" ? "wysłanie niepotwierdzone" : "delivery unconfirmed");
   } finally {await f.cleanup();}
  });
  for (const language of ["pl","en"] as const) it(`${mode}/${language}: second window observes the actual owner and offers no retry`, async()=>{
@@ -181,7 +181,7 @@ for (const mode of ["conversation_exchange","ai_ai_training"] as const) {
   let external: Awaited<ReturnType<typeof f.externalRun>> | undefined;
   try {
    external=await f.externalRun();await f.observeOther();await f.wait(()=>expect(f.container.textContent).toContain(language === "pl" ? "Praca trwa w innym oknie" : "Work is running in another window"));
-   f.noAlarm();expect(f.container.querySelector(".telepathic-transcript-message small")?.textContent).toContain(language === "pl" ? "Praca trwa w innym oknie" : "Work is running in another window");expect(f.button("Stop")?.disabled ?? true).toBe(true);expect(mock.dispatch).toHaveBeenCalledTimes(1);
+   f.noAlarm();expect(f.container.querySelector(".telepathic-final-reflections .telepathic-transcript-message small")?.textContent).toContain(language === "pl" ? "Praca trwa w innym oknie" : "Work is running in another window");expect(f.button("Stop")?.disabled ?? true).toBe(true);expect(mock.dispatch).toHaveBeenCalledTimes(1);
    await act(async()=>external!.controller.abort(new DOMException("Interrupted owner","AbortError")));await external.task;
    await f.wait(()=>expect(f.button(language === "pl" ? "Zezwól na ponowienie" : "Allow retry")?.disabled).toBe(false));expect(mock.dispatch).toHaveBeenCalledTimes(1);
   } finally {external?.controller.abort();await external?.task;await f.cleanup();}
@@ -236,11 +236,11 @@ for (const mode of ["conversation_exchange","ai_ai_training"] as const) {
   const f=await fixture(mode,language,false,true);
   try {
    await f.mount();await f.run();await f.waiting();
-   const heading=f.container.querySelector(".telepathic-transcript-message small");expect(heading?.textContent).toContain(language === "pl" ? "Oczekiwanie na odpowiedź" : "Waiting for response");
+   const heading=f.container.querySelector(".telepathic-final-reflections .telepathic-transcript-message small");expect(heading?.textContent).toContain(language === "pl" ? "Oczekiwanie na odpowiedź" : "Waiting for response");
    const dispatched=(await f.store.getTelepathicSeries("execution"))!;expect(dispatched.providerCalls[0].status).toBe("dispatched");expect(dispatched.providerCalls[0].callStage).toBe("series_reflection");
    await act(async()=>f.pending[0].resolve({content:"Accepted local final reflection",finishReason:"stop",usage:{}}));
    await f.wait(()=>expect(f.container.textContent).toContain("Accepted local final reflection"));await f.wait(()=>expect(f.button("Stop")?.disabled ?? true).toBe(true));f.noAlarm();
-   expect(f.container.querySelector(".telepathic-transcript-message small")?.textContent).not.toMatch(/Waiting for response|Oczekiwanie na odpowiedź|unconfirmed|niepotwierdzone/);expect((await f.store.getTelepathicSeries("execution"))!.providerCalls[0].status).toBe("succeeded");expect(mock.dispatch).toHaveBeenCalledTimes(1);
+   expect(f.container.querySelector(".telepathic-final-reflections .telepathic-transcript-message small")?.textContent).not.toMatch(/Waiting for response|Oczekiwanie na odpowiedź|unconfirmed|niepotwierdzone/);expect((await f.store.getTelepathicSeries("execution"))!.providerCalls[0].status).toBe("succeeded");expect(mock.dispatch).toHaveBeenCalledTimes(1);
   }finally {await f.cleanup();}
  });
 
@@ -268,7 +268,7 @@ for (const mode of ["conversation_exchange", "ai_ai_training"] as const) for (co
   await f.remount();
   expect(f.button(language === "pl" ? "Zakończ" : "End")).toBeUndefined();
   expect(f.button(language === "pl" ? "Wznów" : "Resume")).toBeUndefined();
-  const newLabel = mode === "conversation_exchange" ? (language === "pl" ? "Nowa wymiana" : "New exchange") : (language === "pl" ? "Nowy trening" : "New training");
+  const newLabel = language === "pl" ? "Nowa wymiana" : "New exchange";
   expect(f.button(newLabel)?.disabled).toBe(false);
  } finally { release?.(); await f.cleanup(); }
 });
@@ -298,7 +298,7 @@ for (const mode of ["conversation_exchange", "ai_ai_training"] as const) for (co
    await f.wait(() => expect(f.button(f.runText)?.disabled).toBe(true));
    expect((await f.store.getTelepathicSeries("execution"))!.providerCalls[0].status).toBe("dispatched");
    broken = false;
-   const label = language === "pl" ? (mode === "ai_ai_training" ? "Otwórz trening" : "Otwórz wymianę") : (mode === "ai_ai_training" ? "Open training" : "Open exchange");
+   const label = language === "pl" ? "Otwórz wymianę" : "Open exchange";
    await act(async () => f.container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
    await f.wait(() => expect(f.button(f.runText)?.disabled).toBe(false));
    await act(async () => f.button(f.runText)!.click());
