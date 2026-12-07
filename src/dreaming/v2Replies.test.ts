@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { validateDreamingV2Reply } from "./v2Replies";
-import { makeHypothesisCatalog, type DreamingV2Run, type HypothesisRevision } from "./v2StorageContract";
+import { assertDreamingV2Ledger, makeHypothesisCatalog, type DreamingV2Run, type HypothesisRevision } from "./v2StorageContract";
 
 const candidate = {
   key: "new-1", title: "Pattern", statement: "Claim", scopeOfClaim: "Current sources", nextCheck: "Independent check",
@@ -23,6 +23,32 @@ async function reflection(run: DreamingV2Run, candidates = [candidate]) {
 }
 
 describe("Dreaming V2 strict replies", () => {
+  it("resolves the reported session-prefix mix-up and verifies the normalization on reload", async () => {
+    const run = await fixture();
+    const sessionId = "session_289ad2dc-0f60-49e8-9ec2-18dffa91f389";
+    const source = run.snapshot.sources[0];
+    source.sessionId = sessionId;
+    run.snapshot.preparation.resources = { executionProtocol: 1 } as typeof run.snapshot.preparation.resources;
+    const evidence = [{ ...candidate.evidence[0], eventId: sessionId.replace("session_", "event_") }];
+    const raw = JSON.stringify({ version: 2, summary: "Review", candidates: [{ ...candidate, evidence }] });
+    const result = await validateDreamingV2Reply(run, "reflection", raw);
+    expect(result).toMatchObject({ kind: "accepted", normalization: { operations: ["source_alias"] },
+      reflection: { candidates: [{ evidence: [{ eventId: source.eventId }] }] } });
+    if (result.kind !== "accepted") throw new Error("Reflection fixture was rejected.");
+    const contractSha256 = "b".repeat(64);
+    const outcome = {
+      kind: "response_received", receipt: { text: raw, rawSha256: result.normalization.rawSha256, contractSha256 },
+      validation: { kind: "accepted", acceptedSha256: result.acceptedSha256, normalization: result.normalization },
+    };
+    const ledger: DreamingV2Run["attempts"] = JSON.parse(JSON.stringify([
+      { operation: "reflection", turn: 0, slot: 0, ownerEpoch: 1, contractSha256, outcome },
+    ]));
+    await expect(assertDreamingV2Ledger(ledger, 1, run.snapshot)).resolves.toBeUndefined();
+    run.snapshot.sources.push({ ...source, eventId: "another-event" });
+    await expect(assertDreamingV2Ledger(ledger, 1, run.snapshot)).rejects.toThrow("normalization checkpoint");
+    await expect(validateDreamingV2Reply(run, "reflection", raw)).resolves.toMatchObject({ kind: "rejected" });
+  });
+
   it("reports independent field and citation errors together", async () => {
     const run = await fixture();
     const result = await validateDreamingV2Reply(run, "reflection", JSON.stringify({ version: 3, summary: "",

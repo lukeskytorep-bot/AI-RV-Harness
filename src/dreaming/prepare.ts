@@ -168,7 +168,7 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
   };
   let batches = selection.selected.length ? [selection.selected] : [];
   let budgets = await pathBudgets(sourceTokens.reduce((sum, value) => sum + value, 0));
-  const fits = (budget: DreamingPathBudget) => budget.verified;
+  const fits = (budget: DreamingPathBudget) => budget.verified || budget.unconfirmedOutput === true;
   // With multiple batches, reserve one of the four turns for synthesis.
   for (let count = 2; count < DREAMING_MAX_REVIEW_TURNS && selection.selected.length >= count
     && budgets.filter(budget => budget.operation !== "review").every(fits) && !budgets.every(fits); count++) {

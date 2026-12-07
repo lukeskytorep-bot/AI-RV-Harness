@@ -92,7 +92,14 @@ fn invalid_normalization(normalization: &Value, receipt: &Value) -> bool {
     let Some(operations) = normalization["operations"].as_array() else {
         return true;
     };
-    let allowed = ["bom", "outer_whitespace", "fence", "trailing_commas", "document_alias"];
+    let allowed = [
+        "bom",
+        "outer_whitespace",
+        "fence",
+        "trailing_commas",
+        "document_alias",
+        "source_alias",
+    ];
     let mut previous = None;
     for operation in operations {
         let Some(index) = allowed.iter().position(|name| Some(*name) == operation.as_str()) else {
@@ -597,6 +604,10 @@ mod tests {
             "canonicalSha256": digest("canonical"),
         });
         assert!(!invalid_normalization(&checkpoint, &receipt));
+        checkpoint["operations"] = json!(["fence", "source_alias"]);
+        assert!(!invalid_normalization(&checkpoint, &receipt));
+        checkpoint["operations"] = json!(["source_alias", "source_alias"]);
+        assert!(invalid_normalization(&checkpoint, &receipt));
         checkpoint["operations"] = json!(["fence", "bom"]);
         assert!(invalid_normalization(&checkpoint, &receipt));
         checkpoint["operations"] = json!(["bom", "fence"]);

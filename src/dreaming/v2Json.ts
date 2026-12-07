@@ -1,7 +1,7 @@
 import { assertDreamingText } from "./run";
 
 export const DREAMING_V2_NORMALIZER_VERSION = 1;
-export type DreamingV2JsonOperation = "bom" | "outer_whitespace" | "fence" | "trailing_commas" | "document_alias";
+export type DreamingV2JsonOperation = "bom" | "outer_whitespace" | "fence" | "trailing_commas" | "document_alias" | "source_alias";
 
 const whitespace = /[\x20\t\r\n]*/y;
 const stringToken = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;
@@ -96,5 +96,35 @@ export function decodeDreamingV2MemoryJson(raw: string, stage: "field_guide" | "
     delete value.content;
     operations.push("document_alias");
   }
+  return decoded;
+}
+
+/** Recover the session-prefix substitution only when it names exactly one supplied event. */
+export function decodeDreamingV2AnalysisJson(
+  raw: string,
+  stage: "reflection" | "reconsideration",
+  sources: readonly { eventId: string; sessionId: string }[],
+) {
+  const decoded = decodeDreamingV2Json(raw);
+  const knownEvents = new Set(sources.map(source => source.eventId));
+  const entries = stage === "reflection" ? decoded.value.candidates : decoded.value.decisions;
+  if (!Array.isArray(entries)) return decoded;
+
+  let changed = false;
+  for (const entry of entries) {
+    const candidate = stage === "reflection" ? entry : entry?.candidate;
+    if (!Array.isArray(candidate?.evidence)) continue;
+    for (const citation of candidate.evidence) {
+      const id: unknown = citation?.eventId;
+      if (typeof id !== "string" || knownEvents.has(id)
+        || !/^event_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id)) continue;
+      const sessionId = `session_${id.slice("event_".length)}`;
+      const matches = sources.filter(source => source.sessionId === sessionId);
+      if (matches.length !== 1) continue;
+      citation.eventId = matches[0].eventId;
+      changed = true;
+    }
+  }
+  if (changed) decoded.operations.push("source_alias");
   return decoded;
 }

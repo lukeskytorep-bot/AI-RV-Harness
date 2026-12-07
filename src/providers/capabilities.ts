@@ -151,7 +151,18 @@ function normalizeGoogle(raw: Record<string, unknown>, capturedAt: string): { ca
   };
 }
 
-function normalizeCompatible(raw: Record<string, unknown>, capturedAt: string): { capabilities: ModelCapabilities; pricing: ModelPricing } {
+function veniceContextTokens(config: ProviderConfig, raw: Record<string, unknown>): number | undefined {
+  if (config.provider !== "custom_openai" || !config.baseUrl) return undefined;
+  try {
+    const url = new URL(config.baseUrl);
+    if (url.origin !== "https://api.venice.ai") return undefined;
+  } catch {
+    return undefined;
+  }
+  return numberValue(asRecord(raw.model_spec).availableContextTokens);
+}
+
+function normalizeCompatible(config: ProviderConfig, raw: Record<string, unknown>, capturedAt: string): { capabilities: ModelCapabilities; pricing: ModelPricing } {
   const capabilitiesRaw = asRecord(raw.capabilities);
   const supportedParameters = stringArray(raw.supported_parameters ?? raw.supportedParameters);
   const modalities = stringArray(raw.input_modalities ?? raw.inputModalities);
@@ -171,7 +182,7 @@ function normalizeCompatible(raw: Record<string, unknown>, capturedAt: string): 
       contextTokens:
         numberValue(raw.context_length) ??
         numberValue(raw.max_context_length) ??
-        numberValue(capabilitiesRaw.max_context_length),
+        numberValue(capabilitiesRaw.max_context_length) ?? veniceContextTokens(config, raw),
       maxOutputTokens: numberValue(raw.max_output_tokens) ?? numberValue(raw.max_completion_tokens),
       inputModalities: modalities.length ? modalities : ["text"],
       outputModalities: ["text"],
@@ -232,7 +243,7 @@ export function normalizeModelDiscovery(config: ProviderConfig, payload: unknown
             ? normalizeGoogle(raw, capturedAt)
             : config.provider === "ollama_cloud"
               ? normalizeOllamaCloud(capturedAt,id,raw)
-              : normalizeCompatible(raw, capturedAt);
+              : normalizeCompatible(config, raw, capturedAt);
       const displayName =
         (typeof raw.displayName === "string" && raw.displayName) ||
         (typeof raw.display_name === "string" && raw.display_name) ||

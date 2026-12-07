@@ -374,8 +374,11 @@ describe("DREAM-6 transport acceptance matrix", () => {
 });
 
 describe("D2-2 Dreaming V2 preparation", () => {
-  function v2Fixture(language: "pl" | "en", requestedSessions: 10 | 20 | 30, lexiconMode: "full" | "concepts") {
-    const fixture = fixtures();
+  function v2Fixture(
+    language: "pl" | "en", requestedSessions: 10 | 20 | 30, lexiconMode: "full" | "concepts",
+    provider: ProviderConfig["provider"] = "openai",
+  ) {
+    const fixture = fixtures(provider);
     fixture.model.capabilities.contextTokens = 512_000;
     const history = vi.fn(async () => ({ rows: [] as DreamingV2SettlementRow[], catalog: await makeHypothesisCatalog(0, [], []) }));
     const create = vi.fn();
@@ -485,6 +488,36 @@ describe("D2-2 Dreaming V2 preparation", () => {
     }] });
     await expect(startPreparedDreamingV2(input, approved)).rejects.toThrow();
     expect(createV2).not.toHaveBeenCalled();
+  });
+
+  it("reserves a Venice attempt with sufficient context and an unconfirmed output ceiling", async () => {
+    const { input, config, identity, model, get, saveAttempts } = v2Fixture("en", 10, "full", "custom_openai");
+    const baseUrl = "https://api.venice.ai/api/v1";
+    Object.assign(config, { baseUrl });
+    identity.normalizedBaseUrl = baseUrl;
+    const [discovered] = normalizeModelDiscovery({ ...config, baseUrl }, {
+      data: [{ id: model.modelId, model_spec: { availableContextTokens: 512_000 } }],
+    });
+    model.capabilities = discovered.capabilities;
+    const preview = await prepareDreamingV2(input);
+    expect(preview.blockers).toEqual([]);
+    expect(preview.snapshot.preparation.resources.budgets.every(row => !row.verified && row.unconfirmedOutput)).toBe(true);
+    await startPreparedDreamingV2(input, preview);
+    const run: DreamingV2Run = {
+      id: "run", scope: preview.scope, snapshot: preview.snapshot, snapshotSha256: preview.snapshotSha256!,
+      createdAt: "t", revision: 1, ownerEpoch: 1, owner: "owner", expiresAt: Date.now() + 30_000,
+      phase: "running", attempts: [],
+    };
+    get.mockResolvedValue(run);
+    const result = await reservePreparedDreamingV2Attempt({
+      repository: input.repository, scope: preview.scope, runId: run.id, expectedRevision: 1,
+      lease: { owner: "owner", epoch: 1 }, key: { operation: "review", turn: 0, slot: 0 },
+    });
+    expect(result.settings.effective.maxOutputTokens).toBe(32768);
+    expect(saveAttempts).toHaveBeenCalledTimes(1);
+
+    model.capabilities.contextTokens = 64_000;
+    expect((await prepareDreamingV2(input)).blockers).toContain("capacity");
   });
 
   it("reports inadequate capacity without dropping any eligible evidence", async () => {

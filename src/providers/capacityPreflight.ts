@@ -24,9 +24,12 @@ export async function preflightProviderCapacity(input: {
     ? envelope.effectiveRequiredContext : inputTokens + requestedOutputTokens + ANALYTICAL_CONTEXT_SAFETY_TOKENS;
   const acceptsText = model.capabilities.inputModalities.includes("text") && model.capabilities.outputModalities.includes("text");
   let routing: OpenRouterProviderRouting | undefined;
+  const custom = config.provider === "custom_openai";
+  const { contextTokens, maxOutputTokens, source } = model.capabilities;
+  const contextFits = contextTokens !== undefined && Number.isSafeInteger(contextTokens) && contextTokens >= requiredContext;
+  const outputFits = maxOutputTokens !== undefined && Number.isSafeInteger(maxOutputTokens) && maxOutputTokens >= requestedOutputTokens;
   let verified = config.provider !== "ollama_cloud" && config.provider !== "openrouter" && acceptsText
-    && model.capabilities.source === "provider" && (model.capabilities.contextTokens ?? 0) >= requiredContext
-    && (model.capabilities.maxOutputTokens ?? 0) >= requestedOutputTokens;
+    && (source === "provider" || (custom && source === "compatibility")) && contextFits && outputFits;
 
   if (config.provider === "openrouter" && input.discover && acceptsText) {
     const result = await resolveOpenRouterRoutingDecision({
@@ -45,5 +48,11 @@ export async function preflightProviderCapacity(input: {
     verified = only.length > 0;
   }
   const effectiveOutputTokens = config.provider === "openrouter" && !verified ? null : settings.effective.maxOutputTokens ?? null;
-  return { requiredContext, effectiveOutputTokens, verified: verified && effectiveOutputTokens === requestedOutputTokens, ...(routing ? { routing } : {}) };
+  // Compatible endpoints can advertise a context window without an output ceiling.
+  // Keep the full output reserve and let the endpoint enforce its undisclosed maximum.
+  const unconfirmedOutput = custom && acceptsText && contextFits && maxOutputTokens === undefined
+    && (source === "provider" || source === "compatibility")
+    && effectiveOutputTokens === requestedOutputTokens;
+  return { requiredContext, effectiveOutputTokens, verified: verified && effectiveOutputTokens === requestedOutputTokens,
+    ...(unconfirmedOutput ? { unconfirmedOutput: true as const } : {}), ...(routing ? { routing } : {}) };
 }

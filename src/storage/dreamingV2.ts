@@ -111,7 +111,7 @@ export class DreamingV2Repository {
       && !["complete_reply_exceeds_budget", "payload_exceeds_budget"].includes(run.preflightRefusal)) {
       throw new Error("Invalid Dreaming V2 preflight refusal.");
     }
-    await assertDreamingV2Ledger(run.attempts, run.ownerEpoch, run.snapshot.preparation.resources.executionProtocol);
+    await assertDreamingV2Ledger(run.attempts, run.ownerEpoch, run.snapshot);
     return run;
   }
 
@@ -159,7 +159,7 @@ export class DreamingV2Repository {
     const previous = await this.get(scope, id);
     if (!previous || previous.revision !== expectedRevision) throw new Error("Dreaming V2 run changed.");
     assertLease(previous, lease, this.clock());
-    await assertDreamingV2Ledger(attempts, lease.epoch, previous.snapshot.preparation.resources.executionProtocol);
+    await assertDreamingV2Ledger(attempts, lease.epoch, previous.snapshot);
     assertDreamingAttemptTransition(previous.attempts, attempts);
     for (const [index, before] of previous.attempts.entries()) {
       const after = attempts[index];

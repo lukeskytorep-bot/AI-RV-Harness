@@ -54,7 +54,7 @@ async function preflightAttempt(repository: AppRepository, run: DreamingRun, key
     ? key.slot === 0 ? ANALYTICAL_OUTPUT_INITIAL_TOKENS : ANALYTICAL_OUTPUT_RECOVERY_TOKENS
     : learningObjectOutputAllowance(capacityTokens, key.slot, "training_reveal");
   const budget = preparation.resources.budgets.find(item => item.operation === key.operation && item.slot === key.slot);
-  if (!budget?.verified || budget.requestedOutputTokens !== maximum || budget.settings.requested.maxOutputTokens !== maximum
+  if (!budget || (!budget.verified && !budget.unconfirmedOutput) || budget.requestedOutputTokens !== maximum || budget.settings.requested.maxOutputTokens !== maximum
     || (config.provider === "openrouter" && !budget.routing?.only?.length)) {
     throw new Error("Dreaming output budget was not verified at preparation.");
   }
@@ -73,7 +73,7 @@ async function preflightAttempt(repository: AppRepository, run: DreamingRun, key
       requireFreshDiscovery: true, existingRouting: budget.routing,
     } : {}),
   });
-  if (!capacity.verified) throw new Error("Dreaming payload no longer fits the frozen provider route.");
+  if (!capacity.verified && !(budget.unconfirmedOutput && capacity.unconfirmedOutput)) throw new Error("Dreaming payload no longer fits the frozen provider route.");
   return { config, modelId: model.modelId, capabilities: model.capabilities, settings, routing: capacity.routing, timeoutMs: preparation.resources.timeoutMs };
 }
 
@@ -324,7 +324,7 @@ export async function reservePreparedDreamingV2Attempt(input: DreamingV2Reservat
     operation: key.operation, turn: key.turn, batch: key.operation === "review" ? review.batch : 0,
   }) && item.slot === key.slot);
   const maximum = dreamingV2Output(run.snapshot, key.operation, key.slot);
-  if (!budget?.verified || budget.requestedOutputTokens !== maximum || budget.settings.requested.maxOutputTokens !== maximum
+  if (!budget || (!budget.verified && !budget.unconfirmedOutput) || budget.requestedOutputTokens !== maximum || budget.settings.requested.maxOutputTokens !== maximum
     || budget.requestBytes === undefined || budget.replayUnits === undefined) throw new Error("Unverified Dreaming V2 payload budget.");
   const raw = key.slot === 1 && sameTurn && prior?.outcome?.kind === "response_received" ? prior.outcome.receipt.text : undefined;
   const reason = key.slot === 1 && sameTurn && prior?.slot === 0 ? dreamingReplyFailure(prior.outcome) : undefined;
@@ -354,7 +354,7 @@ export async function reservePreparedDreamingV2Attempt(input: DreamingV2Reservat
     ...(config.provider === "openrouter" ? { requireFreshDiscovery: true, existingRouting: budget.routing,
       discover: id => discoverOpenRouterModelEndpoints(config, id) } : {}),
   });
-  if (!capacity.verified) throw new Error("Dreaming V2 provider capacity is no longer verified.");
+  if (!capacity.verified && !(budget.unconfirmedOutput && capacity.unconfirmedOutput)) throw new Error("Dreaming V2 provider capacity is no longer verified.");
   await assertCurrentV2Documents(repository, run);
   if (stableJson(await currentReviewRoute(repository, run)) !== stableJson(current)) {
     throw new Error("Dreaming V2 provider route changed during preflight.");

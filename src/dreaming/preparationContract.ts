@@ -19,6 +19,7 @@ export interface DreamingPathBudget {
   requestedOutputTokens: number;
   effectiveOutputTokens: number | null;
   verified: boolean;
+  unconfirmedOutput?: true;
   settings: EffectiveGenerationSettings;
   timeout: ProviderTimeoutPolicy;
   routing?: OpenRouterProviderRouting;

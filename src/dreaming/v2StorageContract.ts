@@ -1,7 +1,7 @@
 import type { DreamingV2MemoryResult } from "../storage/dreamingV2Memory";
 import type { DreamingEvidenceContext } from "./v2EvidenceHistory";
 import { DreamingCapacityError, DREAMING_V2_DIAGNOSTIC_UNITS } from "./v2Diagnostics";
-import { decodeDreamingV2MemoryJson, decodeDreamingV2Json, type DreamingV2JsonOperation } from "./v2Json";
+import { decodeDreamingV2MemoryJson, decodeDreamingV2Json, decodeDreamingV2AnalysisJson, type DreamingV2JsonOperation } from "./v2Json";
 import { sha256Text } from "../application/sha256";
 import { estimateProviderInputTokens } from "../providers/inputTokenEstimate";
 import type { DreamingPreparation, DreamingPathBudget } from "./preparationContract";
@@ -268,7 +268,8 @@ export async function assertDreamingV2Snapshot(snapshot: DreamingV2Snapshot) {
   assertDreamingText(canonicalDreamingJson(snapshot));
 }
 
-export async function assertDreamingV2Ledger(attempts: DreamingV2Attempt[], epoch: number, executionProtocol?: 1) {
+export async function assertDreamingV2Ledger(attempts: DreamingV2Attempt[], epoch: number, snapshot: DreamingV2Snapshot) {
+  const { executionProtocol } = snapshot.preparation.resources;
   if (!Array.isArray(attempts) || attempts.length > DREAMING_V2_LIMITS.slots) throw new Error("Dreaming slot limit exceeded.");
   const keys = new Map<string, DreamingV2Attempt>();
   for (const [index, attempt] of attempts.entries()) {
@@ -303,7 +304,10 @@ export async function assertDreamingV2Ledger(attempts: DreamingV2Attempt[], epoc
         if (!normalization && executionProtocol) throw new Error("Missing Dreaming V2 normalization checkpoint.");
         if (normalization) {
           const decoded = operation === "field_guide" || operation === "viewer_notes"
-            ? decodeDreamingV2MemoryJson(outcome.receipt.text, operation) : decodeDreamingV2Json(outcome.receipt.text);
+            ? decodeDreamingV2MemoryJson(outcome.receipt.text, operation)
+            : operation === "reflection" || operation === "reconsideration"
+              ? decodeDreamingV2AnalysisJson(outcome.receipt.text, operation, snapshot.sources)
+              : decodeDreamingV2Json(outcome.receipt.text);
           const canonicalSha256 = await sha256Text(canonicalDreamingJson(decoded.value));
           if (normalization.version !== 1 || normalization.rawSha256 !== outcome.receipt.rawSha256
             || normalization.canonicalSha256 !== canonicalSha256

@@ -84,15 +84,17 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
       return {
         operation, slot, phasePath: dreamingV2PathId(path), inputTokens, requestBytes, replayUnits, requestedOutputTokens,
         settings, timeout, ...capacity, verified: capacity.verified && fitsTransport,
-        ...(!fitsTransport ? { refusal: "transport" as const } : !capacity.verified ? { refusal: "capacity" as const } : {}),
+        ...(!fitsTransport ? { refusal: "transport" as const, unconfirmedOutput: undefined }
+          : !capacity.verified && !capacity.unconfirmedOutput ? { refusal: "capacity" as const } : {}),
       };
     })));
   };
 
   let batches = selection.selected.length ? [selection.selected] : [];
+  const fits = (budget: DreamingV2PathBudget) => budget.verified || budget.unconfirmedOutput === true;
   let budgets = batches.length ? await forecast(batches) : [];
-  if (budgets.some(budget => budget.operation === "review" && !budget.verified)
-    && budgets.every(budget => budget.operation === "review" || budget.verified)) {
+  if (budgets.some(budget => budget.operation === "review" && !fits(budget))
+    && budgets.every(budget => budget.operation === "review" || fits(budget))) {
     const inputs = selection.selected.map(id => estimateProviderInputTokens([{ role: "user", content: JSON.stringify(
       selection.sources.filter(source => source.sessionId === id),
     ) }]).estimatedInputTokens);
@@ -100,7 +102,7 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
       const split = splitDreamingSources(selection.selected, inputs, count);
       if (!split) continue;
       const candidate = await forecast(split.batches);
-      if (candidate.every(budget => budget.verified)) {
+      if (candidate.every(fits)) {
         batches = split.batches;
         budgets = candidate;
         break;

@@ -1,7 +1,7 @@
 import { DreamingCapacityError, formatDreamingV2Diagnostic, type DreamingCapacityMeasurement } from "./v2Diagnostics";
 import { sha256Text } from "../application/sha256";
 import { estimateProviderInputTokens } from "../providers/inputTokenEstimate";
-import { decodeDreamingV2Json, DREAMING_V2_NORMALIZER_VERSION } from "./v2Json";
+import { decodeDreamingV2AnalysisJson, DREAMING_V2_NORMALIZER_VERSION } from "./v2Json";
 import {
   applyHypothesisRevisions, canonicalDreamingJson, DREAMING_V2_LIMITS,
   type DreamingV2Normalization, type DreamingV2Run, type HypothesisEvidence, type HypothesisRevision, type HypothesisSettlement,
@@ -216,7 +216,7 @@ export async function validateDreamingV2Reply(
 ) {
   let decoded;
   try {
-    decoded = decodeDreamingV2Json(raw);
+    decoded = decodeDreamingV2AnalysisJson(raw, phase, run.snapshot.sources);
   } catch (error) {
     return { kind: "rejected", reason: "invalid_json", diagnostic: error instanceof SyntaxError ? error.message : "Invalid JSON envelope." } as const;
   }
