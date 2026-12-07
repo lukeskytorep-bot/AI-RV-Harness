@@ -55,13 +55,13 @@ npm run tauri dev
 
 The browser preview uses a development-only repository; the desktop application uses SQLite and the operating-system credential store. Frontend checks do not replace native Rust tests or Windows/Linux runtime acceptance. Follow the repository's CI and release checks before publication.
 
-## Privacy and evidence
+## Privacy and evidence  
 
 API keys are stored through the native operating-system credential store. Local records and exports can contain sensitive session content; review them before sharing. Research freezes its design and learning snapshots before execution, keeps target disclosure outside blind Viewer evidence, and separates later evaluation panels from original experimental results.
 
 Read [Privacy, Security and Evidence Integrity](https://github.com/lukeskytorep-bot/AI-RV-Harness/wiki/Privacy-Security-and-Evidence-Integrity). Report security issues according to [SECURITY.md](SECURITY.md).
 
-## Credits and licences
+## Credits and licences  
 
 AI RV Harness is a human-directed project developed with Human and AI collaborators. See [CREDITS.md](CREDITS.md) and [CITATION.cff](CITATION.cff).
 
