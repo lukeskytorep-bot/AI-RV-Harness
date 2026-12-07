@@ -16,10 +16,12 @@ vi.mock("../../telepathicExchange/providerGateway",async original=>({...await or
  if(mock.routeError) throw mock.routeError;
  const snapshot=participant.ai;return {snapshot,requestedSettings,model:(await repository.listProviderModels())[0],providerConfig:{id:"c",provider:"custom_openai",credentialId:"k",baseUrl:"https://example.test/v1",enabled:true},validatedIdentity:{profileId:snapshot.profileId,workspaceId:snapshot.workspaceId,aiIdentityId:snapshot.aiIdentityId,credentialFingerprint:snapshot.credentialFingerprint}};
 }}));
+vi.mock("./ChatPanel", () => ({ ChatPanel: () => <div data-testid="ordinary-chat" /> }));
+import { ConversationsScreen } from "./ConversationsScreen";
 import {BrowserTelepathicExchangeRepository} from "../../storage/browser/telepathicExchangeRepository";
 import {createTelepathicSeriesState, advanceTelepathicConversationSeries, runNextTelepathicAiRound, unresolvedTelepathicProviderCalls} from "../../telepathicExchange/engine";
 import {TelepathicExchangePanel} from "./TelepathicExchangePanel";
-import {TelepathicTrainingPanel} from "../training/TelepathicTrainingPanel";
+import {TelepathicTrainingPanel} from "./TelepathicTrainingPanel";
 
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -50,7 +52,7 @@ function sqlite() {
 }
 
 type Mode = "conversation_exchange" | "ai_ai_training";
-async function fixture(mode: Mode, language: "pl" | "en" = "en", native = false, finalizing = false) {
+async function fixture(mode: Mode, language: "pl" | "en" = "en", native = false, finalizing = false, throughConversations = false) {
  (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT = true;
  localStorage.clear(); mock.dispatch.mockReset(); mock.routeError=null;
  const ai = (id:string) => ({id,kind:"ai" as const,displayName:id,ai:{profileId:id,profileName:id,workspaceId:"w",aiIdentityId:id,providerConfigId:"c",credentialId:"k",credentialFingerprint:"f",modelId:"m",route:"m"}});
@@ -68,7 +70,23 @@ async function fixture(mode: Mode, language: "pl" | "en" = "en", native = false,
  const facade = (adapter: TelepathicExchangeRepository) => ({getTelepathicSeries:(id:string)=>{reads.detail++;return adapter.getTelepathicSeries(id);},saveTelepathicSeries:(state: Parameters<typeof adapter.saveTelepathicSeries>[0]) => adapter.saveTelepathicSeries(state),withTelepathicSeriesLease:adapter.withTelepathicSeriesLease.bind(adapter),assertTelepathicSeriesLease:adapter.assertTelepathicSeriesLease.bind(adapter),telepathicSeriesLeaseSignal:adapter.telepathicSeriesLeaseSignal.bind(adapter),getTelepathicSeriesLeaseState:adapter.getTelepathicSeriesLeaseState!.bind(adapter),listTelepathicSeries:adapter.listTelepathicSeries.bind(adapter),listTelepathicSeriesSummaries:(query:Parameters<typeof adapter.listTelepathicSeriesSummaries>[0])=>{reads.history++;return adapter.listTelepathicSeriesSummaries(query);},listProviderConfigs:async()=>[],listProviderModels:async()=>[model]}) as unknown as AppRepository;
  let repository = facade(store);
  const container = document.createElement("div");document.body.append(container);let root = createRoot(container);
- const render = () => act(async()=>root.render(mode === "ai_ai_training" ? <TelepathicTrainingPanel copy={getCopy(language)} settings={{...createDefaultSettings(),interfaceLanguage:language,sessionLanguage:language}} profiles={profiles} workspaces={[]} repository={repository}/> : <TelepathicExchangePanel copy={getCopy(language)} settings={{...createDefaultSettings(),interfaceLanguage:language,sessionLanguage:language}} profiles={profiles} workspaces={[]} profile={{id:"human",name:"Human"} as Profile} workspace={{id:"w",profileId:"human",name:"W",kind:"conversation"} as Workspace} repository={repository}/>));
+ const renderDirect = () => act(async()=>root.render(mode === "ai_ai_training" ? <TelepathicTrainingPanel copy={getCopy(language)} settings={{...createDefaultSettings(),interfaceLanguage:language,sessionLanguage:language}} profiles={profiles} workspaces={[]} repository={repository}/> : <TelepathicExchangePanel copy={getCopy(language)} settings={{...createDefaultSettings(),interfaceLanguage:language,sessionLanguage:language}} profiles={profiles} workspaces={[]} profile={{id:"human",name:"Human"} as Profile} workspace={{id:"w",profileId:"human",name:"W",kind:"conversation"} as Workspace} repository={repository}/>));
+ const selectExchange = (kind: "human-ai" | "ai-ai") => act(async () => {
+  const selector = container.querySelectorAll<HTMLButtonElement>(".telepathic-kind-switch button");
+  selector[kind === "human-ai" ? 0 : 1].click();
+ });
+ const render = async () => {
+  if (!throughConversations) return renderDirect();
+  await act(async () => root.render(<ConversationsScreen copy={getCopy(language)}
+   settings={{...createDefaultSettings(), interfaceLanguage: language, sessionLanguage: language}}
+   profiles={profiles} workspaces={[]} repository={repository} profile={{id:"human",name:"Human"} as Profile}
+   workspace={{id: mode === "ai_ai_training" ? "chat-w" : "w", profileId:"human",name:"W",kind:"conversation"} as Workspace}
+   createdNotice={null} onDismissCreatedNotice={() => {}} onProfileChange={() => {}} />));
+  if (container.querySelector('[data-testid="ordinary-chat"]')) {
+   await act(async () => container.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1].click());
+  }
+  await selectExchange(mode === "ai_ai_training" ? "ai-ai" : "human-ai");
+ };
  const pending: Array<{resolve:(value:unknown)=>void;reject:(error:Error)=>void}> = [];
  mock.dispatch.mockImplementation(({signal}: {signal:AbortSignal}) => new Promise((resolve,reject)=>{
   pending.push({resolve,reject}); signal.addEventListener("abort",()=>reject(signal.reason),{once:true});
@@ -85,13 +103,43 @@ async function fixture(mode: Mode, language: "pl" | "en" = "en", native = false,
  const noAlarm = (historicalFailure = false) => {expect(container.textContent).not.toMatch(/Series blocked|Seria zatrzymana|Uncertain provider calls|Niepewne wywołania providera/);if (!historicalFailure) expect(container.textContent).not.toMatch(/delivery unconfirmed|wysłanie niepotwierdzone/);expect(button(language === "pl" ? "Zezwól na ponowienie" : "Allow retry")).toBeUndefined();};
  const waiting = async (historicalFailure = false) => {await wait(()=>expect(container.textContent).toContain(language === "pl" ? "Oczekiwanie na odpowiedź" : "Waiting for response"));noAlarm(historicalFailure);if (historicalFailure && mode === "ai_ai_training") {const headings=[...container.querySelectorAll(".telepathic-transcript-message small")].map(node=>node.textContent);expect(headings[0]).toContain("delivery unconfirmed");expect(headings.at(-1)).toContain("Waiting for response");}expect(button(language === "pl" ? "Zatrzymaj" : "Stop")).toBeTruthy();};
  const stop = async () => {await act(async()=>button(language === "pl" ? "Zatrzymaj" : "Stop")!.click());await wait(()=>expect(button("Stop")?.disabled ?? true).toBe(true));};
- return {reads,store,db,config,container,pending,button,wait,mount,run,runText,waiting,stop,noAlarm,
+ return {reads,store,db,config,container,pending,button,wait,mount,run,runText,waiting,stop,noAlarm,selectExchange,
   async remount(snapshot?: typeof state, adapter: TelepathicExchangeRepository = store) {await act(async()=>root.unmount());await vi.waitFor(async()=>expect(await store.getTelepathicSeriesLeaseState!("execution")).toBe("idle"));if(snapshot) await store.saveTelepathicSeries(snapshot);repository=facade(adapter);root=createRoot(container);await render();},
   async externalRun() {const controller = new AbortController();const deps = {store,signal:controller.signal,resolveRoute:async(p:typeof config.participants[number])=>resolveTelepathicAiRouteFromRepository({repository,participant:p,requestedSettings:profileGenerationDefaults(profiles.find(profile=>profile.id === p.ai!.profileId)!,model)})};const task = (mode === "ai_ai_training" ? runNextTelepathicAiRound : advanceTelepathicConversationSeries)(deps,"execution").catch(()=>undefined);await vi.waitFor(()=>expect(pending.length).toBe(1));return {controller,task};},
   async observeOther() {repository=facade(new BrowserTelepathicExchangeRepository());await render();},
   async cleanup() {await act(async()=>root.unmount());await vi.waitFor(async()=>expect(await store.getTelepathicSeriesLeaseState!("execution")).toBe("idle"));container.remove();db?.db.close();}
  };
 }
+
+it.each([
+ { mode: "ai_ai_training" as const, language: "pl" as const, native: true },
+ { mode: "conversation_exchange" as const, language: "en" as const, native: false },
+])("CLEAN-2: opens and resumes a saved $mode series from Conversations in $language", async ({ mode, language, native }) => {
+ const f = await fixture(mode, language, native, false, true);
+ try {
+  await f.mount();
+  expect(mock.dispatch).not.toHaveBeenCalled();
+  const selectors = () => [...f.container.querySelectorAll<HTMLButtonElement>(".telepathic-kind-switch button")];
+  const selectedKind = mode === "ai_ai_training" ? "ai-ai" : "human-ai";
+  expect(selectors().map(button => button.textContent?.trim())).toEqual([
+   language === "pl" ? "Człowiek + AI" : "Human + AI", "AI ↔ AI",
+  ]);
+  await f.selectExchange(mode === "ai_ai_training" ? "human-ai" : "ai-ai");
+  expect(f.button(f.runText)).toBeUndefined();
+  await f.selectExchange(selectedKind);
+  await f.wait(() => expect(f.button(f.runText)?.disabled).toBe(false));
+  expect(mock.dispatch).not.toHaveBeenCalled();
+  await f.run();
+  expect(selectors().every(button => button.disabled)).toBe(true);
+  expect([...f.container.querySelectorAll<HTMLButtonElement>(".conversation-surface-switch [role=tab]")]
+   .every(button => button.disabled)).toBe(true);
+  await f.stop();
+  await f.wait(() => expect(selectors().every(button => !button.disabled)).toBe(true));
+  expect(await f.store.getTelepathicSeries("execution")).toMatchObject({
+   config: { mode, seriesWorkspaceId: "w" },
+  });
+ } finally { await f.cleanup(); }
+});
 
 for (const mode of ["conversation_exchange","ai_ai_training"] as const) {
  for (const language of ["pl","en"] as const) it(`${mode}/${language}: real dispatched -> succeeded stays neutral`, async()=>{

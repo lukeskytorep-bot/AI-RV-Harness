@@ -10,7 +10,7 @@ import type {TelepathicSeriesConfig} from "../../telepathicExchange/types";
 const mock=vi.hoisted(()=>({run:vi.fn()}));
 vi.mock("../../telepathicExchange/engine",async original=>({...await original<typeof import("../../telepathicExchange/engine")>(),runNextTelepathicAiRound:mock.run}));
 import {createTelepathicSeriesState} from "../../telepathicExchange/engine";
-import {TelepathicTrainingPanel} from "./TelepathicTrainingPanel";
+import {TelepathicTrainingPanel} from "../conversations/TelepathicTrainingPanel";
 let container:HTMLDivElement,root:Root;
 beforeEach(()=>{(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;container=document.createElement("div");document.body.append(container);root=createRoot(container);mock.run.mockReset();});
 afterEach(async()=>{await act(async()=>root.unmount());container.remove();});

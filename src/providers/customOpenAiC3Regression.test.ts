@@ -131,7 +131,7 @@ describe("C3 Custom OpenAI-compatible regression", () => {
       "src/features/training/TrainingScreen.tsx",
       "src/features/training/trainingExecution.ts",
       "src/features/conversations/TelepathicExchangePanel.tsx",
-      "src/features/training/TelepathicTrainingPanel.tsx",
+      "src/features/conversations/TelepathicTrainingPanel.tsx",
       "src/features/research/ResearchBuilder.tsx",
     ];
     for (const file of files) {

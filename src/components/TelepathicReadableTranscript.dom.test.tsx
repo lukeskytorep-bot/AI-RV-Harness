@@ -11,7 +11,7 @@ import { actualDisplayRun } from "../telepathicExchange/__fixtures__/readableRun
 import { BrowserTelepathicExchangeRepository } from "../storage/browser/telepathicExchangeRepository";
 import { telepathicExportDocument } from "../telepathicExchange/export";
 import { TelepathicExchangePanel } from "../features/conversations/TelepathicExchangePanel";
-import { TelepathicTrainingPanel } from "../features/training/TelepathicTrainingPanel";
+import { TelepathicTrainingPanel } from "../features/conversations/TelepathicTrainingPanel";
 import { TelepathicTranscript } from "./TelepathicTranscript";
 
 vi.mock("./SafeMarkdown", async original => {

@@ -18,7 +18,7 @@ describe("UNIFIED-MODULE-HELP boundaries", () => {
     const rv = read("./features/rvSessions/RvSessionsScreen.tsx");
     const ai = read("./features/aiCenter/AiCenterScreen.tsx");
     const training = read("./features/training/TrainingScreen.tsx");
-    const telepathicTraining = read("./features/training/TelepathicTrainingPanel.tsx");
+    const telepathicTraining = read("./features/conversations/TelepathicTrainingPanel.tsx");
     const research = read("./features/research/ResearchScreen.tsx");
     const builder = read("./features/research/ResearchBuilder.tsx");
 

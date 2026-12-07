@@ -36,7 +36,7 @@ requireContains("src/storage/databaseWriteOperations.ts", expiryGuard, "telepath
 requireContains("src-tauri/src/database.rs", expiryGuard, "telepathic lease expiry guard in Rust registry");
 requireFile("src/telepathicExchange/trainingPreflight.ts");
 requireFile("src/telepathicExchange/conversationPreflight.ts");
-requireContains("src/features/training/TelepathicTrainingPanel.tsx", 'protocolVersion:"fixed_lead_v1"', "Training fixed lead protocol");
+requireContains("src/features/conversations/TelepathicTrainingPanel.tsx", 'protocolVersion:"fixed_lead_v1"', "Training fixed lead protocol");
 requireContains("src/features/conversations/TelepathicExchangePanel.tsx", 'protocolVersion:"fixed_lead_v1"', "Conversation fixed lead protocol");
 requireContains("src/telepathicExchange/providerGateway.ts", "preflightTelepathicPacket", "actual packet capacity validation");
 requireContains("src/telepathicExchange/providerGateway.ts", "viewerResponseCompletion", "semantic output validation");

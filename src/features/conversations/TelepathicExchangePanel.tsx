@@ -178,6 +178,7 @@ export function TelepathicExchangePanel({ copy, settings, profile, workspace, re
       if (cancelled || epoch !== detailGeneration.current) return;
       const recentView = recent ? await loadTelepathicConversationView(repository, recent.seriesId) : null;
       if (!cancelled && epoch === detailGeneration.current) {
+        if (recentView && recentView.config.seriesWorkspaceId !== workspace.id) throw new Error("Exchange not found in this Workspace.");
         setActiveSeries(recentView);
         setViewRoundId(recentView?.rounds[Math.min(recentView.currentRoundIndex, Math.max(0, recentView.rounds.length - 1))]?.assignment.roundId ?? null);
       }

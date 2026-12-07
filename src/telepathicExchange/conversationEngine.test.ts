@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ProviderChatAttempt } from "../providers/requestExecutor";
 import type { ProviderConfig, ProviderModel } from "../providers/types";
 import {
   advanceTelepathicConversationSeries,
   confirmHumanTelepathicTransmission,
   createTelepathicSeriesState,
+  runNextTelepathicAiRound,
   saveHumanTelepathicFirstBlind,
   saveHumanTelepathicReflection,
   saveHumanTelepathicTarget,
@@ -58,6 +59,24 @@ const config: TelepathicSeriesConfig = {
 };
 
 describe("Conversation telepathic exchange human interaction", () => {
+  it("rejects a Conversation series at the AI-only entry before a lease, a write or a provider call", async () => {
+    const store = new InMemoryTelepathicExchangeStore();
+    const wrongMode = { ...config, senderPolicy: { kind: "fixed_ai", participantId: ai.id } } satisfies TelepathicSeriesConfig;
+    const series = createTelepathicSeriesState(wrongMode);
+    await store.saveTelepathicSeries(series);
+    const lease = vi.spyOn(store, "withTelepathicSeriesLease");
+    const save = vi.spyOn(store, "saveTelepathicSeries");
+    const providerAttempt = vi.fn<ProviderChatAttempt>();
+    const resolveRoute = vi.fn<() => Promise<ResolvedTelepathicAiRoute>>();
+    await expect(runNextTelepathicAiRound({ store, resolveRoute, providerAttempt }, config.seriesId))
+      .rejects.toThrow("AI-only");
+    expect(lease).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(resolveRoute).not.toHaveBeenCalled();
+    expect(providerAttempt).not.toHaveBeenCalled();
+    expect(await store.getTelepathicSeries(config.seriesId)).toEqual(series);
+  });
+
   it("runs human-sender and human-receiver rounds without revealing target or prior-round data early", async () => {
     const store = new InMemoryTelepathicExchangeStore();
     const captured: string[] = [];

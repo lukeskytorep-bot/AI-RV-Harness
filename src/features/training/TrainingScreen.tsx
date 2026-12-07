@@ -9,7 +9,7 @@ import { withWorkflow } from "../../application/workflowOwnership";
 import { useWorkflowOwnership } from "../../components/useWorkflowOwnership";
 import { TooltipButton } from "../../components/TooltipButton";
 import { HistoryPanelShell } from "../../components/HistoryPanelShell";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps } from "react";
 import { Archive, Check, CircleStop, Database, Download, FileCheck2, GraduationCap, List, Play, ShieldCheck, Sparkles } from "lucide-react";
 import type { getCopy } from "../../i18n";
 import { aiIsBeDisplayName } from "../../domain/isBeIdentity";
@@ -50,7 +50,6 @@ import { canResumeTrainingRun, canResumeOrEndTrainingRun, isTrainingRunUserFinis
 import type { AppSettings, Profile, Workspace } from "../../types";
 import { SessionInspection } from "../../components/SessionInspection";
 import { executeTrainingRun } from "./trainingExecution";
-import { TelepathicTrainingPanel } from "./TelepathicTrainingPanel";
 import { prepareTrainingRunResume } from "./trainingResumeRecovery";
 import { endTrainingRun } from "./trainingTermination";
 
@@ -87,15 +86,7 @@ export function TrainingScreen({ copy, settings, profiles, workspaces, repositor
   const dialogs = useAppDialogs();
   const language = resolveSessionLanguage(settings.interfaceLanguage, settings.sessionLanguage);
   const text = labels(pl);
-  const [surface, setSurface] = useState<"standard" | "telepathic">("standard");
   const [helpOpen, setHelpOpen] = useState(false);
-  const [telepathicBusy, setTelepathicBusy] = useState(false);
-  const telepathicBusyGuard = useRef(false);
-  const handleTelepathicBusyChange = useCallback((nextBusy: boolean) => {
-    telepathicBusyGuard.current = nextBusy;
-    setTelepathicBusy(nextBusy);
-    onOperationBusyChange?.(nextBusy);
-  }, [onOperationBusyChange]);
   const [profileId, setProfileId] = useState(profiles[0]?.id ?? "");
   const profile = profiles.find((item) => item.id === profileId) ?? null;
   const technicalWorkspace = resolveTechnicalWorkspaceForProfile(workspaces, profileId);
@@ -426,23 +417,9 @@ export function TrainingScreen({ copy, settings, profiles, workspaces, repositor
     } catch (cause) { setError(errorText(cause)); }
   };
 
-  if (surface === "telepathic") return <div className="page training-page">
-    <PageHeader title={text.training} subtitle={pl ? "Kontrolowany trening telepatyczny między 2–6 Profilami AI." : "Controlled telepathic training between 2–6 AI Profiles."} action={<ModuleHelpButton label={pl ? "Jak działa trening telepatyczny AI–AI?" : "How does AI–AI Telepathic Training work?"} icon={GraduationCap} expanded={helpOpen} controlsId="training-help-panel" onToggle={() => setHelpOpen((current) => !current)} />} />
-    {helpOpen && <TelepathicTrainingHelpPanel pl={pl} />}
-    <div className="conversation-surface-switch training-surface-switch" role="tablist" aria-label={pl ? "Tryb treningu" : "Training mode"}>
-      <button role="tab" aria-selected={false} disabled={telepathicBusy} onClick={() => { if (!telepathicBusyGuard.current) setSurface("standard"); }}>{pl ? "Standardowy trening RV" : "Standard RV Training"}</button>
-      <button role="tab" aria-selected={true} className="active">{pl ? "Trening telepatyczny AI–AI" : "AI–AI Telepathic Training"}</button>
-    </div>
-    <TelepathicTrainingPanel copy={copy} settings={settings} profiles={profiles} workspaces={workspaces} repository={repository} onBusyChange={handleTelepathicBusyChange} />
-  </div>;
-
   return <div className="page training-page">
     <PageHeader title={text.training} subtitle={text.lead} action={<ModuleHelpButton label={pl ? "Jak działa AI Training?" : "How does AI Training work?"} icon={GraduationCap} expanded={helpOpen} controlsId="training-help-panel" onToggle={() => setHelpOpen((current) => !current)} />} />
     {helpOpen && <TrainingHelpPanel pl={pl} packTotal={pack.total} packValid={pack.valid} />}
-    <div className="conversation-surface-switch training-surface-switch" role="tablist" aria-label={pl ? "Tryb treningu" : "Training mode"}>
-      <button role="tab" aria-selected={true} className="active">{pl ? "Standardowy trening RV" : "Standard RV Training"}</button>
-      <button role="tab" aria-selected={false} disabled={busy || trainingOperationPending} onClick={() => { if (!trainingOperationGuard.current) setSurface("telepathic"); }}>{pl ? "Trening telepatyczny AI–AI" : "AI–AI Telepathic Training"}</button>
-    </div>
     <div className={`training-layout ${historyOpen ? "history-open" : "history-collapsed"}`}>
       <section className="panel training-config">
         <TrainingSection title={text.identity}>
@@ -572,12 +549,6 @@ function TrainingHelpPanel({ pl, packTotal, packValid }: { pl: boolean; packTota
   return <ModuleHelpPanel id="training-help-panel" title={pl ? "Jak działa AI Training?" : "How does AI Training work?"} icon={GraduationCap}>
     <div className="module-help-meta"><span className={packValid ? "status-chip ready" : "status-chip next"}>{packTotal}/94</span></div>
     {pl ? <PolishTrainingHelp /> : <EnglishTrainingHelp />}
-  </ModuleHelpPanel>;
-}
-
-function TelepathicTrainingHelpPanel({ pl }: { pl: boolean }) {
-  return <ModuleHelpPanel id="training-help-panel" title={pl ? "Jak działa trening telepatyczny AI–AI?" : "How does AI–AI Telepathic Training work?"} icon={GraduationCap}>
-    <p>{pl ? "W każdej rundzie jeden Profil AI przygotowuje i zamraża cel, a pozostałe opisują własne wrażenia bez znajomości celu. Prowadzący jest wybierany przed startem i pozostaje ten sam przez całą serię. Twórca celu otrzymuje losowy obszar, ukryty przed odbiorcami. Po pierwszych opisach może poprowadzić do trzech dodatkowych cykli. Refleksje AI po Reveal i całej serii powstają automatycznie. Zgoda nadal kontroluje wymianę wypowiedzi. Zatrzymaj przerywa dalsze wysyłanie; metryki pokazują rzeczywiste wywołania i niepełny koszt. Operator widzi pełny przebieg, ale modele przed Revealem otrzymują wyłącznie dane dozwolone dla swojej roli. Training korzysta z zamrożonych Field Guide i Viewer Notes, ale nigdy ich nie aktualizuje." : "In each round one AI Profile prepares and locks a target while the others describe their impressions without seeing it. The lead is selected before start and stays the same throughout the series. The target creator receives a random area hidden from receivers. After initial descriptions, the lead may conduct up to three additional cycles. Post-Reveal and final AI reflections run automatically. Consent still controls sharing. Stop interrupts further dispatch; metrics show actual calls and incomplete cost. The operator can see the full run, while models receive only role-appropriate information before Reveal. Training uses frozen Field Guide and Viewer Notes but never updates them."}</p>
   </ModuleHelpPanel>;
 }
 

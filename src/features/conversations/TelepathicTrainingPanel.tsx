@@ -154,7 +154,10 @@ export function TelepathicTrainingPanel({ settings, profiles, workspaces, reposi
       const recent = await history.recentActive(page);
       if (cancelled || epoch !== detailGeneration.current) return;
       const state = recent ? await repository.getTelepathicSeries(recent.seriesId) : null;
-      if (!cancelled && epoch === detailGeneration.current) applyActiveSeries(state);
+      if (!cancelled && epoch === detailGeneration.current) {
+        if (state && state.config.mode !== "ai_ai_training") throw new Error("Training series not found.");
+        applyActiveSeries(state);
+      }
 
     })().catch((cause) => { if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause)); });
     return () => { cancelled = true; };
@@ -288,7 +291,7 @@ export function TelepathicTrainingPanel({ settings, profiles, workspaces, reposi
 
   const continueTraining = async (seriesId: string): Promise<TelepathicSeriesState> => {
       let current = await repository!.getTelepathicSeries(seriesId);
-      if (!current) throw new Error("Telepathic Training series not found.");
+      if (!current || current.config.mode !== "ai_ai_training") throw new Error("Telepathic Training series not found.");
       if (current.status === "blocked") current = await resumeBlockedTelepathicSeries(engineDeps(), current.config.seriesId);
       while (current.status !== "completed" && current.status !== "cancelled") {
         stopController.current?.signal.throwIfAborted();

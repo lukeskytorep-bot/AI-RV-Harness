@@ -17,7 +17,7 @@ vi.mock("../../telepathicExchange/providerGateway",async original=>({...await or
 import {BrowserTelepathicExchangeRepository} from "../../storage/browser/telepathicExchangeRepository";
 import {createTelepathicSeriesState} from "../../telepathicExchange/engine";
 import {TelepathicExchangePanel} from "./TelepathicExchangePanel";
-import {TelepathicTrainingPanel} from "../training/TelepathicTrainingPanel";
+import {TelepathicTrainingPanel} from "./TelepathicTrainingPanel";
 for(const mode of ["conversation_exchange","ai_ai_training"] as const) for(const change of ["temperature","reasoning","manual_retry"] as const) it(`${mode} mounted Resume rejects ${change} drift before another dispatch`,async()=>{
  (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
  localStorage.clear();mock.dispatch.mockReset();const container=document.createElement("div");document.body.append(container);const root=createRoot(container);

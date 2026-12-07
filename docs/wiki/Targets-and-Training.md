@@ -24,7 +24,7 @@ Training's top breadcrumb is neutral. New-run settings are separate from a saved
 
 ## AI–AI Telepathic Training
 
-This is a separate workflow for 2–6 Profiles. New fixed-lead series freeze the selected lead, participants, routes, learning and per-round geography. Each round locks a new target, permits up to three additional lead-guided cycles, then Reveal/reflections. It reads frozen Field Guide/Notes and never updates them. Legacy series retain their saved protocol/policy.
+Open **Conversations → Telepathic exchange → AI ↔ AI** for this workflow with 2–6 Profiles. Existing AI-only series are available from the same view. Choose **Human + AI** for a series with a human participant. New fixed-lead series freeze the selected lead, participants, routes, learning and per-round geography. Each round locks a new target, permits up to three additional lead-guided cycles, then Reveal/reflections. It reads frozen Field Guide/Notes and never updates them. Legacy series retain their saved protocol/policy.
 
 ## Continuity after optional learning failure
 

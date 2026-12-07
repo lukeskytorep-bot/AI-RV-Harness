@@ -67,8 +67,19 @@ function rememberTelepathicResult(deps: TelepathicExchangeEngineDependencies, er
   if (!results) { results = new Map(); bufferedTelepathicResults.set(recoveryOwner(deps), results); }
   results.set(error.telepathicCall.seriesId, structuredClone(error.telepathicCall));
 }
-async function readTelepathicRunCheckpoint(deps: TelepathicExchangeEngineDependencies, seriesId: string): Promise<TelepathicSeriesState | null> {
+function assertAiOnlyRound(state: TelepathicSeriesState | null): asserts state is TelepathicSeriesState {
+  if (!state) throw new Error("Telepathic series not found.");
+  // Legacy all-AI series can have the Conversation mode in their saved config.
+  if (state.config.participants.some(item => item.kind === "human")) {
+    throw new Error("This controller runs AI-only telepathic exchanges.");
+  }
+}
+
+async function readTelepathicRunCheckpoint(
+  deps: TelepathicExchangeEngineDependencies, seriesId: string, assertMode?: typeof assertAiOnlyRound,
+): Promise<TelepathicSeriesState | null> {
   const state = await deps.store.getTelepathicSeries(seriesId);
+  assertMode?.(state);
   if (state) {
     if (state.config.trainingTargetCodePolicy !== undefined && state.config.seriesId !== seriesId) throw new Error("Frozen Telepathic Training series identity does not match the checkpoint.");
     await restoreTelepathicTrainingTargetCode(state);
@@ -943,8 +954,9 @@ export async function advanceTelepathicConversationSeries(deps: TelepathicExchan
  * sent again. `uncertain`/dispatched calls remain a manual-resolution barrier.
  */
 export async function runNextTelepathicAiRound(deps: TelepathicExchangeEngineDependencies, seriesId: string): Promise<TelepathicSeriesState> {
+  assertAiOnlyRound(await deps.store.getTelepathicSeries(seriesId));
   return withTelepathicSeriesRunLock(deps, seriesId, async () => {
-  const state = await readTelepathicRunCheckpoint(deps, seriesId);
+  const state = await readTelepathicRunCheckpoint(deps, seriesId, assertAiOnlyRound);
   if (!state) throw new Error("Telepathic series not found.");
     assertSeriesNotEnded(state);
     if (state.config.protocolVersion === "fixed_lead_v1" && state.currentRoundIndex >= state.rounds.length && state.finalization !== "completed") return finalizeSeries(deps,state);

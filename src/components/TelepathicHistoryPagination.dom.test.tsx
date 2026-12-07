@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-import { TelepathicTrainingPanel } from "../features/training/TelepathicTrainingPanel";
+import { TelepathicTrainingPanel } from "../features/conversations/TelepathicTrainingPanel";
 import { TelepathicExchangePanel } from "../features/conversations/TelepathicExchangePanel";
 import { BrowserTelepathicExchangeRepository } from "../storage/browser/telepathicExchangeRepository";
 import { createTelepathicSeriesState } from "../telepathicExchange/engine";

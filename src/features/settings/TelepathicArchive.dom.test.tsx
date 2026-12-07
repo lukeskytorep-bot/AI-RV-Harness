@@ -3,7 +3,7 @@ import {act} from "react";
 import {createRoot} from "react-dom/client";
 import {expect,it,vi} from "vitest";
 import {SettingsScreen} from "./SettingsScreen";
-import {TelepathicTrainingPanel} from "../training/TelepathicTrainingPanel";
+import {TelepathicTrainingPanel} from "../conversations/TelepathicTrainingPanel";
 import {TelepathicExchangePanel} from "../conversations/TelepathicExchangePanel";
 import {BrowserTelepathicExchangeRepository} from "../../storage/browser/telepathicExchangeRepository";
 import {createTelepathicSeriesState} from "../../telepathicExchange/engine";

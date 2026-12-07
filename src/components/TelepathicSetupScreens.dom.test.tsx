@@ -15,8 +15,10 @@ const execution = vi.hoisted(() => ({ advance: vi.fn(), next: vi.fn() }));
 vi.mock("../telepathicExchange/engine", async original => ({ ...await original<typeof import("../telepathicExchange/engine")>(), advanceTelepathicConversationSeries: execution.advance, runNextTelepathicAiRound: execution.next }));
 import { TelepathicSeriesCheckpointError } from "../telepathicExchange/engine";
 import { legacyLeadState as createTelepathicSeriesState } from "../telepathicExchange/__fixtures__/legacyLeadState";
-import { TelepathicTrainingPanel } from "../features/training/TelepathicTrainingPanel";
+import { TelepathicTrainingPanel } from "../features/conversations/TelepathicTrainingPanel";
 import { TelepathicExchangePanel } from "../features/conversations/TelepathicExchangePanel";
+import { ConversationsScreen } from "../features/conversations/ConversationsScreen";
+vi.mock("../features/conversations/ChatPanel", () => ({ ChatPanel: () => null }));
 
 let host: HTMLDivElement, root: Root;
 beforeEach(() => {
@@ -57,7 +59,7 @@ function isolatedFixtureStorage(): Storage {
     clear: () => keys().forEach(key => localStorage.removeItem(key)),
   };
 }
-function fixture(mode: TelepathicMode, pl = false) {
+function fixture(mode: TelepathicMode, pl = false, throughConversations = false) {
   let profiles = ["a", "b", "c"].map(id => ({ id, name: id.toUpperCase(), ...(id === "a" ? { targetCodeMode: "without_code" as const } : {}) } as Profile));
   const workspace = { id: "human-w", profileId: "human", name: "Human", kind: "conversation", createdAt: "t" } as Workspace;
   let workspaces = profiles.map(p => ({ id: `w-${p.id}`, profileId: p.id, name: `Workspace ${p.id}`, kind: mode === "ai_ai_training" ? "rv" : "conversation", createdAt: "t" } as Workspace));
@@ -72,10 +74,20 @@ function fixture(mode: TelepathicMode, pl = false) {
     getExistingFieldGuideBundle: vi.fn(async () => null), getExistingViewerNoteBundle: vi.fn(async () => null),
   }) as unknown as AppRepository;
   const settings = { ...createDefaultSettings(), interfaceLanguage: pl ? "pl" as const : "en" as const, sessionLanguage: pl ? "pl" as const : "en" as const };
-  const render = async () => act(async () => {
-    const props = { repository, settings, copy: getCopy(settings.interfaceLanguage), profiles, workspaces };
-    root.render(mode === "ai_ai_training" ? <TelepathicTrainingPanel {...props} /> : <TelepathicExchangePanel {...props} profile={{ id: "human", name: "Human" } as Profile} workspace={workspace} />);
-  });
+  const render = async () => {
+    await act(async () => {
+      const props = { repository, settings, copy: getCopy(settings.interfaceLanguage), profiles, workspaces };
+      const profile = { id: "human", name: "Human" } as Profile;
+      if (throughConversations) root.render(<ConversationsScreen {...props} profile={profile} workspace={workspace}
+        createdNotice={null} onDismissCreatedNotice={() => {}} onProfileChange={() => {}} />);
+      else root.render(mode === "ai_ai_training"
+        ? <TelepathicTrainingPanel {...props} /> : <TelepathicExchangePanel {...props} profile={profile} workspace={workspace} />);
+    });
+    if (throughConversations && !host.querySelector(".telepathic-kind-switch")) {
+      await click(host.querySelectorAll<HTMLButtonElement>(".conversation-surface-switch [role=tab]")[1]);
+      if (mode === "ai_ai_training") await click(textButton("AI ↔ AI"));
+    }
+  };
   const labels = { participants: pl ? "Zatwierdź uczestników" : "Confirm participants", lead: pl ? "Zatwierdź prowadzącego" : "Confirm lead", edit: pl ? "Zmień uczestników" : "Change participants", start: mode === "ai_ai_training" ? (pl ? "Rozpocznij trening telepatyczny" : "Start telepathic training") : (pl ? "Rozpocznij wymianę" : "Start exchange") };
   const pick = async (index: number) => click(step(1).querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[index]);
   const selectLead = async (id = "b") => {
@@ -114,7 +126,7 @@ function fixture(mode: TelepathicMode, pl = false) {
 
 for (const pl of [false, true]) for (const mode of ["ai_ai_training", "conversation_exchange"] as const) {
   it(`${mode}/${pl ? "PL" : "EN"}: requires valid participants then explicit lead; edit and removal invalidate Start`, async () => {
-    const f = fixture(mode, pl); await f.render();
+    const f = fixture(mode, pl, true); await f.render();
     expect(action(f.labels.participants).disabled).toBe(true); expect(textButton(f.labels.start).disabled).toBe(true);
     expect(step(2).querySelector("select")!.matches(":disabled")).toBe(true);
     await f.pick(0);
@@ -138,6 +150,9 @@ for (const pl of [false, true]) for (const mode of ["ai_ai_training", "conversat
     const before = await f.repository.listTelepathicSeries(); expect(before).toHaveLength(0);
     await f.start();
     const [saved] = await f.repository.listTelepathicSeries();
+    expect(saved.config.mode).toBe(mode);
+    expect(saved.config.seriesWorkspaceId).toBe(mode === "ai_ai_training" ? "w-a" : "human-w");
+    expect(saved.config.participants.some(participant => participant.kind === "human")).toBe(mode === "conversation_exchange");
     expect(saved.config.leadInstructionVersion).toBe("fixed_lead_guidance_v2");
     expect(saved.config.senderPolicy).toEqual({ kind: "fixed_ai", participantId: "ai:a" });
     expect(saved.plan.rounds.every(r => r.senderParticipantId === "ai:a")).toBe(true);

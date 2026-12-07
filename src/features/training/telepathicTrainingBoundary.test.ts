@@ -2,12 +2,14 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const screen = readFileSync(new URL("./TrainingScreen.tsx", import.meta.url), "utf8");
-const panel = readFileSync(new URL("./TelepathicTrainingPanel.tsx", import.meta.url), "utf8");
+const conversations = readFileSync(new URL("../conversations/ConversationsScreen.tsx", import.meta.url), "utf8");
+const panel = readFileSync(new URL("../conversations/TelepathicTrainingPanel.tsx", import.meta.url), "utf8");
 
 describe("STEP 4B telepathic training UI boundary", () => {
-  it("keeps standard Training and AI-AI Telepathic Training as separate surfaces", () => {
-    expect(screen).toContain('"standard" | "telepathic"');
-    expect(screen).toContain("<TelepathicTrainingPanel");
+  it("keeps classic RV in Training and mounts the AI-only panel in Conversations", () => {
+    expect(screen).not.toContain("TelepathicTrainingPanel");
+    expect(screen).toContain("onOpenDreaming");
+    expect(conversations).toContain("<TelepathicTrainingPanel");
     expect(panel).toContain('mode: "ai_ai_training"');
     expect(panel).toContain("createTelepathicAiTrainingSeries");
   });

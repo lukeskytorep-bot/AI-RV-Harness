@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 
-const panel = fs.readFileSync(new URL("./TelepathicTrainingPanel.tsx", import.meta.url), "utf8");
-const screen = fs.readFileSync(new URL("./TrainingScreen.tsx", import.meta.url), "utf8");
+const panel = fs.readFileSync(new URL("../conversations/TelepathicTrainingPanel.tsx", import.meta.url), "utf8");
+const screen = fs.readFileSync(new URL("../conversations/ConversationsScreen.tsx", import.meta.url), "utf8");
 
 describe("STEP 4B stabilization boundary", () => {
   it("raises application busy state synchronously before async work", () => {
@@ -12,10 +12,12 @@ describe("STEP 4B stabilization boundary", () => {
     expect(panel).toContain("onBusyChange?.(false);");
   });
 
-  it("uses a synchronous TrainingScreen guard when leaving telepathic training", () => {
-    expect(screen).toContain("const telepathicBusyGuard = useRef(false);");
-    expect(screen).toContain("telepathicBusyGuard.current = nextBusy;");
-    expect(screen).toContain('if (!telepathicBusyGuard.current) setSurface("standard")');
+  it("uses a synchronous Conversations guard when leaving either exchange variant", () => {
+    expect(screen).toContain("const operationBusyRef = useRef(false);");
+    expect(screen).toContain("operationBusyRef.current = busy;");
+    expect(screen).toContain('if (!operationBusyRef.current) setExchangeKind("human-ai")');
+    expect(screen).toContain('if (!operationBusyRef.current) setExchangeKind("ai-ai")');
+    expect(screen).toContain('if (!operationBusyRef.current) setSurface("conversation")');
   });
 
   it("recovers the concrete series started by the failed operation", () => {
