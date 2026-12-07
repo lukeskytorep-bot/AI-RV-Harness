@@ -45,13 +45,14 @@ function recordedRoundEvents(seriesId: string, round: Round, events: TelepathicT
   return recorded;
 }
 
-export function TelepathicRound({ pl, seriesId, round, rounds, activeRoundIndex, participants, events, legacy, locked,
+export function TelepathicRound({ pl, seriesId, round, rounds, activeRoundIndex, seriesCancelled, participants, events, legacy, locked,
   topic, onRoundChange, callPresentation, humanAction }: {
   pl: boolean;
   seriesId: string;
   round: Round;
   rounds: Round[];
   activeRoundIndex: number;
+  seriesCancelled: boolean;
   participants: Participant[];
   events: TelepathicTranscriptEvent[];
   legacy?: boolean;
@@ -65,7 +66,10 @@ export function TelepathicRound({ pl, seriesId, round, rounds, activeRoundIndex,
   const revealed = Boolean(round.revealedAt);
   const targetStatus = round.targetStatus ?? round.target?.status;
   const human = participants.find(participant => participant.kind === "human");
-  const historyView = rounds[activeRoundIndex] && rounds[activeRoundIndex].assignment.roundId !== roundId;
+  // Ending a series preserves its last execution cursor for the round picker.
+  const activeRound = seriesCancelled ? undefined : rounds[activeRoundIndex];
+  const laterActiveRound = activeRound?.assignment.roundId !== roundId ? activeRound : undefined;
+  const recordedHistoryView = !activeRound && rounds.some(item => item.assignment.roundId === roundId);
   const ordered = [...participants.filter(p => p.id === leadId), ...participants.filter(p => p.id !== leadId)];
   const publicEvents = recordedRoundEvents(seriesId, round, events);
   const receiverDone = round.assignment.receiverParticipantIds.length > 0 && round.assignment.receiverParticipantIds.every(id =>
@@ -92,7 +96,8 @@ export function TelepathicRound({ pl, seriesId, round, rounds, activeRoundIndex,
         <h3>{pl ? "Runda" : "Round"} {roundNumber} / {rounds.length}</h3>
         <span className="telepathic-status-chip">{topic ?? (pl ? "Temat ukryty" : "Topic hidden")}</span>
       </div>
-      {historyView && <small>{pl ? "Oglądasz wcześniejszą rundę. Aktywna runda" : "Viewing an earlier round. Active round"} · {activeRoundIndex + 1}</small>}
+      {laterActiveRound && <small>{pl ? "Oglądasz wcześniejszą rundę. Aktywna runda" : "Viewing an earlier round. Active round"} · {laterActiveRound.assignment.roundNumber}</small>}
+      {recordedHistoryView && <small>{pl ? "Przeglądasz zapisane rundy serii." : "Viewing recorded series rounds."}</small>}
       {round.status === "cancelled" && <small>{pl ? "Runda anulowana" : "Round cancelled"}</small>}
       <ol className="telepathic-progress" aria-label={pl ? "Etapy rundy" : "Round stages"}>
         {progress.map(({ text, done }, index) => <li key={text} data-done={done} aria-current={index === currentStage ? "step" : undefined}>

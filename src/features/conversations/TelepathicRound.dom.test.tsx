@@ -57,7 +57,7 @@ it.each(["conversation_exchange", "ai_ai_training"] as const)("%s keeps private 
     const view = mode === "conversation_exchange" ? buildTelepathicConversationView(state) : undefined;
     const viewedRound = view?.rounds[0] ?? round;
     root.render(<TelepathicRound pl={false} seriesId={config.seriesId} round={viewedRound} rounds={view?.rounds ?? state.rounds}
-      activeRoundIndex={0} participants={participants} events={view?.transcript ?? visibleTranscript(state)} locked={false}
+      activeRoundIndex={0} seriesCancelled={false} participants={participants} events={view?.transcript ?? visibleTranscript(state)} locked={false}
       onRoundChange={onRoundChange} topic={view?.rounds[0].topic && "Location"} />);
   });
 
@@ -84,6 +84,35 @@ it.each(["conversation_exchange", "ai_ai_training"] as const)("%s keeps private 
   expect(host.textContent).toContain("BLIND_PRIVATE");
   expect(host.textContent).toContain("REFLECTION_PRIVATE");
   expect(host.querySelectorAll(".telepathic-chronology li")).toHaveLength(4);
+
+  // A terminal cursor legitimately points after the last round. The UI must
+  // still describe a selected saved round as historical, in both languages.
+  for (const language of [false, true]) {
+    const view = mode === "conversation_exchange" ? buildTelepathicConversationView(state) : undefined;
+    await act(async () => root.render(<TelepathicRound pl={language} seriesId={config.seriesId}
+      round={view?.rounds[0] ?? state.rounds[0]} rounds={view?.rounds ?? state.rounds}
+      activeRoundIndex={state.rounds.length} seriesCancelled={false} participants={participants}
+      events={view?.transcript ?? visibleTranscript(state)} locked={false} onRoundChange={onRoundChange} />));
+    expect(host.textContent).toContain(language ? "Przeglądasz zapisane rundy serii." : "Viewing recorded series rounds.");
+
+    await act(async () => root.render(<TelepathicRound pl={language} seriesId={config.seriesId}
+      round={view?.rounds[0] ?? state.rounds[0]} rounds={view?.rounds ?? state.rounds}
+      activeRoundIndex={1} seriesCancelled={false} participants={participants}
+      events={view?.transcript ?? visibleTranscript(state)} locked={false} onRoundChange={onRoundChange} />));
+    expect(host.textContent).toContain(language
+      ? "Oglądasz wcześniejszą rundę. Aktywna runda · 2"
+      : "Viewing an earlier round. Active round · 2");
+
+    await act(async () => root.render(<TelepathicRound pl={language} seriesId={config.seriesId}
+      round={view?.rounds[0] ?? state.rounds[0]} rounds={view?.rounds ?? state.rounds}
+      activeRoundIndex={1} seriesCancelled participants={participants}
+      events={view?.transcript ?? visibleTranscript(state)} locked={false} onRoundChange={onRoundChange} />));
+    expect(host.textContent).toContain(language ? "Przeglądasz zapisane rundy serii." : "Viewing recorded series rounds.");
+    expect(host.textContent).not.toMatch(/Aktywna runda|Active round/);
+    const buttons = host.querySelectorAll<HTMLButtonElement>(".telepathic-round-picker button");
+    expect(buttons[0].getAttribute("aria-pressed")).toBe("true");
+    expect(buttons[1].disabled).toBe(false);
+  }
 
   delete round.revealedAt;
   round.status = "cancelled";

@@ -646,7 +646,8 @@ export function TelepathicExchangePanel({ copy, settings, profile, workspace, re
         disabled={busy || unavailable || checkpointFailure} onChange={value => void execute(() => setTelepathicRecoveryPolicy(engineDeps(), activeSeries.config.seriesId, value))} />}
 
     {visibleRound && <TelepathicRound pl={pl} seriesId={activeSeries.config.seriesId} round={visibleRound}
-      rounds={activeSeries.rounds} activeRoundIndex={activeSeries.currentRoundIndex} participants={activeSeries.config.participants}
+      rounds={activeSeries.rounds} activeRoundIndex={activeSeries.currentRoundIndex} seriesCancelled={activeSeries.status === "cancelled"}
+      participants={activeSeries.config.participants}
       events={activeSeries.transcript ?? legacyEvents(activeSeries)} legacy={activeSeries.legacyTranscript} locked={busy || unavailable}
       onRoundChange={id => setViewRoundId(id === fallbackVisibleRound?.assignment.roundId ? null : id)} callPresentation={callPresentation} humanAction={humanAction}
       topic={roundTopic ? topicLabel(roundTopic, pl) : undefined} />}
