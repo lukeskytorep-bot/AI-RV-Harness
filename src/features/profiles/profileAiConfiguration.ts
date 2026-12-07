@@ -1,3 +1,4 @@
+import { assertDeepSeekDirectSettings } from "../../providers/deepseekDirect";
 import { isKnownZaiModel, ZAI_TOP_P_MIN } from "../../providers/zaiDirectReasoning";
 import type { getCopy } from "../../i18n";
 import { isRouteAllowedForCredential, splitModelRouteKey } from "../../modelRoutes";
@@ -89,16 +90,28 @@ export function buildProfileAiConfiguration(
     }
   } else if (viewerModel.capabilities.temperature.supported) {
     temperature = temperatureInput.trim() ? Number(temperatureInput) : defaultTemperatureForModel(viewerModel);
-    const capability = viewerModel.capabilities.temperature;
-    if (!Number.isFinite(temperature)) throw new Error(copy.temperatureInvalid);
-    if (
-      (capability.min !== undefined && temperature! < capability.min)
-      || (capability.max !== undefined && temperature! > capability.max)
-    ) {
-      throw new Error(copy.temperatureOutOfRange);
+    if (temperature !== undefined) {
+      const capability = viewerModel.capabilities.temperature;
+      if (!Number.isFinite(temperature)) throw new Error(copy.temperatureInvalid);
+      if (
+        (capability.min !== undefined && temperature < capability.min)
+        || (capability.max !== undefined && temperature > capability.max)
+      ) {
+        throw new Error(copy.temperatureOutOfRange);
+      }
     }
   }
 
+  if (provider.provider === "deepseek") {
+    const manualTopP = openRouterSampling?.enabled ? openRouterSampling.topP : undefined;
+    assertDeepSeekDirectSettings(viewerModel.modelId, {
+      ...(normalizedReasoning ? { reasoningEffort: normalizedReasoning } : {}),
+      ...(temperature !== undefined ? { temperature } : {}),
+      ...(manualTopP !== undefined ? { topP: manualTopP } : {}),
+      ...(openRouterSampling?.enabled && openRouterSampling.topK !== undefined ? { topK: openRouterSampling.topK } : {}),
+      ...(openRouterSampling?.enabled && openRouterSampling.seed !== undefined ? { seed: openRouterSampling.seed } : {}),
+    });
+  }
   const monitor = splitModelRouteKey(monitorModelKey);
   const judge = splitModelRouteKey(judgeModelKey);
   if (monitor && !isRouteAllowedForCredential(monitorModelKey, provider.credentialId, providers, models)) {
@@ -116,8 +129,12 @@ export function buildProfileAiConfiguration(
     ...(temperature !== undefined ? { defaultViewerTemperature: temperature } : {}),
     ...(provider.provider === "custom_openai" && customTemperatureMode && customTemperatureMode !== "legacy" ? { defaultViewerCustomTemperatureMode: customTemperatureMode } : {}),
     ...(provider.provider === "custom_openai" && customReasoningMode ? { defaultViewerCustomReasoningMode: customReasoningMode } : {}),
-    ...((provider.provider === "openrouter" || provider.provider === "custom_openai" || provider.provider === "mistral" || provider.provider === "blackbox" || provider.provider === "zai") && openRouterSampling !== undefined
+    ...((provider.provider === "openrouter" || provider.provider === "custom_openai" || provider.provider === "mistral" || provider.provider === "blackbox" || provider.provider === "zai" || provider.provider === "deepseek") && openRouterSampling !== undefined
       ? (() => {
+          if (provider.provider === "deepseek") {
+            const { enabled, topP } = openRouterSampling;
+            return { defaultViewerOpenRouterSampling: validateOpenRouterSamplingForProvider("deepseek", { enabled, topP }) };
+          }
           if (provider.provider === "zai") {
             const { enabled, topP } = openRouterSampling;
             if (topP !== undefined && (topP < ZAI_TOP_P_MIN || topP > 1)) throw new Error(copy.zaiTopPOutOfRange);

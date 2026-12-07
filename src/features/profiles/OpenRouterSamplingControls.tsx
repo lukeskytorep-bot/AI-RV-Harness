@@ -1,3 +1,4 @@
+import { isKnownDeepSeekDirectModel } from "../../providers/deepseekDirect";
 import { isKnownZaiModel, ZAI_TOP_P_MIN } from "../../providers/zaiDirectReasoning";
 import type { getCopy } from "../../i18n";
 import type { ProviderKind, ProviderModel } from "../../providers/types";
@@ -14,6 +15,7 @@ export interface OpenRouterSamplingControlsProps extends OpenRouterSamplingUiSta
   copy: ReturnType<typeof getCopy>;
   model: ProviderModel | null;
   providerKind?: ProviderKind;
+  reasoning?: string;
   onEnabled: (value: boolean) => void;
   onTopP: (value: string) => void;
   onTopK: (value: string) => void;
@@ -38,6 +40,7 @@ export function OpenRouterSamplingControls({
   copy,
   model,
   providerKind,
+  reasoning,
   enabled,
   topP,
   topK,
@@ -53,10 +56,14 @@ export function OpenRouterSamplingControls({
   const ollamaCloud = providerKind === "ollama_cloud";
   const providerContractSampling = customOpenAi || mistralDirect || blackboxDirect || ollamaCloud;
   const zai = providerKind === "zai";
-  const topPMin = zai ? ZAI_TOP_P_MIN : 0;
-  const topPState = zai ? (isKnownZaiModel(model?.modelId) ? "supported" : "unknown") : providerContractSampling ? "supported" : openRouterSamplingModelCapabilityState(model, "top_p");
-  const topKState = providerContractSampling ? "supported" : openRouterSamplingModelCapabilityState(model, "top_k");
-  const seedState = providerContractSampling ? "supported" : openRouterSamplingModelCapabilityState(model, "seed");
+  const deepseek = providerKind === "deepseek";
+  const deepseekKnown = deepseek && isKnownDeepSeekDirectModel(model?.modelId);
+  const deepseekThinking = reasoning !== "none"; // Auto is ON/high.
+  const deepseekTopPSupported = deepseekKnown && (model?.modelId === "deepseek-flash" ? deepseekThinking : !deepseekThinking);
+  const topPMin = zai ? ZAI_TOP_P_MIN : deepseek && deepseekThinking ? 0.95 : 0;
+  const topPState = deepseek ? (deepseekTopPSupported ? "supported" : deepseekKnown ? "unsupported" : "unknown") : zai ? (isKnownZaiModel(model?.modelId) ? "supported" : "unknown") : providerContractSampling ? "supported" : openRouterSamplingModelCapabilityState(model, "top_p");
+  const topKState = deepseek ? "unsupported" : providerContractSampling ? "supported" : openRouterSamplingModelCapabilityState(model, "top_k");
+  const seedState = deepseek ? "unsupported" : providerContractSampling ? "supported" : openRouterSamplingModelCapabilityState(model, "seed");
   const topPDisabled = !enabled || topPState !== "supported";
   const topKDisabled = !enabled || topKState !== "supported";
   const seedDisabled = !enabled || seedState !== "supported";
@@ -80,7 +87,7 @@ export function OpenRouterSamplingControls({
           {topP === "" && <small className="sampling-auto-state">{copy.samplingAutoInactive}</small>}
           <small>{copy.topPLead}</small>
         </label>
-        {!zai && <>
+        {!zai && !deepseek && <>
         <label>
           <span>Top K <small className={`sampling-capability ${topKState}`}>{capabilityLabel(copy, topKState)}</small></span>
           <input aria-label="Top K" type="range" min="0" max="200" step="1" value={topKRange} disabled={topKDisabled} onChange={(event) => onTopK(event.target.value)} />
@@ -101,7 +108,8 @@ export function OpenRouterSamplingControls({
         </label>
         </>}
       </div>
-      <small className="sampling-runtime-note">{zai ? copy.samplingZaiRuntimeLead : customOpenAi ? copy.samplingCustomRuntimeLead : mistralDirect ? copy.samplingMistralRuntimeLead : blackboxDirect ? copy.samplingBlackboxRuntimeLead : ollamaCloud ? copy.samplingOllamaCloudRuntimeLead : copy.samplingRuntimeLead}</small>
+      {deepseek && <small className="sampling-runtime-note">{copy.home === "Home" ? "DeepSeek direct: Flash uses top_p only with thinking ON (0.95–1); V4 Pro only with thinking OFF. top_k and seed are unavailable. Auto omits the parameter." : "DeepSeek direct: Flash używa top_p tylko przy myśleniu ON (0,95–1); V4 Pro tylko przy OFF. top_k i seed są niedostępne. Auto pomija parametr."}</small>}
+      {!deepseek && <small className="sampling-runtime-note">{zai ? copy.samplingZaiRuntimeLead : customOpenAi ? copy.samplingCustomRuntimeLead : mistralDirect ? copy.samplingMistralRuntimeLead : blackboxDirect ? copy.samplingBlackboxRuntimeLead : ollamaCloud ? copy.samplingOllamaCloudRuntimeLead : copy.samplingRuntimeLead}</small>}
     </div>
   </details>;
 }

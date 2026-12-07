@@ -9,7 +9,7 @@ export const DEFAULT_VIEWER_TEMPERATURE = 0.9;
 export const MAX_PROFILE_SYSTEM_PROMPT_LENGTH = 100_000;
 
 export function defaultTemperatureForModel(model: ProviderModel | null): number | undefined {
-  if (!model?.capabilities.temperature.supported) return undefined;
+  if (!model?.capabilities.temperature.supported || model.provider === "deepseek") return undefined;
   const { min, max } = model.capabilities.temperature;
   return Math.min(max ?? DEFAULT_VIEWER_TEMPERATURE, Math.max(min ?? DEFAULT_VIEWER_TEMPERATURE, DEFAULT_VIEWER_TEMPERATURE));
 }
@@ -39,14 +39,18 @@ export function profileGenerationDefaults(
   const requested: GenerationSettings = {
     ...(customTemperatureMode ? { customTemperatureMode } : {}),
     ...(customReasoningMode ? { customReasoningMode } : {}),
-    ...(useCalibratedPair && reasoningEffortForModel(model, profile?.defaultViewerReasoningEffort)
-      ? { reasoningEffort: profile!.defaultViewerReasoningEffort }
+    ...(useCalibratedPair && profile?.defaultViewerReasoningEffort &&
+      (model.provider === "deepseek" || reasoningEffortForModel(model, profile.defaultViewerReasoningEffort))
+      ? { reasoningEffort: profile.defaultViewerReasoningEffort }
       : {}),
     ...(model.provider === "custom_openai" && useCalibratedPair && profile?.defaultViewerCustomTemperatureMode === "provider_default"
       ? {}
       : model.provider === "custom_openai" && useCalibratedPair && profile?.defaultViewerCustomTemperatureMode === "manual"
         ? (profile.defaultViewerTemperature !== undefined ? { temperature: profile.defaultViewerTemperature } : {})
-        : model.capabilities.temperature.supported
+        : model.provider === "deepseek"
+          ? (useCalibratedPair && profile?.defaultViewerTemperature !== undefined
+              ? { temperature: profile.defaultViewerTemperature } : {})
+          : model.capabilities.temperature.supported
           ? {
               temperature:
                 useCalibratedPair && profile?.defaultViewerTemperature !== undefined
@@ -62,9 +66,19 @@ export function profileGenerationDefaults(
         }
       : {}),
   };
-  const resolved = resolveGenerationSettings(model.capabilities, requested, { provider: model.provider });
+  // Never erase stored DeepSeek intent merely because the refreshed model list
+  // no longer supports it. An old effort (e.g. medium), legacy alias or manual
+  // temperature must fail closed at preflight rather than becoming Auto/ON.
+  // Other providers retain their existing capability-filtered defaults.
+  let effective: GenerationSettings;
+  try {
+    effective = resolveGenerationSettings(model.capabilities, requested, { provider: model.provider }).effective;
+  } catch (error) {
+    if (model.provider !== "deepseek") throw error;
+    effective = requested;
+  }
   return {
-    ...resolved.effective,
+    ...effective,
     ...(customTemperatureMode ? { customTemperatureMode } : {}),
     ...(customReasoningMode ? { customReasoningMode } : {}),
   };

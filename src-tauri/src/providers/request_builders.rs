@@ -24,6 +24,9 @@ pub(super) fn build_chat_request(request: &ProviderChatRequest, base: &str) -> R
         ProviderFamily::Anthropic => Ok(build_anthropic_request(request, base)),
         ProviderFamily::OpenaiCompatible => {
             let (url, body) = build_openai_compatible_request(request, base);
+            if matches!(request.provider, ProviderKind::Deepseek) {
+                return deepseek_direct_request(request, url, body);
+            }
             if !matches!(request.provider, ProviderKind::Zai) {
                 return Ok((url, body));
             }
@@ -58,7 +61,7 @@ pub(super) fn build_openai_compatible_request(request: &ProviderChatRequest, bas
     if let Some(value) = request.temperature {
         body.insert("temperature".into(), json!(value));
     }
-    if matches!(request.provider, ProviderKind::Openrouter | ProviderKind::CustomOpenai | ProviderKind::Mistral | ProviderKind::Blackbox) {
+    if matches!(request.provider, ProviderKind::Openrouter | ProviderKind::CustomOpenai | ProviderKind::Mistral | ProviderKind::Blackbox | ProviderKind::Deepseek) {
         if let Some(value) = request.top_p {
             body.insert("top_p".into(), json!(value));
         }
@@ -94,7 +97,7 @@ pub(super) fn build_openai_compatible_request(request: &ProviderChatRequest, bas
                 body.insert("reasoning_effort".into(), json!(value));
             }
         }
-    } else if !matches!(request.provider, ProviderKind::Zai) {
+    } else if !matches!(request.provider, ProviderKind::Zai | ProviderKind::Deepseek) {
         if let Some(value) = request.reasoning_transport_value.as_deref().or(request.reasoning_effort.as_deref()) {
             body.insert("reasoning_effort".into(), json!(value));
         }
@@ -123,6 +126,60 @@ pub(super) fn build_openai_compatible_request(request: &ProviderChatRequest, bas
         }
     }
     (endpoint(base, "chat/completions"), Value::Object(body))
+}
+
+/// DeepSeek Chat Completions: default (absent) is thinking ON/high.
+/// Never reinterpret OpenRouter reasoning transport or silently clamp samplers.
+fn deepseek_direct_request(request: &ProviderChatRequest, url: String, body: Value) -> Result<(String, Value), String> {
+    let Value::Object(mut body) = body else { unreachable!("OpenAI-compatible builder returns object") };
+    if request.reasoning_max_tokens.is_some() || request.top_k.is_some() || request.seed.is_some() {
+        return Err("DeepSeek direct does not support a separate reasoning budget, top_k or seed".into());
+    }
+    let known = matches!(request.model_id.as_str(), "deepseek-flash" | "deepseek-v4-pro");
+    if !known && (request.reasoning_effort.is_some() || request.temperature.is_some() || request.top_p.is_some()) {
+        return Err("Unknown DeepSeek direct model: manual reasoning and sampling require verified model metadata".into());
+    }
+    if request.reasoning_effort.is_none() && (request.reasoning_transport_kind.is_some() || request.reasoning_transport_value.is_some()) {
+        return Err("DeepSeek reasoning transport requires the original selected effort".into());
+    }
+    let thinking = request.reasoning_effort.as_deref() != Some("none");
+    if let Some(effort) = request.reasoning_effort.as_deref() {
+        if !matches!(effort, "none" | "low" | "high" | "max") {
+            return Err("DeepSeek direct supports only reasoning OFF, LOW, HIGH or MAX".into());
+        }
+        if effort == "none" {
+            if request.reasoning_transport_kind.as_deref() != Some("enabled_boolean")
+                || request.reasoning_transport_value.as_deref() != Some("false") {
+                return Err("DeepSeek OFF requires the explicit disabled thinking transport".into());
+            }
+            body.insert("thinking".into(), json!({"type":"disabled"}));
+        } else {
+            if request.reasoning_transport_kind.as_deref() != Some("effort")
+                || request.reasoning_transport_value.as_deref() != Some(effort) {
+                return Err("DeepSeek thinking effort transport does not match the selected effort".into());
+            }
+            body.insert("thinking".into(), json!({"type":"enabled"}));
+            body.insert("reasoning_effort".into(), json!(effort));
+        }
+    }
+    if let Some(temperature) = request.temperature {
+        if !temperature.is_finite() || !(0.0..=2.0).contains(&temperature) {
+            return Err("DeepSeek temperature must be between 0 and 2".into());
+        }
+        if thinking { return Err("DeepSeek ignores manual temperature in thinking mode".into()); }
+    }
+    if let Some(top_p) = request.top_p {
+        if !top_p.is_finite() || !(0.0 < top_p && top_p <= 1.0) {
+            return Err("DeepSeek top_p must be above 0 and at most 1".into());
+        }
+        if request.model_id == "deepseek-flash" {
+            if !thinking { return Err("DeepSeek Flash ignores top_p with thinking disabled".into()); }
+            if top_p < 0.95 { return Err("DeepSeek Flash clamps thinking top_p below 0.95".into()); }
+        } else if thinking {
+            return Err("DeepSeek V4 Pro ignores top_p in thinking mode".into());
+        }
+    }
+    Ok((url, Value::Object(body)))
 }
 
 fn openai_compatible_output_token_field(request: &ProviderChatRequest) -> &'static str {

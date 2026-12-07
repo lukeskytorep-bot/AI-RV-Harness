@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { ProviderModel } from "./providers/types";
 import type { Profile } from "./types";
 import { defaultTemperatureForModel, profileGenerationDefaults, profileSystemPromptSnapshot, reasoningEffortForModel } from "./profileViewerDefaults";
+import { normalizeModelDiscovery, resolveGenerationSettings } from "./providers/capabilities";
+import type { ProviderConfig } from "./providers/types";
 import { factoryViewerEditablePrompt, lockedViewerBaseVocabulary } from "./resources/systemPrompts";
 
 function model(overrides: Partial<ProviderModel["capabilities"]> = {}): ProviderModel {
@@ -101,6 +103,24 @@ describe("Profile Viewer defaults", () => {
   });
 
 
+
+  it("preserves incompatible saved DeepSeek reasoning and temperature so preflight rejects instead of silently choosing Auto", () => {
+    const config: ProviderConfig = { id: "deepseek", provider: "deepseek", label: "DeepSeek", credentialId: "cred", enabled: true, createdAt: "now", updatedAt: "now" };
+    const discovered = normalizeModelDiscovery(config, { data: [{ id: "deepseek-flash" }, { id: "deepseek-chat" }] });
+    const flash = discovered.find((item) => item.modelId === "deepseek-flash")!;
+    const alias = discovered.find((item) => item.modelId === "deepseek-chat")!;
+    const medium = { ...profile, defaultViewerModelId: "deepseek-flash", defaultViewerReasoningEffort: "medium" as const, defaultViewerTemperature: 0.6 };
+    const flashRequested = profileGenerationDefaults(medium, flash);
+    expect(flashRequested).toMatchObject({ reasoningEffort: "medium", temperature: 0.6 });
+    expect(() => resolveGenerationSettings(flash.capabilities, flashRequested, { provider: "deepseek" })).toThrow(/reasoning/i);
+
+    const legacy = { ...profile, defaultViewerModelId: "deepseek-chat", defaultViewerReasoningEffort: "none" as const, defaultViewerTemperature: 0.4 };
+    const legacyRequested = profileGenerationDefaults(legacy, alias);
+    expect(legacyRequested).toMatchObject({ reasoningEffort: "none", temperature: 0.4 });
+    expect(() => resolveGenerationSettings(alias.capabilities, legacyRequested, { provider: "deepseek" })).toThrow(/not verified/i);
+    expect(profileGenerationDefaults({ ...legacy, defaultViewerReasoningEffort: undefined }, alias).temperature).toBe(0.4);
+    expect(profileGenerationDefaults(profile, model())).toEqual({ reasoningEffort: "high", temperature: 1.1 });
+  });
 
   it("keeps Custom temperature legacy semantics but honors explicit provider-default and manual modes", () => {
     const custom = { ...model(), provider: "custom_openai" as const, capabilities: { ...model().capabilities, temperature: { supported: false, confidence: "unknown" as const } } };

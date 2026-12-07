@@ -1625,27 +1625,40 @@ async fn zai_direct_requires_done_and_surfaces_provider_error_after_output() {
 }
 
 #[test]
-fn direct0_characterizes_direct_provider_sampling_gate_without_enabling_it() {
-    for provider in [
-        ProviderKind::Openai,
-        ProviderKind::Deepseek,
-    ] {
-        let mut request = chat_request(provider, "direct-0-model");
-        request.top_p = Some(0.5);
-        request.top_k = Some(100);
-        request.seed = Some(42);
+fn direct0_openai_sampling_remains_blocked() {
+    let mut request = chat_request(ProviderKind::Openai, "direct-0-model");
+    request.top_p = Some(0.5);
+    request.top_k = Some(100);
+    request.seed = Some(42);
+    let error = validate_chat_request(&request).unwrap_err();
+    assert!(error.contains("additional sampling parameters are supported only"));
+    let base = provider_base_url(ProviderKind::Openai, None).unwrap();
+    let (_, body) = build_openai_compatible_request(&request, &base);
+    assert!(body.get("top_p").is_none());
+    assert!(body.get("top_k").is_none());
+    assert!(body.get("seed").is_none());
+}
 
-        let error = validate_chat_request(&request).unwrap_err();
-        assert!(error.contains("OpenRouter, Custom OpenAI-compatible, Mistral direct, or Blackbox"));
-
-        // Characterization only: even if a caller bypassed validation, the current
-        // generic builder does not leak the extra sampling fields to direct routes.
-        let base = provider_base_url(provider, None).unwrap();
-        let (_, body) = build_openai_compatible_request(&request, &base);
-        assert!(body.get("top_p").is_none(), "{provider:?} unexpectedly emitted top_p");
-        assert!(body.get("top_k").is_none(), "{provider:?} unexpectedly emitted top_k");
-        assert!(body.get("seed").is_none(), "{provider:?} unexpectedly emitted seed");
-    }
+#[test]
+fn direct5_deepseek_sampling_uses_model_specific_final_builder() {
+    let mut request = chat_request(ProviderKind::Deepseek, "deepseek-v4-pro");
+    request.reasoning_effort = Some("none".into());
+    request.reasoning_transport_kind = Some("enabled_boolean".into());
+    request.reasoning_transport_value = Some("false".into());
+    request.top_p = Some(0.7);
+    validate_chat_request(&request).unwrap();
+    let base = provider_base_url(ProviderKind::Deepseek, None).unwrap();
+    let (_, body) = build_chat_request(&request, &base).unwrap();
+    assert_eq!(body.get("top_p"), Some(&json!(0.7)));
+    assert_eq!(body["thinking"]["type"], "disabled");
+    request.top_k = Some(100);
+    assert!(build_chat_request(&request, &base).is_err());
+    request.top_k = None;
+    request.seed = Some(42);
+    assert!(build_chat_request(&request, &base).is_err());
+    request.seed = None;
+    request.model_id = "deepseek-flash".into();
+    assert!(build_chat_request(&request, &base).unwrap_err().contains("top_p"));
 }
 
 #[test]
@@ -3552,4 +3565,123 @@ fn custom_llama_thinking_replays_separate_reasoning_only_when_explicitly_enabled
     assert!(super::validation::validate_continuation_bindings(&request, "https://other.test/v1").is_err());
     request.custom_compatibility_profile = Some(CustomOpenAiCompatibilityProfile::Generic);
     assert!(super::validation::validate_continuation_bindings(&request, endpoint).is_err());
+}
+
+
+#[test]
+fn direct5_deepseek_chat_wire_matches_exact_model_and_thinking_mode() {
+    let mut flash = chat_request(ProviderKind::Deepseek, "deepseek-flash");
+    let (url, auto) = super::request_builders::build_chat_request(&flash, "https://api.deepseek.com").unwrap();
+    assert_eq!(url, "https://api.deepseek.com/chat/completions");
+    assert!(auto.get("thinking").is_none());
+    assert!(auto.get("reasoning_effort").is_none());
+    assert!(auto.get("temperature").is_none());
+    flash.reasoning_effort = Some("none".into());
+    flash.reasoning_transport_kind = Some("enabled_boolean".into());
+    flash.reasoning_transport_value = Some("false".into());
+    flash.temperature = Some(0.8);
+    let (_, off) = super::request_builders::build_chat_request(&flash, "https://api.deepseek.com").unwrap();
+    assert_eq!(off["thinking"]["type"], "disabled");
+    assert_eq!(off["temperature"], json!(0.8));
+    assert!(off.get("reasoning_effort").is_none());
+    flash.temperature = None;
+    flash.reasoning_effort = Some("max".into());
+    flash.reasoning_transport_kind = Some("effort".into());
+    flash.reasoning_transport_value = Some("max".into());
+    flash.top_p = Some(0.96);
+    let (_, on) = super::request_builders::build_chat_request(&flash, "https://api.deepseek.com").unwrap();
+    assert_eq!(on["thinking"]["type"], "enabled");
+    assert_eq!(on["reasoning_effort"], "max");
+    assert_eq!(on["top_p"], json!(0.96));
+    assert!(on.get("top_k").is_none());
+}
+
+#[test]
+fn direct5_deepseek_rejects_misleading_sampling_and_legacy_transport() {
+    let mut request = chat_request(ProviderKind::Deepseek, "deepseek-v4-pro");
+    request.top_p = Some(0.6);
+    assert!(super::request_builders::build_chat_request(&request, "https://api.deepseek.com").unwrap_err().contains("ignores top_p"));
+    request.reasoning_effort = Some("none".into());
+    request.reasoning_transport_kind = Some("enabled_boolean".into());
+    request.reasoning_transport_value = Some("false".into());
+    assert!(super::request_builders::build_chat_request(&request, "https://api.deepseek.com").is_ok());
+    request.top_k = Some(5);
+    assert!(super::request_builders::build_chat_request(&request, "https://api.deepseek.com").is_err());
+    request.top_k = None;
+    request.reasoning_effort = Some("xhigh".into());
+    assert!(super::request_builders::build_chat_request(&request, "https://api.deepseek.com").is_err());
+    request.reasoning_effort = Some("none".into());
+    request.reasoning_transport_kind = Some("effort".into());
+    request.reasoning_transport_value = Some("none".into());
+    assert!(super::request_builders::build_chat_request(&request, "https://api.deepseek.com").is_err());
+    request.model_id = "deepseek-chat".into();
+    request.top_p = None;
+    assert!(super::request_builders::build_chat_request(&request, "https://api.deepseek.com").is_err());
+}
+
+#[tokio::test]
+async fn direct5_deepseek_sse_keeps_reasoning_separate_and_last_chunk_usage() {
+    let events = [
+        json!({"id":"ds-1","model":"deepseek-flash","choices":[{"delta":{"reasoning_content":"private"},"finish_reason":null}]}).to_string(),
+        json!({"choices":[{"delta":{"reasoning_content":" "},"finish_reason":null}]}).to_string(),
+        json!({"choices":[{"delta":{"reasoning_content":"thought"},"finish_reason":null}]}).to_string(),
+        json!({"choices":[{"delta":{"content":"final "},"finish_reason":null}]}).to_string(),
+        json!({"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":20,"completion_tokens_details":{"reasoning_tokens":8}}}).to_string(),
+        "[DONE]".to_string(),
+    ];
+    let response = events.iter().map(|event| format!("data: {event}\n\n")).collect::<String>();
+    let mut decoder = SseDecoder::default();
+    let mut accumulator = OpenRouterStreamAccumulator::deepseek();
+    for chunk in response.as_bytes().chunks(7) {
+        for frame in decoder.push(chunk).unwrap() {
+            match frame { SseFrame::Data(data) => { accumulator.process_data_with_events(&data, "secret", Some("ds-1")).unwrap(); }, SseFrame::Comment => {} }
+        }
+    }
+    let result = accumulator.finish(Some("ds-1".into())).unwrap();
+    let parsed = super::response_parsers::parse_chat_response(ProviderKind::Deepseek, result.payload, result.request_id).unwrap();
+    assert_eq!(parsed.content, "final answer");
+    assert_eq!(parsed.reasoning_content.as_deref(), Some("private thought"));
+    assert_eq!(parsed.usage.reasoning_tokens, Some(8));
+    assert_eq!(parsed.finish_reason.as_deref(), Some("stop"));
+}
+
+#[test]
+fn direct5_whitespace_reasoning_does_not_close_safe_retry_boundary() {
+    let mut accumulator = OpenRouterStreamAccumulator::deepseek();
+    for fragment in [" ", "\n", "\t"] {
+        accumulator.process_data_with_events(
+            &json!({"choices":[{"delta":{"reasoning_content": fragment},"finish_reason":null}]}).to_string(),
+            "secret", None,
+        ).unwrap();
+        assert!(!accumulator.semantic_output_started);
+    }
+    // The retry category is still safe if the provider interrupts before any
+    // semantic reasoning/content, despite preserving the exact raw deltas.
+    let error = accumulator.process_data_with_events(
+        &json!({"error":{"code":"upstream_disconnect","message":"gone"}}).to_string(),
+        "secret", Some("ds-1"),
+    ).unwrap_err();
+    assert_eq!(error.metadata.semantic_output_started, None);
+
+    let mut meaningful = OpenRouterStreamAccumulator::deepseek();
+    meaningful.process_data_with_events(
+        &json!({"choices":[{"delta":{"reasoning_content":"private"},"finish_reason":null}]}).to_string(),
+        "secret", None,
+    ).unwrap();
+    assert!(meaningful.semantic_output_started);
+
+    let mut stored = OpenRouterStreamAccumulator::deepseek();
+    for fragment in [" ", "\n", "\t", "private"] {
+        stored.process_data_with_events(
+            &json!({"choices":[{"delta":{"reasoning_content": fragment},"finish_reason":null}]}).to_string(),
+            "secret", None,
+        ).unwrap();
+    }
+    stored.process_data_with_events(
+        &json!({"choices":[{"delta":{},"finish_reason":"stop"}]}).to_string(),
+        "secret", None,
+    ).unwrap();
+    stored.process_data_with_events("[DONE]", "secret", None).unwrap();
+    let completed = stored.finish(None).unwrap();
+    assert_eq!(completed.payload.pointer("/choices/0/message/reasoning_content"), Some(&json!(" \n\tprivate")));
 }

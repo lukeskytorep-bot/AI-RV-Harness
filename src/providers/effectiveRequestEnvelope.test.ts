@@ -53,6 +53,16 @@ describe("I1 effective request envelope", () => {
     expect(result.providerRouting).toBeUndefined();
   });
 
+  it("reports native DeepSeek SSE instead of non-streaming while leaving OpenAI direct unchanged", async () => {
+    const direct = { ...openai, id: "pc-deepseek", provider: "deepseek" as const };
+    for (const modelId of ["deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-unverified"]) {
+      const result = await resolveEffectiveRequestEnvelope({ config: direct, modelId, messages: [{ role: "user", content: "x" }], settings: settings(), operationKind: "conversation" });
+      expect(result.envelope.streamingMode).toBe(modelId === "deepseek-flash" || modelId === "deepseek-v4-pro" ? "streaming" : "non_streaming");
+    }
+    const ordinary = await resolveEffectiveRequestEnvelope({ config: openai, modelId: "gpt-model", messages: [{ role: "user", content: "x" }], settings: settings(), operationKind: "conversation" });
+    expect(ordinary.envelope.streamingMode).toBe("non_streaming");
+  });
+
   it("keeps Custom OpenAI non-streaming by default and enables streaming only when explicitly configured", async () => {
     const customBase: ProviderConfig = { ...openrouter, id: "pc-custom", provider: "custom_openai", baseUrl: "https://example.test/v1" };
     const nonStreaming = await resolveEffectiveRequestEnvelope({ config: customBase, modelId: "m", messages: [{ role: "user", content: "x" }], settings: settings(), operationKind: "conversation" });

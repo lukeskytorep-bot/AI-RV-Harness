@@ -35,7 +35,7 @@ async function currentReviewRoute(repository: AppRepository, run: DreamingReview
   if (!profiles.some(profile => profile.id === run.scope.profileId && !profile.archivedAt)
     || !config || !model || config.provider !== route.provider || config.credentialId !== route.credentialId
     || (normalizedViewerBaseUrl(config.baseUrl) ?? null) !== route.normalizedBaseUrl
-    || streamingTransportMode(config) !== route.streamingMode
+    || streamingTransportMode(config, model.modelId) !== route.streamingMode
     || (config.customOutputTokenField ?? null) !== route.customOutputTokenField) {
     throw new Error("Dreaming Viewer route changed after preparation.");
   }

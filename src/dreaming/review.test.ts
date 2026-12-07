@@ -54,7 +54,7 @@ async function fixture({ mode = "concepts", batches = [["s1"]], provider = "open
       sha256: await sha256Text(`review of ${sessionId}`) }))),
     preparation: {
       version: 1, route: { provider: config.provider, providerConfigId: config.id, modelId: model.modelId, credentialId: config.credentialId,
-        credentialFingerprint: "fingerprint", normalizedBaseUrl: null, capabilities: structuredClone(capabilities), streamingMode: streamingTransportMode(config),
+        credentialFingerprint: "fingerprint", normalizedBaseUrl: null, capabilities: structuredClone(capabilities), streamingMode: streamingTransportMode(config, model.modelId),
         customOutputTokenField: null },
       memory: { fieldGuide: guide, viewerNotes: notes, guideBases: { pl: null, en: null } },
       lexicon: { ...fieldPerceptionLexicon("en"), mode },

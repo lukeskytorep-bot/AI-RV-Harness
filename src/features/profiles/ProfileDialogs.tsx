@@ -163,7 +163,9 @@ export function EditProfileDialog({ copy, profile, providers, models, onCancel, 
     const storedModel = models.find((model) => model.providerConfigId === nextProvider?.id && model.modelId === profile.defaultViewerModelId) ?? null;
     setProviderConfigId(nextProvider?.id ?? "");
     setViewerModelId(profile.defaultViewerModelId ?? "");
-    setReasoning(reasoningEffortForModel(storedModel, profile.defaultViewerReasoningEffort) ?? "");
+    setReasoning(storedModel?.provider === "deepseek" && profile.defaultViewerReasoningEffort
+      ? profile.defaultViewerReasoningEffort
+      : reasoningEffortForModel(storedModel, profile.defaultViewerReasoningEffort) ?? "");
     const storedTemperature = profileGenerationDefaults(profile, storedModel).temperature;
     setTemperature(storedTemperature === undefined ? "" : String(storedTemperature));
     setTemperatureMode(nextProvider?.provider === "custom_openai" ? profile.defaultViewerCustomTemperatureMode ?? "legacy" : "legacy");
@@ -182,7 +184,7 @@ export function EditProfileDialog({ copy, profile, providers, models, onCancel, 
     if (aiTouched && (!provider || !validViewerModelId)) { setError(copy.selectViewerBeforeSaving); return; }
     setSaving(true); setError(null);
     try {
-      const aiConfiguration = aiTouched ? { ...buildProfileAiConfiguration(copy, provider, viewerModel, reasoning, temperature, systemPrompt, monitorModelKey, judgeModelKey, providers, models, (provider?.provider === "openrouter" || provider?.provider === "custom_openai" || provider?.provider === "mistral" || provider?.provider === "blackbox" || provider?.provider === "ollama_cloud" || provider?.provider === "zai") ? parseOpenRouterAdditionalSamplingInputs(copy, samplingEnabled, topP, topK, seed) : undefined, provider?.provider === "custom_openai" ? temperatureMode : undefined, provider?.provider === "custom_openai" ? customReasoningMode : undefined), defaultMonitorSystemPrompt: localizedMonitorEditablePrompt(profile.defaultMonitorSystemPrompt, interfaceLanguage) } : undefined;
+      const aiConfiguration = aiTouched ? { ...buildProfileAiConfiguration(copy, provider, viewerModel, reasoning, temperature, systemPrompt, monitorModelKey, judgeModelKey, providers, models, (provider?.provider === "openrouter" || provider?.provider === "custom_openai" || provider?.provider === "mistral" || provider?.provider === "blackbox" || provider?.provider === "ollama_cloud" || provider?.provider === "zai" || provider?.provider === "deepseek") ? parseOpenRouterAdditionalSamplingInputs(copy, samplingEnabled, topP, topK, seed) : undefined, provider?.provider === "custom_openai" ? temperatureMode : undefined, provider?.provider === "custom_openai" ? customReasoningMode : undefined), defaultMonitorSystemPrompt: localizedMonitorEditablePrompt(profile.defaultMonitorSystemPrompt, interfaceLanguage) } : undefined;
       await onSave(name, humanName || undefined, note, aiConfiguration, targetCodeMode);
     }
     catch (cause) { setError(profileSaveErrorMessage(cause, copy === getCopy("pl") ? "pl" : "en")); }
@@ -192,7 +194,9 @@ export function EditProfileDialog({ copy, profile, providers, models, onCancel, 
     const model = viewerModels.find((item) => item.modelId === modelId) ?? null;
     setViewerModelId(modelId);
     const sameStoredPair = provider?.credentialId === profile.credentialId && profile.defaultViewerModelId === modelId;
-    setReasoning(sameStoredPair ? reasoningEffortForModel(model, profile.defaultViewerReasoningEffort) ?? "" : "");
+    setReasoning(sameStoredPair && model?.provider === "deepseek" && profile.defaultViewerReasoningEffort
+      ? profile.defaultViewerReasoningEffort
+      : sameStoredPair ? reasoningEffortForModel(model, profile.defaultViewerReasoningEffort) ?? "" : "");
     const nextTemperature = sameStoredPair && profile.defaultViewerTemperature !== undefined ? profile.defaultViewerTemperature : defaultTemperatureForModel(model);
     setTemperature(nextTemperature === undefined ? "" : String(nextTemperature));
     setTemperatureMode(provider?.provider === "custom_openai" ? (sameStoredPair ? profile.defaultViewerCustomTemperatureMode ?? "legacy" : "provider_default") : "legacy");

@@ -414,6 +414,7 @@ enum StreamingFlavor {
     Mistral,
     Blackbox,
     Zai,
+    Deepseek,
 }
 
 #[derive(Default)]
@@ -447,6 +448,7 @@ impl OpenRouterStreamAccumulator {
     fn mistral() -> Self { Self { flavor: StreamingFlavor::Mistral, ..Self::default() } }
     fn blackbox() -> Self { Self { flavor: StreamingFlavor::Blackbox, ..Self::default() } }
     fn zai() -> Self { Self { flavor: StreamingFlavor::Zai, ..Self::default() } }
+    pub(super) fn deepseek() -> Self { Self { flavor: StreamingFlavor::Deepseek, ..Self::default() } }
 
     fn process_frame_with_events(&mut self, frame: SseFrame, secret: &str, request_id: Option<&str>) -> Result<Vec<ProviderStreamEvent>, ProviderCallError> {
         match frame {
@@ -513,6 +515,7 @@ impl OpenRouterStreamAccumulator {
                         &content,
                         &reasoning,
                         delta.get("reasoning_details").and_then(Value::as_array).map(Vec::as_slice),
+                        self.flavor,
                     )
                 });
             return Err(stream_provider_error(
@@ -555,6 +558,7 @@ impl OpenRouterStreamAccumulator {
                     &content,
                     &reasoning,
                     delta.get("reasoning_details").and_then(Value::as_array).map(Vec::as_slice),
+                    self.flavor,
                 );
                 let mut normalized_error_payload = payload.clone();
                 if let Some(object) = normalized_error_payload.as_object_mut() {
@@ -577,10 +581,18 @@ impl OpenRouterStreamAccumulator {
         let delta = choice.get("delta").unwrap_or(&Value::Null);
         let content = super::reasoning::extract_openai_text(delta.get("content"));
         let (native_reasoning, _) = super::reasoning::extract_openai_reasoning(delta, None);
-        let reasoning = native_reasoning.unwrap_or_default();
+        // Per-delta trimming in the generic reasoning extractor treats " " and
+        // "\n" as absent. For DeepSeek the exact string is a stream fragment:
+        // dropping it would join adjacent words and corrupt the final trace.
+        let reasoning = if self.flavor == StreamingFlavor::Deepseek {
+            delta.get("reasoning_content").and_then(Value::as_str)
+                .map(str::to_owned).unwrap_or_else(|| native_reasoning.unwrap_or_default())
+        } else {
+            native_reasoning.unwrap_or_default()
+        };
         let reasoning_details_value = delta.get("reasoning_details");
         let reasoning_details = reasoning_details_value.and_then(Value::as_array);
-        if first_semantic_chunk(delta, &content, &reasoning, reasoning_details.map(Vec::as_slice)) {
+        if first_semantic_chunk(delta, &content, &reasoning, reasoning_details.map(Vec::as_slice), self.flavor) {
             self.semantic_output_started = true;
         }
         let mut events = Vec::new();
@@ -742,7 +754,9 @@ impl OpenRouterStreamAccumulator {
         } else {
             message.insert("content".into(), Value::String(self.content));
         }
-        if self.flavor == StreamingFlavor::Zai && !self.zai_reasoning_format_invalid && !self.zai_reasoning_content.trim().is_empty() {
+        if self.flavor == StreamingFlavor::Deepseek && !self.reasoning.is_empty() {
+            message.insert("reasoning_content".into(), Value::String(self.reasoning));
+        } else if self.flavor == StreamingFlavor::Zai && !self.zai_reasoning_format_invalid && !self.zai_reasoning_content.trim().is_empty() {
             message.insert("reasoning_content".into(), Value::String(self.zai_reasoning_content));
         } else if self.flavor != StreamingFlavor::Mistral && !self.reasoning.is_empty() {
             message.insert("reasoning".into(), Value::String(self.reasoning));
@@ -796,9 +810,11 @@ impl OpenRouterStreamAccumulator {
     }
 }
 
-fn first_semantic_chunk(delta: &Value, content: &str, reasoning: &str, reasoning_details: Option<&[Value]>) -> bool {
+fn first_semantic_chunk(delta: &Value, content: &str, reasoning: &str, reasoning_details: Option<&[Value]>, flavor: StreamingFlavor) -> bool {
     !content.is_empty()
-        || !reasoning.is_empty()
+        // DeepSeek reasoning whitespace is buffered verbatim, but cannot alone
+        // close the safe-retry window. Other providers keep the prior contract.
+        || (!reasoning.is_empty() && (flavor != StreamingFlavor::Deepseek || !reasoning.trim().is_empty()))
         || reasoning_details.is_some_and(|details| !details.is_empty())
         || delta.get("reasoning_details").is_some_and(|value| !value.is_null() && !value.is_array())
         || delta.get("tool_calls").and_then(Value::as_array).is_some_and(|calls| !calls.is_empty())
@@ -917,6 +933,7 @@ async fn send_streaming_chat_request(
             StreamingFlavor::Mistral => OpenRouterStreamAccumulator::mistral(),
             StreamingFlavor::Blackbox => OpenRouterStreamAccumulator::blackbox(),
             StreamingFlavor::Zai => OpenRouterStreamAccumulator::zai(),
+            StreamingFlavor::Deepseek => OpenRouterStreamAccumulator::deepseek(),
             StreamingFlavor::OpenRouter => OpenRouterStreamAccumulator::default(),
         };
         let mut saw_transport_activity = false;
@@ -1059,4 +1076,15 @@ pub(super) async fn send_zai_streaming_chat_request(
     on_stream: Option<&Channel<ProviderStreamEvent>>,
 ) -> Result<StreamingChatResult, ProviderCallError> {
     send_streaming_chat_request(builder, request_id, secret, policy, on_stream, StreamingFlavor::Zai).await
+}
+
+/// Direct DeepSeek streaming uses Chat Completions SSE, not the Responses API event format.
+pub(super) async fn send_deepseek_streaming_chat_request(
+    builder: RequestBuilder,
+    request_id: Option<&str>,
+    secret: &str,
+    policy: &ProviderTimeoutPolicy,
+    on_stream: Option<&Channel<ProviderStreamEvent>>,
+) -> Result<StreamingChatResult, ProviderCallError> {
+    send_streaming_chat_request(builder, request_id, secret, policy, on_stream, StreamingFlavor::Deepseek).await
 }

@@ -117,3 +117,69 @@ describe("Research preparation stages", () => {
     });
   });
 });
+
+
+describe("DIRECT-5 Research capability refresh isolation", () => {
+  it("preserves a stale Research condition after a capabilities refresh instead of silently choosing Auto", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal("crypto", webcrypto);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const provider: ProviderConfig = {
+      id: "deepseek-a", provider: "deepseek", label: "DeepSeek", credentialId: "cred-a",
+      enabled: true, createdAt: now, updatedAt: now,
+    };
+    const legacyModel: ProviderModel = {
+      providerConfigId: provider.id, provider: "deepseek", modelId: "deepseek-flash", displayName: "Flash", route: "deepseek:deepseek-flash",
+      capabilities: {
+        inputModalities: ["text"], outputModalities: ["text"], supportsVision: false, supportsStreaming: true,
+        reasoning: { supported: true, efforts: ["none", "medium"], confidence: "provider_metadata" },
+        temperature: { supported: true, min: 0, max: 2, confidence: "provider_metadata" },
+        supportedParameters: ["temperature"], contextTokens: 100000, maxOutputTokens: 4096,
+        source: "provider", capturedAt: now,
+      },
+      pricing: {}, recommended: true, rawMetadata: {}, refreshedAt: now,
+    };
+    const savedProfile: Profile = { ...profile, defaultViewerModelId: "deepseek-flash", defaultViewerReasoningEffort: "medium", defaultViewerTemperature: 0.8 };
+    const copy = getCopy("en");
+    const render = async (model: ProviderModel) => act(async () => {
+      root.render(<ResearchConfigBuilder
+        copy={copy} settings={createDefaultSettings()} repository={{} as AppRepository}
+        profiles={[savedProfile]} workspaces={[workspace]} providers={[provider]} models={[model]}
+        targets={[target]} usage={[]} template="practice" onBack={() => undefined} onLocked={async () => undefined}
+      />);
+    });
+    try {
+      await render(legacyModel);
+      const reasoningSelect = () => [...host.querySelectorAll<HTMLSelectElement>(".research-viewer-control select")]
+        .find((element) => [...element.options].some((option) => option.value === "medium"))!;
+      expect(reasoningSelect().value).toBe("medium");
+      const oldTemperature = host.querySelector<HTMLInputElement>('.research-viewer-control input[type="number"][step="0.1"]')!;
+      expect(oldTemperature.value).toBe("0.8");
+      const refreshed: ProviderModel = {
+        ...legacyModel,
+        capabilities: {
+          ...legacyModel.capabilities,
+          reasoning: { ...legacyModel.capabilities.reasoning, efforts: ["none", "low", "high", "max"] },
+          temperature: { supported: false, confidence: "provider_metadata" },
+        },
+        refreshedAt: "2026-12-08T00:00:00Z",
+      };
+      await render(refreshed);
+      expect(reasoningSelect().value).toBe("medium");
+      const latestTemperature = host.querySelector<HTMLInputElement>('.research-viewer-control input[type="number"][step="0.1"]')!;
+      expect(latestTemperature.value).toBe("0.8");
+      expect(latestTemperature.disabled).toBe(false); // can clear the invalid value
+      expect(host.querySelectorAll('.research-viewer-control [role="alert"]')).toHaveLength(2);
+      await click(button(host, copy.researchStagePreview));
+      await vi.waitFor(() => expect(host.querySelector('.provider-error[role="alert"]')?.textContent).toContain(copy.researchReasoningUnavailable));
+      expect(host.querySelector('.research-review-panel')).toBeNull();
+      expect(host.querySelectorAll('.research-builder-steps button')[0].getAttribute('aria-current')).toBe('step');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+});

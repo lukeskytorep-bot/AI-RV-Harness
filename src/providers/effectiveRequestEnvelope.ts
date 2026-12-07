@@ -223,8 +223,11 @@ function reconcileFinalOpenRouterRouting(
   };
 }
 
-export function streamingTransportMode(config: ProviderConfig): StreamingTransportMode {
-  return config.provider === "openrouter" || config.provider === "ollama_cloud" || (config.provider === "custom_openai" && config.customStreamingEnabled === true) ? "streaming" : "non_streaming";
+export function streamingTransportMode(config: ProviderConfig, modelId: string): StreamingTransportMode {
+  // Match the exact-model dispatch gate in the native providers.rs adapter.
+  // An unverified/legacy DeepSeek ID still uses the non-streaming transport.
+  const deepseekSse = config.provider === "deepseek" && (modelId === "deepseek-flash" || modelId === "deepseek-v4-pro");
+  return config.provider === "openrouter" || config.provider === "ollama_cloud" || deepseekSse || (config.provider === "custom_openai" && config.customStreamingEnabled === true) ? "streaming" : "non_streaming";
 }
 
 /**
@@ -319,7 +322,7 @@ export async function resolveEffectiveRequestEnvelope(input: {
       eligibleProviderRoutes,
       unknownProviderRoutes,
       routeCertainty: certainty,
-      streamingMode: streamingTransportMode(input.config),
+      streamingMode: streamingTransportMode(input.config, input.modelId),
       timeoutClass: resourceProfile.timeoutClass,
       retryClass: resourceProfile.retryClass,
       presentationMode: streamPresentation.presentation,

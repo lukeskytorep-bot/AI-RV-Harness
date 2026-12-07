@@ -56,7 +56,7 @@ export function validateOpenRouterAdditionalSamplingSettings(
 
 
 export function supportsAdditionalSamplingProvider(provider: string | undefined): boolean {
-  return provider === "openrouter" || provider === "custom_openai" || provider === "mistral" || provider === "blackbox" || provider === "ollama_cloud" || provider === "zai";
+  return provider === "deepseek" || provider === "openrouter" || provider === "custom_openai" || provider === "mistral" || provider === "blackbox" || provider === "ollama_cloud" || provider === "zai";
 }
 
 export function validateOpenRouterSamplingForProvider(
@@ -65,9 +65,12 @@ export function validateOpenRouterSamplingForProvider(
 ): OpenRouterAdditionalSamplingSettings | undefined {
   if (settings === undefined) return undefined;
   if (!supportsAdditionalSamplingProvider(provider)) {
-    throw new Error("Additional sampling parameters are valid only for OpenRouter, Custom OpenAI-compatible, or Mistral direct profiles.");
+    throw new Error("Additional sampling parameters are not supported for this provider.");
   }
   const validated = validateOpenRouterAdditionalSamplingSettings(settings);
+  if (provider === "deepseek") {
+    if (validated.topK !== undefined || validated.seed !== undefined) throw new Error("DeepSeek direct supports only top_p as an additional sampling setting.");
+  }
   if (provider === "zai") {
     if (validated.topK !== undefined || validated.seed !== undefined) throw new Error("Z.AI supports only top_p as an additional sampling setting.");
     if (validated.topP !== undefined && validated.topP < ZAI_TOP_P_MIN) throw new RangeError("Z.AI top_p must be between 0.01 and 1.");

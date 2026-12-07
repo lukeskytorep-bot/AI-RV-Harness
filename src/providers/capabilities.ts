@@ -1,4 +1,5 @@
 import {ollamaThinkingCapability} from "./ollamaThinking";
+import { assertDeepSeekDirectSettings, deepSeekDirectCapabilities } from "./deepseekDirect";
 import type {
   EffectiveGenerationSettings,
   GenerationSettings,
@@ -256,7 +257,7 @@ export function normalizeModelDiscovery(config: ProviderConfig, payload: unknown
         displayName,
         route: `${config.provider}:${id}`,
         capabilities: {
-          ...normalized.capabilities,
+          ...(config.provider === "deepseek" ? deepSeekDirectCapabilities(id, normalized.capabilities) : normalized.capabilities),
           ...(config.provider === "zai" ? { supportsStreaming: isKnownZaiModel(id) } : {}),
           reasoning: applyModelReasoningRegistry(config.provider, id, normalized.capabilities.reasoning),
         },
@@ -275,6 +276,9 @@ export function resolveGenerationSettings(
   requested: GenerationSettings,
   context?: { provider?: ProviderKind },
 ): EffectiveGenerationSettings {
+  if (context?.provider === "deepseek") {
+    assertDeepSeekDirectSettings(capabilities.reasoning.registryModelId, requested);
+  }
   const effective: GenerationSettings = {};
   const omitted: EffectiveGenerationSettings["omitted"] = [];
   let reasoningResolution: EffectiveGenerationSettings["reasoningResolution"];
@@ -366,7 +370,7 @@ export function resolveGenerationSettings(
     if (!Number.isSafeInteger(requested.topK) || requested.topK < 0) {
       throw new RangeError("topK must be a non-negative safe integer.");
     }
-    if (context?.provider === "zai") omitted.push("topK");
+    if (context?.provider === "zai" || context?.provider === "deepseek") omitted.push("topK");
     else effective.topK = requested.topK;
   }
 
@@ -374,7 +378,7 @@ export function resolveGenerationSettings(
     if (!Number.isSafeInteger(requested.seed) || requested.seed < 0) {
       throw new RangeError("seed must be a non-negative safe integer.");
     }
-    if (context?.provider === "zai") omitted.push("seed");
+    if (context?.provider === "zai" || context?.provider === "deepseek") omitted.push("seed");
     else effective.seed = requested.seed;
   }
 

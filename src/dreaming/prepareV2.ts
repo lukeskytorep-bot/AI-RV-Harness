@@ -39,7 +39,7 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
       route: {
         provider: config.provider, providerConfigId: config.id, credentialId: config.credentialId,
         credentialFingerprint: viewer.credentialFingerprint, normalizedBaseUrl: viewer.normalizedBaseUrl ?? null,
-        modelId: model.modelId, capabilities: model.capabilities, streamingMode: streamingTransportMode(config),
+        modelId: model.modelId, capabilities: model.capabilities, streamingMode: streamingTransportMode(config, model.modelId),
         customOutputTokenField: config.customOutputTokenField ?? null,
       },
       memory,

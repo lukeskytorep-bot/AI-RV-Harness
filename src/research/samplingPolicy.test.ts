@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { ProviderModel } from "../providers/types";
 import type { Profile } from "../types";
 import { assertResearchSamplingSupported, researchRequestedSamplingValue, researchSamplingFromProfile } from "./samplingPolicy";
+import { normalizeModelDiscovery, resolveGenerationSettings } from "../providers/capabilities";
+import type { ProviderConfig } from "../providers/types";
 
 const now = "2026-10-18T00:00:00.000Z";
 function model(supported: string[] | undefined, route = "openrouter:model-a"): ProviderModel {
@@ -51,6 +53,25 @@ describe("Research sampling policy", () => {
     const custom = { ...model(undefined, "custom_openai:model-a"), provider: "custom_openai" as const, route: "custom_openai:model-a" };
     expect(() => assertResearchSamplingSupported({ topP: 0.04, topK: 0, seed: 42 }, [custom])).not.toThrow();
   });
+  it("distinguishes Pro OFF and Flash OFF using the composed Research settings, including inherited top_p", () => {
+    const config: ProviderConfig = { id: "direct-deepseek", provider: "deepseek", label: "DeepSeek", credentialId: "c", enabled: true, createdAt: now, updatedAt: now };
+    const discovered = normalizeModelDiscovery(config, { data: [{ id: "deepseek-v4-pro" }, { id: "deepseek-flash" }] });
+    const pro = discovered.find((item) => item.modelId === "deepseek-v4-pro")!;
+    const flash = discovered.find((item) => item.modelId === "deepseek-flash")!;
+    const inherited = researchSamplingFromProfile(profile({ enabled: true, topP: 0.8 }), "deepseek").requested;
+    // Inherited sampling alone falsely fails Pro (Auto means thinking ON).
+    expect(() => assertResearchSamplingSupported(inherited, [pro])).toThrow(/top_p/i);
+    const proOff = { ...inherited, reasoningEffort: "none" as const };
+    expect(() => assertResearchSamplingSupported(proOff, [pro])).not.toThrow();
+    expect(resolveGenerationSettings(pro.capabilities, proOff, { provider: "deepseek" }).effective.topP).toBe(0.8);
+    // Inherited sampling alone falsely passes Flash: OFF makes top_p ineffective.
+    const flashInherited = { topP: 0.95 };
+    expect(() => assertResearchSamplingSupported(flashInherited, [flash])).not.toThrow();
+    const flashOff = { ...flashInherited, reasoningEffort: "none" as const };
+    expect(() => assertResearchSamplingSupported(flashOff, [flash])).toThrow(/top_p/i);
+    expect(() => resolveGenerationSettings(flash.capabilities, flashOff, { provider: "deepseek" })).toThrow(/top_p/i);
+  });
+
   it("requires every compared OpenRouter Viewer route to confirm every manual parameter", () => {
     const requested = { topP: 0.9, topK: 40, seed: 123 };
     expect(() => assertResearchSamplingSupported(requested, [model(["top_p", "top_k", "seed"]), model(["top_p", "top_k", "seed"], "openrouter:model-b")])).not.toThrow();

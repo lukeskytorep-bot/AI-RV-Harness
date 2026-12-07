@@ -249,15 +249,10 @@ export function ResearchConfigBuilder({ copy, settings, repository, profiles, wo
     setPreflight(null); setPreflightConfig(null); setDryRun(null);
   }, [template, baseModelKey, baseProfile?.id, baseProfile?.defaultViewerReasoningEffort, baseProfile?.defaultViewerTemperature, baseProfile?.defaultViewerCustomTemperatureMode, settings.defaultMaxOutputTokens]);
   useEffect(() => {
-    if (fixedReasoning && !sharedCapabilities.reasoningEfforts.includes(fixedReasoning)) setFixedReasoning("");
-    const customManualTemperature = baseModel?.provider === "custom_openai" && baseProfile?.defaultViewerCustomTemperatureMode === "manual";
-    if (!sharedCapabilities.temperatureSupported && fixedTemperature && !customManualTemperature) setFixedTemperature("");
-    if (fixedTemperature && (sharedCapabilities.temperatureSupported || customManualTemperature)) {
-      const numeric = Number(fixedTemperature);
-      if (!Number.isFinite(numeric)
-        || (!customManualTemperature && sharedCapabilities.temperatureMin !== undefined && numeric < sharedCapabilities.temperatureMin)
-        || (!customManualTemperature && sharedCapabilities.temperatureMax !== undefined && numeric > sharedCapabilities.temperatureMax)) setFixedTemperature("");
-    }
+    // A capabilities refresh must never turn a frozen experiment condition
+    // into provider-default Auto. Keep the saved choice, even when it is now
+    // unsupported; buildConfig validates it before Preview/Preflight/Lock.
+    // The operator must explicitly correct a stale choice in the form.
     if (sharedCapabilities.maxOutputTokens) {
       setResearchMaxOutputTokens((current) => String(Math.min(Number(current) || Math.max(VIEWER_OUTPUT_INITIAL_TOKENS, settings.defaultMaxOutputTokens), sharedCapabilities.maxOutputTokens!)));
     }
@@ -319,12 +314,6 @@ export function ResearchConfigBuilder({ copy, settings, repository, profiles, wo
         || (!customManualTemperature && sharedCapabilities.temperatureMax !== undefined && fixedTemperatureNumber > sharedCapabilities.temperatureMax)) throw new Error(copy.researchTemperatureUnavailable);
     }
     const profileSampling = researchSamplingFromProfile(baseProfile, baseModel.provider);
-    const samplingModels = template === "profile" && profileComparisonModels.length
-      ? profileComparisonModels
-      : template === "model" && modelComparisonModels.length
-        ? modelComparisonModels
-        : [baseModel];
-    if (template !== "sampling") assertResearchSamplingSupported(profileSampling.requested, samplingModels);
     const fixedRequestedSettings = {
       ...(template !== "reasoning" && fixedReasoning ? { reasoningEffort: fixedReasoning } : {}),
       ...(template !== "temperature" && fixedTemperatureNumber !== undefined ? { temperature: fixedTemperatureNumber } : {}),
@@ -416,7 +405,6 @@ export function ResearchConfigBuilder({ copy, settings, repository, profiles, wo
       }
     } else if (template === "sampling") {
       conditions = buildResearchSamplingConditions(base("sampling_base", "Sampling"), samplingDesign!);
-      conditions.forEach((condition) => assertResearchSamplingSupported(condition.requestedSettings, [baseModel]));
     } else if (template === "viewer_notes") {
       const frozen = currentViewerNotes!;
       const withoutNotes: ViewerNotesSessionSnapshot = { ...structuredClone(frozen), enabled: false, content: "", contentSha256: await sha256Text(""), estimatedTokens: 0 };
@@ -460,6 +448,10 @@ export function ResearchConfigBuilder({ copy, settings, repository, profiles, wo
       const requestedSettings = conditionModel.provider === "custom_openai"
         ? newRunGenerationSettings(providers.find(item => item.id === condition.providerConfigId)!, condition.requestedSettings)
         : (() => { const next = { ...condition.requestedSettings }; delete next.customTemperatureMode; delete next.customReasoningMode; delete next.customCompatibilityProfile; return next; })();
+      // Validate the final per-condition request, including its selected reasoning
+      // mode and model route. The inherited profile top_p alone cannot establish
+      // DeepSeek compatibility (Pro OFF vs Flash OFF have opposite rules).
+      assertResearchSamplingSupported(requestedSettings, [conditionModel]);
       return {
         ...condition,
         requestedSettings,
@@ -614,6 +606,15 @@ function ResearchViewerSettings(props: {
   const modelIsVariable = template === "model";
   const promptIsVariable = template === "system_prompt" || template === "context_instructions";
   const selectedBaseModel = findModelByRouteKey(props.baseModelKey, props.baseModels);
+  const invalidReasoning = !reasoningIsVariable && !!props.fixedReasoning && !sharedCapabilities.reasoningEfforts.includes(props.fixedReasoning);
+  const customManualTemperature = selectedBaseModel?.provider === "custom_openai" && props.baseProfile?.defaultViewerCustomTemperatureMode === "manual";
+  const numericTemperature = Number(props.fixedTemperature);
+  const invalidTemperature = !temperatureIsVariable && !!props.fixedTemperature && (
+    !Number.isFinite(numericTemperature)
+    || (!sharedCapabilities.temperatureSupported && !customManualTemperature)
+    || (!customManualTemperature && sharedCapabilities.temperatureMin !== undefined && numericTemperature < sharedCapabilities.temperatureMin)
+    || (!customManualTemperature && sharedCapabilities.temperatureMax !== undefined && numericTemperature > sharedCapabilities.temperatureMax)
+  );
   return <div className="research-form-section research-viewer-control">
     <div className="research-section-head"><div><strong>{copy.researchViewerSettings}</strong><small>{copy.researchViewerSettingsLead}</small></div><span className="status-chip ready"><LockKeyhole size={12} />{copy.fixedForResearch}</span></div>
     <div className="research-control-grid">
@@ -622,10 +623,10 @@ function ResearchViewerSettings(props: {
         : <ModelRouteSelect role="viewer" profile={props.baseProfile} providerConfigId={baseProvider?.id} providers={props.providers} models={props.models} value={props.baseModelKey} onChange={props.onBaseModelKey} disabled={!baseProvider} emptyLabel={copy.selectModel} />}<small>{modelIsVariable ? copy.modelsToCompare : `${baseProvider?.label ?? copy.credentialPending} · ${copy.researchControlConstant}`}</small></label>
       <label><span>{copy.researchReasoning}</span>{reasoningIsVariable
         ? <input value={copy.testedVariableBelow} disabled readOnly />
-        : <select value={props.fixedReasoning} onChange={(event) => props.onFixedReasoning(event.target.value as "" | ReasoningEffort)} disabled={!sharedCapabilities.reasoningEfforts.length}><option value="">{copy.autoProviderDefault}</option>{sharedCapabilities.reasoningEfforts.map((effort) => <option key={effort} value={effort}>{researchReasoningLabel(copy, selectedBaseModel, effort)}</option>)}</select>}<small>{reasoningIsVariable ? copy.reasoningLevels : selectedBaseModel?.capabilities.reasoning.mandatory ? copy.reasoningMandatory : sharedCapabilities.reasoningEfforts.length ? copy.researchControlConstant : selectedBaseModel?.capabilities.reasoning.registryStatus === "known" ? copy.reasoningAutoOnly : copy.researchReasoningUnavailable}</small></label>
+        : <select value={props.fixedReasoning} onChange={(event) => props.onFixedReasoning(event.target.value as "" | ReasoningEffort)} disabled={!sharedCapabilities.reasoningEfforts.length && !invalidReasoning}><option value="">{copy.autoProviderDefault}</option>{invalidReasoning && <option value={props.fixedReasoning}>{props.fixedReasoning} · {copy.researchReasoningUnavailable}</option>}{sharedCapabilities.reasoningEfforts.map((effort) => <option key={effort} value={effort}>{researchReasoningLabel(copy, selectedBaseModel, effort)}</option>)}</select>}{invalidReasoning && <small role="alert">{copy.researchReasoningUnavailable}</small>}<small>{reasoningIsVariable ? copy.reasoningLevels : selectedBaseModel?.capabilities.reasoning.mandatory ? copy.reasoningMandatory : sharedCapabilities.reasoningEfforts.length ? copy.researchControlConstant : selectedBaseModel?.capabilities.reasoning.registryStatus === "known" ? copy.reasoningAutoOnly : copy.researchReasoningUnavailable}</small></label>
       <label><span>{copy.researchTemperature}</span>{temperatureIsVariable
         ? <input value={copy.testedVariableBelow} disabled readOnly />
-        : <input type="number" step="0.1" value={props.fixedTemperature} onChange={(event) => props.onFixedTemperature(event.target.value)} placeholder={copy.autoProviderDefault} disabled={!sharedCapabilities.temperatureSupported} min={sharedCapabilities.temperatureMin} max={sharedCapabilities.temperatureMax} />}<small>{temperatureIsVariable ? copy.temperatureValues : sharedCapabilities.temperatureSupported ? copy.researchControlConstant : copy.researchTemperatureUnavailable}</small></label>
+        : <input type="number" step="0.1" value={props.fixedTemperature} onChange={(event) => props.onFixedTemperature(event.target.value)} placeholder={copy.autoProviderDefault} disabled={!sharedCapabilities.temperatureSupported && !customManualTemperature && !props.fixedTemperature} min={sharedCapabilities.temperatureMin} max={sharedCapabilities.temperatureMax} />}{invalidTemperature && <small role="alert">{copy.researchTemperatureUnavailable}</small>}<small>{temperatureIsVariable ? copy.temperatureValues : sharedCapabilities.temperatureSupported ? copy.researchControlConstant : copy.researchTemperatureUnavailable}</small></label>
       <label><span>{copy.researchMaxOutputTokens}</span><input type="number" min={1} max={sharedCapabilities.maxOutputTokens} value={props.maxOutputTokens} onChange={(event) => props.onMaxOutputTokens(event.target.value)} /><small>{copy.researchControlConstant}</small></label>
     </div>
     {promptIsVariable

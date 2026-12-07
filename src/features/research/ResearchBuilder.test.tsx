@@ -57,6 +57,15 @@ describe("Research Builder Training/Research UX step", () => {
   });
 
 
+  it("checks per-condition composed sampling after reasoning and route overrides", () => {
+    const source = researchBuilderSource;
+    expect(source).not.toContain('assertResearchSamplingSupported(profileSampling.requested, samplingModels)');
+    expect(source).not.toContain('conditions.forEach((condition) => assertResearchSamplingSupported(condition.requestedSettings, [baseModel]))');
+    expect(source).toContain('assertResearchSamplingSupported(requestedSettings, [conditionModel]);');
+    expect(source.indexOf('assertResearchSamplingSupported(requestedSettings, [conditionModel])'))
+      .toBeGreaterThan(source.indexOf('const requestedSettings = conditionModel.provider === "custom_openai"'));
+  });
+
   it("allows Temperature Research for Custom OpenAI even when discovery does not advertise temperature", () => {
     const customProvider = { ...provider, provider: "custom_openai" as const };
     const customModel = { ...model, provider: "custom_openai" as const, providerConfigId: customProvider.id, route: "custom_openai:model-a" };

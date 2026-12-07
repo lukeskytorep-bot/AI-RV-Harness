@@ -27,7 +27,7 @@ use endpoint_capabilities::discover_openrouter_model_endpoints;
 use errors::provider_error_metadata;
 use request_builders::{build_chat_request, enable_chat_streaming, enable_mistral_chat_streaming};
 use response_parsers::parse_chat_response;
-use streaming::{send_blackbox_streaming_chat_request, send_custom_openai_streaming_chat_request, send_mistral_streaming_chat_request, send_openrouter_streaming_chat_request, send_zai_streaming_chat_request, ProviderContinuationStreamDiagnostics, ProviderStreamEvent};
+use streaming::{send_blackbox_streaming_chat_request, send_deepseek_streaming_chat_request, send_custom_openai_streaming_chat_request, send_mistral_streaming_chat_request, send_openrouter_streaming_chat_request, send_zai_streaming_chat_request, ProviderContinuationStreamDiagnostics, ProviderStreamEvent};
 use transport::{cancel_request, client, json_response, send_chat_request};
 use validation::validate_chat_request;
 
@@ -571,6 +571,18 @@ fn parse_finished_chat_response(
     response_evidence: Box<response_evidence::ProviderResponseEvidence>,
 ) -> Result<ProviderChatResponse, ProviderCallError> {
     let mut final_candidate = response_parsers::capture_final_candidate(provider, payload);
+    if matches!(provider, ProviderKind::Deepseek)
+        && payload.pointer("/choices/0/finish_reason").and_then(Value::as_str) != Some("stop")
+    {
+        let reason = payload.pointer("/choices/0/finish_reason").and_then(Value::as_str).unwrap_or("missing");
+        let mut failure = ProviderCallError::new("incomplete_provider_response", format!("DeepSeek response did not finish normally [finish_reason={reason}]"), "validating_response");
+        failure.metadata.provider_request_id = request_id.map(String::into_boxed_str);
+        failure.metadata.response_evidence = Some(response_evidence);
+        if let Some(candidate) = final_candidate.as_mut() { candidate.native_validation = "rejected"; }
+        failure.metadata.final_candidate = final_candidate;
+        if semantic_output_started { failure.metadata.semantic_output_started = Some(true); }
+        return Err(failure);
+    }
     let mut parsed = parse_chat_response(provider, payload.clone(), request_id.clone()).map_err(|message| {
         let (provider_error_type, provider_code) = provider_error_metadata(payload);
         let code = if provider_error_type.is_some() || provider_code.is_some() {
@@ -629,9 +641,11 @@ pub async fn provider_chat(
     let use_custom_streaming = matches!(request.provider, ProviderKind::CustomOpenai) && request.custom_streaming_enabled;
     let use_mistral_streaming = matches!(request.provider, ProviderKind::Mistral);
     let use_blackbox_streaming = matches!(request.provider, ProviderKind::Blackbox);
+    let use_deepseek_streaming = matches!(request.provider, ProviderKind::Deepseek)
+        && matches!(request.model_id.as_str(), "deepseek-flash" | "deepseek-v4-pro");
     let use_ollama_streaming = matches!(request.provider, ProviderKind::OllamaCloud);
     let use_zai_streaming = matches!(request.provider, ProviderKind::Zai) && zai::is_known_model(&request.model_id);
-    let use_streaming = use_openrouter_streaming || use_custom_streaming || use_mistral_streaming || use_blackbox_streaming || use_zai_streaming;
+    let use_streaming = use_openrouter_streaming || use_custom_streaming || use_mistral_streaming || use_blackbox_streaming || use_zai_streaming || use_deepseek_streaming;
     if use_ollama_streaming {
         body["stream"] = Value::Bool(true);
     } else if use_mistral_streaming {
@@ -688,6 +702,14 @@ pub async fn provider_chat(
             ).await
         } else if use_zai_streaming {
             send_zai_streaming_chat_request(
+                builder,
+                request.request_id.as_deref(),
+                &secret,
+                &timeout_policy,
+                emit_stream_events.then_some(&on_stream),
+            ).await
+        } else if use_deepseek_streaming {
+            send_deepseek_streaming_chat_request(
                 builder,
                 request.request_id.as_deref(),
                 &secret,

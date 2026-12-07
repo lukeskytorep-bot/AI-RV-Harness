@@ -124,6 +124,8 @@ Custom OpenAI connections also have a separately frozen Generic/llama.cpp wire
 variant; see [Custom OpenAI llama.cpp compatibility](CUSTOM_OPENAI_LLAMA_CPP.md)
 for persistence, legacy Resume and endpoint acceptance rules.
 
+DeepSeek direct reasoning, sampling compatibility and Chat Completions SSE for verified models are described in [DIRECT-5 DeepSeek](DIRECT_DEEPSEEK.md). This requires native Windows/provider smoke and CI before production acceptance.
+
 Mistral and Blackbox now include direct additional Viewer sampling and Chat Completions SSE. Mistral also preserves compatible thinking/text continuation. Blackbox supports explicit account endpoints and manual model IDs for non-legacy routes without guessed discovery. See [Mistral and Blackbox configuration and engineering contract](DIRECT_MISTRAL_BLACKBOX.md) for exact scope, code map and acceptance limits. Ollama Native is planned, not implemented. This update does not change the package/release version or claim live/Windows acceptance.
 
 ## Reviewed integration plans

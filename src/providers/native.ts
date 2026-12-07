@@ -1,3 +1,4 @@
+import { assertDeepSeekDirectSettings } from "./deepseekDirect";
 import { canonicalZaiReasoningEffort, isKnownZaiModel, isSupportedZaiReasoningEffort, ZAI_TOP_P_MIN } from "./zaiDirectReasoning";
 import { nativeWorkflowBinding, providerAbortFromSignal } from "../application/abortOwnership";
 import { parseProviderFinalCandidate } from "./finalCandidate";
@@ -140,6 +141,18 @@ export async function providerChatAttempt(input: {
   requireDesktop();
   if (input.signal?.aborted) throw providerAbortFromSignal(input.signal);
   const zaiDirect = input.config.provider === "zai";
+  if (input.config.provider === "deepseek") {
+    try {
+      assertDeepSeekDirectSettings(input.modelId, input.settings.requested);
+      const a = input.settings.requested;
+      const b = input.settings.effective;
+      for (const key of ["reasoningEffort", "temperature", "topP", "topK", "seed", "reasoningMaxTokens"] as const) {
+        if (a[key] !== b[key]) throw new Error(`Saved DeepSeek direct ${key} differs from its effective setting.`);
+      }
+    } catch (error) {
+      throw new ProviderCallError({ code: "configuration", phase: "before_dispatch", message: error instanceof Error ? error.message : String(error) });
+    }
+  }
   const requestedEffort = input.settings.requested.reasoningEffort;
   const effectiveEffort = input.settings.effective.reasoningEffort;
   if (zaiDirect) {
@@ -183,7 +196,7 @@ export async function providerChatAttempt(input: {
         reasoningTransportKind: input.config.provider === "custom_openai" && input.settings.effective.customReasoningMode && input.settings.effective.customReasoningMode !== "default" ? "enabled_boolean" : input.settings.reasoningResolution?.transport.kind,
         reasoningTransportValue: input.config.provider === "custom_openai" && input.settings.effective.customReasoningMode && input.settings.effective.customReasoningMode !== "default" ? String(input.settings.effective.customReasoningMode === "on") : input.settings.reasoningResolution?.transport.value,
         temperature: input.settings.effective.temperature,
-        ...((input.config.provider === "openrouter" || input.config.provider === "custom_openai" || input.config.provider === "mistral" || input.config.provider === "blackbox" || input.config.provider === "ollama_cloud" || zaiDirect) && input.settings.effective.topP !== undefined ? { topP: input.settings.effective.topP } : {}),
+        ...((input.config.provider === "openrouter" || input.config.provider === "custom_openai" || input.config.provider === "mistral" || input.config.provider === "blackbox" || input.config.provider === "ollama_cloud" || input.config.provider === "deepseek" || zaiDirect) && input.settings.effective.topP !== undefined ? { topP: input.settings.effective.topP } : {}),
         ...((input.config.provider === "openrouter" || input.config.provider === "custom_openai" || input.config.provider === "mistral" || input.config.provider === "blackbox" || input.config.provider === "ollama_cloud" || zaiDirect) && input.settings.effective.topK !== undefined ? { topK: input.settings.effective.topK } : {}),
         ...((input.config.provider === "openrouter" || input.config.provider === "custom_openai" || input.config.provider === "mistral" || input.config.provider === "blackbox" || input.config.provider === "ollama_cloud" || zaiDirect) && input.settings.effective.seed !== undefined ? { seed: input.settings.effective.seed } : {}),
         maxOutputTokens: input.settings.effective.maxOutputTokens,
