@@ -1,15 +1,12 @@
 # AI Center and Viewer Notes
 
-> **Documentation scope:** `ai-rv-2` development source through Training Continuity T5; reviewed 16 October 2026 against commit `9c92bdbb94d1125406e0094779102458cdeee87c`. SQLite schema **031**. This is not a claim that v0.7.14 binaries have been published or desktop smoke completed. Historical release evidence remains unchanged.
+> **Documentation scope:** v0.7.14 development on `ai-rv-2` through CLEAN-1, Dreaming V2, and SQLite schema **051**.
 > **Current workflow reference:** [Recovery, presentation and Training history](CURRENT_WORKFLOWS_v0.7.14_EN.md).
+> **Historical review:** Training Continuity T5 was reviewed on 16 October 2026 at `9c92bdbb94d1125406e0094779102458cdeee87c`, with SQLite schema 031.
 
-> **Status:** implemented baseline with accepted subsequent development updates
-> **Design baseline:** AI RV Harness v0.7.11
-> **Reference:** preserved Viewer Learning and subsequent schema-031 development lifecycle
+AI Center is a Profile-wide area for AI roles, their histories, and learning features. **Viewer Notes** are private, versioned working guidance. Classic Training and manually started Dreaming runs, including V2, can save validated memory updates for the same Viewer identity.
 
-AI Center is a top-level area of AI RV Harness for inspecting and managing AI roles, their histories, and carefully controlled learning features. **Viewer Notes** are private, versioned working guidance created and revised only by the same Viewer identity after qualifying completed Training sessions.
-
-This page describes the preserved Viewer Notes and Field Guide architecture with current development recovery; release claims below refer to the recorded v0.7.13 baseline. The core Viewer Notes capability was introduced in v0.7.12; source preservation, controlled purge, the versioned trainable Field Guide, and frozen Research controls are part of the public v0.7.13 release.
+Viewer Notes were introduced in v0.7.12. Source preservation, controlled purge, the versioned Field Guide, and frozen Research controls are part of the v0.7.13 release.
 
 ## Why AI Center is a top-level section
 
@@ -17,14 +14,16 @@ AI Center has its own button in the main left navigation, alongside areas such a
 
 The active Profile defines the ownership boundary. By default, AI Center shows activity from all Workspaces belonging to that Profile. An optional Workspace filter narrows the displayed sessions and runs without creating separate notes or changing their owner.
 
-The v0.7.12 modules are:
+AI Center has four views:
 
-- **Overview / AI Identities** — Viewer, Monitor, and Judge routes used by the active Profile;
-- **AI Monitor** — the existing Monitor configuration and run history, moved without changing its behavior or data;
-- **Viewer Notes** — current notes, immutable version history, capacity, usage, and research snapshots;
-- **AI Judge** — reserved for a possible future information and calibration area; no mutable Judge Notes are implemented.
+- **Overview** introduces AI Monitor and Viewer Learning.
+- **AI Monitor** provides configuration and run history.
+- **Viewer Learning** contains Field Guide and Viewer Notes, with version history and capacity settings.
+- **Dreaming** opens the selected Viewer's experience review and memory development tools.
 
-Existing links to AI Monitor should redirect to `AI Center → AI Monitor`, preserving a Workspace filter when practical.
+The identity registry remains part of memory ownership and route selection.
+
+Existing links to AI Monitor open `AI Center → AI Monitor` with the applicable Workspace filter. The retired `identities` view opens Overview.
 
 ## Identity and ownership
 
@@ -71,10 +70,10 @@ Viewer Notes   [ ON ]
 
 The switch is **ON by default**. Version numbers, token usage, and history do not clutter the session setup. A short tooltip explains whether the screen only reads the current notes or also permits Training reflection. Full details remain in AI Center.
 
-- **ON:** the active notes snapshot is included in the session. Only Training may create or revise notes, once after every completed target that reaches Reveal and records the Viewer's own review.
+- **ON:** the active notes snapshot is included in the session. In classic Training, the Viewer can create or revise notes once per completed target after Reveal and its own review.
 - **OFF:** no notes are included and Training does not run a notes reflection for that target.
 
-If no notes exist yet, ON permits the same Viewer to create the first version after a qualifying completed Training target.
+If no notes exist yet, ON permits the same Viewer to create the first version after a qualifying Training target. Dreaming uses its own manually started memory workflow.
 
 Manual, automatic, and monitored RV Sessions may use the current snapshot as read-only context, but they never update Viewer Notes. This keeps ordinary work separate from deliberate model training and prevents a long run of routine sessions from repeatedly rewriting the same memory.
 
@@ -190,9 +189,9 @@ The Viewer Notes module shows:
 - route status and identity metadata;
 - an expandable **How AI Center works** guide in Overview.
 
-The Overview guide explains Profile-wide ownership, the role boundary between Viewer, Monitor, and Judge, the ON/OFF behavior, Training-only updates, the post-Reveal update order, immutable versions, Research snapshots, and the difference between Viewer Notes and the System Prompt.
+The Overview guide explains Profile-wide ownership, the role boundary between Viewer, Monitor, and Judge, the ON/OFF behavior, Training and Dreaming updates, the post-Reveal Training order, immutable versions, Research snapshots, and the difference between Viewer Notes and the System Prompt.
 
-## Viewer Learning: Viewer Notes and Field Guide
+## Viewer Learning
 
 v0.7.13 separates two trainable Viewer layers:
 
@@ -201,7 +200,17 @@ v0.7.13 separates two trainable Viewer layers:
 
 The Field Guide never replaces the Viewer protocol foundation. Effective normal Viewer prompts are composed from three conceptual layers: **Locked Core Identity**, **Locked Base Vocabulary**, and the optional trainable **Field Guide**. Disabling the trained Field Guide removes only that third layer. The locked identity, base vocabulary, and protocol rules remain present.
 
-Field Guide versions are immutable and carry an exact content hash, identity, language, capacity, source Training/session provenance, and creation time. Training may update the Field Guide according to its dedicated post-Training update flow. Ordinary Research is read-only and cannot create either Field Guide versions or Viewer Notes versions.
+Field Guide versions are immutable and carry an exact content hash, identity, language, capacity, source provenance, and creation time. Training may update the Field Guide through its dedicated post-Training flow. Ordinary Research is read-only and cannot create either Field Guide versions or Viewer Notes versions.
+
+## Dreaming updates
+
+The operator starts Dreaming in AI Center. The run reviews eligible saved
+post-Reveal work for the selected Viewer, model route, and language. Dreaming
+V2 also reviews hypotheses and can consolidate supported findings into the
+Field Guide or Viewer Notes. Each document is settled independently. Accepted
+updates create immutable versions for the same Viewer. A no-change decision
+or a rejected proposal leaves the current document intact. An intervening
+memory update can cause a conflict rather than overwrite newer content.
 
 ## Research design
 

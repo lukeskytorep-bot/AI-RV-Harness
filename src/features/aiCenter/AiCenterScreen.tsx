@@ -2,7 +2,7 @@ import { DreamingPanel } from "./DreamingPanel";
 import { resolveSessionLanguage } from "../../domain/localization";
 import { LearningWarnings } from "../../components/LearningWarnings";
 import { type LearningSettlement } from "../../aiCenter/learningExecution";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { BookOpen, BrainCircuit, Check, Clock3, Database, History, ShieldCheck, Sparkles, Users } from "lucide-react";
 import type { AiIdentity, ViewerNoteBundle, ViewerNoteCapacity, ViewerNoteSourceSnapshot } from "../../aiCenter/types";
 import { VIEWER_NOTES_CAPACITIES, currentViewerNotesLabel } from "../../aiCenter/viewerNotes";
@@ -17,7 +17,7 @@ import type { AppRepository } from "../../storage/repository";
 import type { AppSettings, Profile, Workspace } from "../../types";
 import { aiIsBeDisplayName } from "../../domain/isBeIdentity";
 
-export type AiCenterView = "overview" | "monitor" | "viewer-learning" | "identities" | "dreaming";
+export type AiCenterView = "overview" | "monitor" | "viewer-learning" | "dreaming";
 
 export interface AiCenterScreenProps {
   settings: AppSettings;
@@ -26,17 +26,21 @@ export interface AiCenterScreenProps {
   activeProfileId: string | null;
   workspaceFilterId: string | null;
   repository: AppRepository;
-  initialView: AiCenterView;
+  initialView: AiCenterView | "identities";
   initialDreamingViewerId?: string;
   monitorPanel: ReactNode;
   onProfileChange: (profileId: string) => void;
+}
+
+function resolveAiCenterView(view: AiCenterScreenProps["initialView"]): AiCenterView {
+  return view === "identities" ? "overview" : view;
 }
 
 export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId, workspaceFilterId, repository, initialView, initialDreamingViewerId, monitorPanel, onProfileChange }: AiCenterScreenProps) {
   const dialogs = useAppDialogs();
   const copy = getCopy(settings.interfaceLanguage);
   const pl = settings.interfaceLanguage === "pl";
-  const [view, setView] = useState<AiCenterView>(initialView);
+  const [view, setView] = useState<AiCenterView>(() => resolveAiCenterView(initialView));
   const [identities, setIdentities] = useState<AiIdentity[]>([]);
   const [bundles, setBundles] = useState<Record<string, ViewerNoteBundle>>({});
   const [fieldGuideBundles, setFieldGuideBundles] = useState<Record<string, FieldGuideBundle>>({});
@@ -76,7 +80,7 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
     setSelectedIdentityId((current) => viewers.some((item) => item.id === current) ? current : viewers[0]?.id ?? null);
   };
 
-  useEffect(() => { setView(initialView); }, [initialView]);
+  useEffect(() => { setView(resolveAiCenterView(initialView)); }, [initialView]);
   useEffect(() => {
     let current = true;
     if (view === "dreaming") {
@@ -89,7 +93,6 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
     return () => { current = false; };
   }, [activeProfile?.id, repository, workspaceFilterId, workspaces, view === "dreaming"]);
 
-  const filteredIdentities = useMemo(() => identities, [identities]);
   const selectedBundle = selectedIdentityId ? bundles[selectedIdentityId] : undefined;
   const selectedFieldGuide = selectedIdentityId ? fieldGuideBundles[`${selectedIdentityId}:${fieldLanguage}`] : undefined;
   const selectedIdentity = selectedIdentityId ? identities.find((item) => item.id === selectedIdentityId) : undefined;
@@ -176,13 +179,12 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
 
   return <div className="page ai-center-page">
     <header className="page-header ai-center-header"><div><span className="eyebrow"><Sparkles size={14} /> {pl ? "Role, historia i pamięć uczenia AI" : "AI roles, history, and learning memory"}</span><h1>AI Center</h1><p>{pl ? "Narzędzia AI dla aktywnego Profilu, wspólne dla wszystkich jego Workspace’ów." : "AI tools for the active Profile, shared across all of its Workspaces."}</p></div><div className="module-header-actions"><ProfileSelector profiles={profiles} value={activeProfile?.id ?? ""} onChange={onProfileChange} language={settings.interfaceLanguage} /><ModuleHelpButton label={pl ? "Jak działa AI Center?" : "How AI Center works"} icon={Sparkles} expanded={helpOpen} controlsId="ai-center-help-panel" onToggle={() => setHelpOpen((current) => !current)} /></div></header>
-    {helpOpen && <ModuleHelpPanel id="ai-center-help-panel" title={pl ? "Jak działa AI Center" : "How AI Center works"} icon={Sparkles}><p>{pl ? "AI Center należy do aktywnego Profilu i obejmuje wszystkie jego Workspace’y. AI Identities rozróżniają dokładne połączenie Profilu, API identity, providera, trasy modelu i roli, dlatego pamięć jednego Viewera nie przechodzi do innego modelu ani klucza." : "AI Center belongs to the active Profile and covers all of its Workspaces. AI Identities distinguish the exact Profile, API identity, provider, model route, and role, so one Viewer's memory never transfers to another model or credential."}</p><p>{pl ? "Viewer, AI Monitor i AI Judge są oddzielnymi rolami. Viewer Notes są pomocniczą pamięcią proceduralną konkretnego Viewera. Mogą być używane w Training oraz obsługiwanych RV Sessions, lecz aktualizuje je wyłącznie Viewer po każdym ukończonym celu Training. Zwykłe RV Sessions, Monitor, Judge i Conversation ich nie zmieniają." : "Viewer, AI Monitor, and AI Judge are separate roles. Viewer Notes are auxiliary procedural memory for one exact Viewer. They may be used in Training and supported RV Sessions, but only the Viewer updates them after each completed Training target. Ordinary RV Sessions, Monitor, Judge, and Conversation never change them."}</p><p>{pl ? "Każda wersja jest niezmienna i ma historię. Metadane jej źródła są zachowywane w niezmiennym snapshotcie, dzięki czemu historia Viewer Notes pozostaje czytelna nawet po późniejszym trwałym usunięciu źródłowej Session, Training lub Workspace. Program nie pozwala ręcznie redagować treści; można przywrócić wcześniejszą wersję, a pojemności nie można zmniejszyć poniżej aktywnej treści. Research może korzystać z zamrożonej wersji, lecz podczas eksperymentu jej nie aktualizuje." : "Each version is immutable and recorded in history. Its source metadata is preserved as an immutable snapshot, so the Viewer Notes history remains understandable even if the originating Session, Training, or Workspace is later permanently removed. The app does not allow manual editing; an earlier version can be restored, and capacity cannot be reduced below active content. Research may use a frozen version but never updates it during an experiment."}</p></ModuleHelpPanel>}
+    {helpOpen && <ModuleHelpPanel id="ai-center-help-panel" title={pl ? "Jak działa AI Center" : "How AI Center works"} icon={Sparkles}><p>{pl ? "AI Center należy do aktywnego Profilu i obejmuje wszystkie jego Workspace’y. Pamięć Viewera jest przypisana do konkretnego profilu, połączenia API, dostawcy, trasy modelu i roli." : "AI Center belongs to the active Profile and covers all of its Workspaces. Viewer memory belongs to a specific Profile, API connection, provider, model route, and role."}</p><p>{pl ? "Viewer, AI Monitor i AI Judge są oddzielnymi rolami. Viewer Notes są pomocniczą pamięcią proceduralną konkretnego Viewera. Viewer może zaktualizować Field Guide i Viewer Notes po kwalifikującym się celu Training lub w ręcznie uruchomionym Dreaming, także w V2. Nowa wersja powstaje po zaakceptowaniu poprawnej aktualizacji. Zwykłe RV Sessions, Monitor, Judge i Conversation ich nie zmieniają." : "Viewer, AI Monitor, and AI Judge are separate roles. Viewer Notes are auxiliary procedural memory for one exact Viewer. A Viewer can update its Field Guide and Viewer Notes after a qualifying Training target or in a manually started Dreaming run, including V2. A new version is saved when a valid update is accepted. Ordinary RV Sessions, Monitor, Judge, and Conversation never change them."}</p><p>{pl ? "Każda wersja jest niezmienna i ma historię. Metadane jej źródła są zachowywane w niezmiennym snapshotcie, dzięki czemu historia Viewer Notes pozostaje czytelna nawet po późniejszym trwałym usunięciu źródłowej Session, Training lub Workspace. Program nie pozwala ręcznie redagować treści; można przywrócić wcześniejszą wersję, a pojemności nie można zmniejszyć poniżej aktywnej treści. Research może korzystać z zamrożonej wersji, lecz podczas eksperymentu jej nie aktualizuje." : "Each version is immutable and recorded in history. Its source metadata is preserved as an immutable snapshot, so the Viewer Notes history remains understandable even if the originating Session, Training, or Workspace is later permanently removed. The app does not allow manual editing; an earlier version can be restored, and capacity cannot be reduced below active content. Research may use a frozen version but never updates it during an experiment."}</p></ModuleHelpPanel>}
     <div className="ai-center-context"><Users size={15} /><span>{activeProfile ? aiIsBeDisplayName(activeProfile) : "—"}</span><small>{workspaceFilterId ? ownedWorkspaces.find((item) => item.id === workspaceFilterId)?.name : (pl ? "Wszystkie Workspace’y Profilu" : "All Profile Workspaces")}</small></div>
     <nav className="module-tabs ai-center-tabs">
       <button className={view === "overview" ? "module-tab active" : "module-tab"} onClick={() => setView("overview")}><Sparkles size={17} />{pl ? "Przegląd" : "Overview"}</button>
       <button className={view === "monitor" ? "module-tab active" : "module-tab"} onClick={() => setView("monitor")}><BrainCircuit size={17} />AI Monitor</button>
       <button className={view === "viewer-learning" ? "module-tab active" : "module-tab"} onClick={() => setView("viewer-learning")}><BookOpen size={17} />{pl ? "Nauka Viewera" : "Viewer Learning"}</button>
-      <button className={view === "identities" ? "module-tab active" : "module-tab"} onClick={() => setView("identities")}><Users size={17} />AI Identities</button>
       <button className={view === "dreaming" ? "module-tab active" : "module-tab"} onClick={() => setView("dreaming")}><Sparkles size={17} />Dreaming</button>
     </nav>
     {error && <div className="provider-error">{error}</div>}{notice && <div className="storage-success"><Check size={14} />{notice}</div>}
@@ -199,10 +201,9 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
       <div className="ai-center-cards">
         <AiCard icon={<BrainCircuit size={23} />} title="AI Monitor" status={pl ? "Dostępny" : "Available"} body={pl ? "Istniejący Monitor, jego prompt, runy oraz interwencje." : "The existing Monitor, its prompt, runs and interventions."} meta={`${monitorRunCount} ${pl ? "runów w filtrze" : "runs in filter"}`} action={pl ? "Otwórz AI Monitor" : "Open AI Monitor"} onClick={() => setView("monitor")} />
         <AiCard icon={<BookOpen size={23} />} title={pl ? "Nauka Viewera" : "Viewer Learning"} status={pl ? "Fundament" : "Foundation"} body={pl ? "Przewodnik Pola dla pamięci percepcyjnej oraz istniejące Viewer Notes jako oddzielna pamięć proceduralna." : "Field Guide for perceptual memory plus existing Viewer Notes as a separate procedural memory."} meta={`${identities.filter((item) => item.role === "viewer").length} ${pl ? "tożsamości Viewer" : "Viewer identities"}`} action={pl ? "Otwórz Naukę Viewera" : "Open Viewer Learning"} onClick={() => setView("viewer-learning")} />
-        <AiCard icon={<Users size={23} />} title="AI Identities" status={pl ? "Rejestr" : "Registry"} body={pl ? "Dokładne połączenia Profil + API identity + provider + model route + rola." : "Exact Profile + API identity + provider + model route + role records."} meta={`${filteredIdentities.length} ${pl ? "tożsamości" : "identities"}`} action={pl ? "Pokaż tożsamości" : "View identities"} onClick={() => setView("identities")} />
       </div>
-      <div className="ai-center-experimental"><ShieldCheck size={20} /><div><strong>{pl ? "Viewer Notes" : "Viewer Notes"}</strong><p>{pl ? "Pomocnicza pamięć proceduralna tej tożsamości Viewera. Nowe wersje powstają wyłącznie po ukończonych celach Training." : "Auxiliary procedural memory for this Viewer identity. New versions are created only after completed Training targets."}</p></div></div>
-    </section> : view === "identities" ? <section className="panel ai-identities-panel"><div className="panel-header"><span><Users size={18} /></span><h2>AI Identities</h2></div>{filteredIdentities.length ? <div className="ai-identity-list">{filteredIdentities.map((identity) => <article key={identity.id}><span className={`status-chip ${identity.routeStatus === "available" ? "ready" : "next"}`}>{identity.role.toUpperCase()}</span><div><strong>{identity.modelDisplayName}</strong><small>{identity.provider} · {identity.modelRoute}</small><small>API identity {identity.credentialDisplay} · {pl ? "ostatnie użycie" : "last used"}: {formatDate(identity.lastUsedAt, pl)}</small></div></article>)}</div> : <EmptyIdentity pl={pl} />}</section> : <section className="viewer-learning-section">
+      <div className="ai-center-experimental"><ShieldCheck size={20} /><div><strong>{pl ? "Viewer Notes" : "Viewer Notes"}</strong><p>{pl ? "Pomocnicza pamięć proceduralna tej tożsamości Viewera. Nowe wersje mogą powstać po kwalifikującym się celu Training lub w Dreaming, także w V2." : "Auxiliary procedural memory for this Viewer identity. New versions can be created after a qualifying Training target or in Dreaming, including V2."}</p></div></div>
+    </section> : <section className="viewer-learning-section">
       <div className="panel viewer-learning-header"><div><span className="eyebrow"><BookOpen size={14} /> {pl ? "Nauka Viewera" : "Viewer Learning"}</span><h2>{pl ? "Nauka Viewera" : "Viewer Learning"}</h2><p>{pl ? "Przewodnik Pola przechowuje pamięć percepcyjną. Viewer Notes pozostają oddzielną, opcjonalną pamięcią proceduralną." : "Field Guide stores perceptual memory. Viewer Notes remain a separate optional procedural memory."}</p></div><nav className="module-tabs"><button className={learningTab === "field-guide" ? "module-tab active" : "module-tab"} onClick={() => setLearningTab("field-guide")}><BookOpen size={16} />{pl ? "Przewodnik Pola" : "Field Guide"}</button><button className={learningTab === "viewer-notes" ? "module-tab active" : "module-tab"} onClick={() => setLearningTab("viewer-notes")}><Database size={16} />{pl ? "Notatki Viewera" : "Viewer Notes"}</button></nav></div>
       <div className="viewer-notes-layout">
         <aside className="panel viewer-notes-identities"><div className="panel-header"><span><Users size={18} /></span><h2>{pl ? "Viewerzy" : "Viewers"}</h2></div>{identities.filter((item) => item.role === "viewer").map((identity) => <button key={identity.id} className={selectedIdentityId === identity.id ? "active" : ""} onClick={() => setSelectedIdentityId(identity.id)}><strong>{identity.modelDisplayName}</strong><small>{identity.provider} · {identity.credentialDisplay}</small><span>{learningTab === "viewer-notes" ? (bundles[identity.id] ? currentViewerNotesLabel(bundles[identity.id]) : "—") : (fieldGuideBundles[`${identity.id}:${fieldLanguage}`]?.activeVersion ? `v${fieldGuideBundles[`${identity.id}:${fieldLanguage}`].activeVersion!.versionNumber}` : "—")}</span></button>)}{!identities.some((item) => item.role === "viewer") && <EmptyIdentity pl={pl} />}</aside>

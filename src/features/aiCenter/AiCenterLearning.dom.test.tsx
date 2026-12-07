@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { it, expect, vi } from "vitest";
 import { AiCenterScreen } from "./AiCenterScreen";
@@ -18,4 +18,79 @@ for(const language of ["en","pl"] as const)it(`T1 AiCenter ${language}: distingu
    const tab=[...host.querySelectorAll("button")].find(b=>b.textContent===(language==="pl"?"Notatki Viewera":"Viewer Notes"))!;
    await act(async()=>tab.click());expect(host.textContent).toContain("Malformed JSON final response");expect(host.textContent).toContain(language==="pl"?"Aktualizacja nieudana — nadal brak zapisanej wersji":"Update failed — no saved version exists");expect(host.querySelector(".viewer-note-runs")?.textContent).not.toContain("NO_CHANGE");expect(host.querySelector(".viewer-note-runs details")?.hasAttribute("open")).toBe(false);
  }finally{await act(async()=>root.unmount());host.remove();environment.IS_REACT_ACT_ENVIRONMENT=previous;}
+});
+
+it.each([
+  { language: "en", overview: "Overview", learning: "Viewer Learning", notes: "Viewer Notes" },
+  { language: "pl", overview: "Przegląd", learning: "Nauka Viewera", notes: "Notatki Viewera" },
+] as const)("keeps the four $language views and opens memory for the registered Viewer", async ({ language, overview, learning, notes }) => {
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = environment.IS_REACT_ACT_ENVIRONMENT;
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const viewer = {
+    id: "viewer-route", profileId: "p", role: "viewer", modelDisplayName: "Registered Viewer",
+    modelRoute: "provider/model", provider: "custom_openai", credentialDisplay: "API", credentialFingerprint: "fingerprint",
+  };
+  const listAiIdentities = vi.fn(async () => [viewer, { ...viewer, id: "monitor-route", role: "monitor" }]);
+  const getFieldGuideBundle = vi.fn(async () => ({
+    settings: { capacityTokens: 2048 }, versions: [],
+    activeVersion: { content: "Saved guide", contentSha256: "hash", versionNumber: 1, createdAt: "2026-10-15",
+      sourceSnapshot: { sourceKind: "factory-baseline" } },
+  }));
+  const getViewerNoteBundle = vi.fn(async () => ({
+    identity: viewer, settings: { capacityTokens: 1024, defaultEnabled: true }, versions: [], reflectionRuns: [],
+    activeVersion: { id: "notes", versionNumber: 1, content: "Saved notes" },
+  }));
+  const emptyList = async () => [];
+  const repository = {
+    listAiIdentities, getFieldGuideBundle, getViewerNoteBundle,
+    listFieldGuideLegacyBaselines: emptyList, listTrainingRuns: emptyList, listArchivedTrainingRuns: emptyList,
+  } as unknown as AppRepository;
+  const tab = (label: string) => [...host.querySelectorAll<HTMLButtonElement>(".ai-center-tabs button")]
+    .find(button => button.textContent === label)!;
+  const renderView = (initialView: ComponentProps<typeof AiCenterScreen>["initialView"]) =>
+    act(async () => root.render(<AiCenterScreen settings={{ ...createDefaultSettings(), interfaceLanguage: language }}
+      profiles={[{ id: "p", name: "Profile", createdAt: "t", updatedAt: "t" }]} workspaces={[]} activeProfileId="p"
+      workspaceFilterId={null} repository={repository} initialView={initialView} initialDreamingViewerId={viewer.id}
+      monitorPanel={<p>Monitor content</p>} onProfileChange={vi.fn()} />));
+  try {
+    await renderView("identities");
+    expect(tab(overview).classList.contains("active")).toBe(true);
+    expect([...host.querySelectorAll(".ai-center-tabs button")].map(button => button.textContent))
+      .toEqual([overview, "AI Monitor", learning, "Dreaming"]);
+    expect([...host.querySelectorAll(".ai-center-cards h2")].map(card => card.textContent)).toEqual(["AI Monitor", learning]);
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-controls="ai-center-help-panel"]')!.click());
+    const helpText = host.querySelector("#ai-center-help-panel")?.textContent;
+    expect(helpText).toContain(language === "pl" ? "Pamięć Viewera jest przypisana" : "Viewer memory belongs");
+    expect(helpText).not.toContain("AI Identities");
+    expect(helpText).toContain(language === "pl" ? "Dreaming, także w V2" : "Dreaming run, including V2");
+    expect(host.querySelector(".ai-center-experimental")?.textContent)
+      .toContain(language === "pl" ? "Dreaming, także w V2" : "Dreaming, including V2");
+    await act(async () => tab("AI Monitor").click());
+    expect(host.textContent).toContain("Monitor content");
+    await act(async () => tab(learning).click());
+    expect(host.textContent).toContain("Saved guide");
+    const notesButton = [...host.querySelectorAll("button")].find(button => button.textContent === notes)!;
+    await act(async () => notesButton.click());
+    expect(host.textContent).toContain("Saved notes");
+    expect(listAiIdentities).toHaveBeenCalledWith("p");
+    expect(getFieldGuideBundle.mock.calls).toEqual([[viewer.id, "pl"], [viewer.id, "en"]]);
+    expect(getViewerNoteBundle.mock.calls).toEqual([[viewer.id]]);
+    await act(async () => tab("Dreaming").click());
+    const select = host.querySelector<HTMLSelectElement>(".dreaming-viewer-control select")!;
+    expect(select.value).toBe(viewer.id);
+    expect([...select.options].map(option => option.value)).toEqual(["", viewer.id]);
+    await act(async () => tab(overview).click());
+    expect(host.querySelector(".ai-center-overview")).not.toBeNull();
+    await renderView("monitor");
+    expect(host.textContent).toContain("Monitor content");
+    await renderView("identities");
+    expect(tab(overview).classList.contains("active")).toBe(true);
+    expect(host.querySelector(".ai-center-overview")).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    environment.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
 });

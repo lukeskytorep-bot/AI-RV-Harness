@@ -5,7 +5,7 @@
 .ai-center-context svg { color: var(--violet); }
 .ai-center-context small { margin-left: auto; color: var(--muted); }
 .ai-center-tabs { margin: 0; }
-.ai-center-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ai-center-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .ai-center-card { display: grid; align-content: start; gap: 8px; padding: 17px; }
 .ai-center-card-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; color: var(--violet); background: var(--violet-soft); }
 .ai-center-card .status-chip { justify-self: start; }
@@ -16,11 +16,6 @@
 .ai-center-experimental { display: flex; align-items: flex-start; gap: 11px; margin-top: 12px; padding: 13px 15px; border: 1px solid rgba(83,111,218,.2); border-radius: 12px; background: var(--violet-soft); }
 .ai-center-experimental svg { flex: 0 0 auto; color: var(--violet); }
 .ai-center-experimental p { margin: 4px 0 0; color: var(--muted-strong); font-size: 11px; line-height: 1.5; }
-.ai-identity-list { display: grid; }
-.ai-identity-list article { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 12px; padding: 13px 15px; border-top: 1px solid var(--border); }
-.ai-identity-list article > div { display: grid; gap: 3px; }
-.ai-identity-list strong { font-size: 12px; }
-.ai-identity-list small { overflow-wrap: anywhere; color: var(--muted); font-size: 11px; }
 .ai-center-empty { display: grid; place-items: center; gap: 7px; padding: 34px; color: var(--muted); text-align: center; }
 .ai-center-empty p { max-width: 440px; margin: 0; font-size: 11px; line-height: 1.5; }
 .viewer-notes-layout { display: grid; grid-template-columns: 255px minmax(0, 1fr); align-items: start; gap: 12px; }
