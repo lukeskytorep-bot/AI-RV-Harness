@@ -1434,7 +1434,11 @@ fn emits_openrouter_and_custom_manual_sampling_without_leaking_to_other_provider
 
     let mut openai = chat_request(ProviderKind::Openai, "gpt-test");
     openai.top_p = Some(0.5);
-    assert!(validate_chat_request(&openai).unwrap_err().contains("OpenRouter, Custom OpenAI-compatible, Mistral direct, or Blackbox"));
+    let error = validate_chat_request(&openai).unwrap_err();
+    assert!(
+        error.contains("additional sampling parameters are supported only"),
+        "unexpected OpenAI sampling validation error: {error}"
+    );
     let (_, body) = build_openai_compatible_request(&openai, "https://api.openai.com/v1");
     assert!(body.get("top_p").is_none());
     assert!(body.get("top_k").is_none());
