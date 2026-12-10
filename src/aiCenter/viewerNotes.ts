@@ -26,7 +26,7 @@ import { ensureViewerIdentityForRoute, normalizedViewerBaseUrl, prepareViewerRou
 import { requireExistingViewerIdentity } from "./viewerIdentitySelection";
 
 export const VIEWER_NOTES_ESTIMATOR_VERSION = "conservative-char-v1" as const;
-export const VIEWER_NOTES_CAPACITIES = [1024, 2048, 4096, 8192] as const;
+export const VIEWER_NOTES_CAPACITIES = [512, 1024, 2048, 4096, 8192] as const;
 export const VIEWER_NOTES_DEFAULT_CAPACITY: ViewerNoteCapacity = 1024;
 
 export const normalizeBaseUrl = normalizedViewerBaseUrl;

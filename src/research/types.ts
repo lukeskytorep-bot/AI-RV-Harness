@@ -119,7 +119,7 @@ export interface ResearchFieldGuideIdentitySnapshot {
 
 export interface ResearchFieldGuideSnapshot extends FieldGuideSessionSnapshot {
   versionCreatedAt: string;
-  capacityTokensAtCreation: 2048 | 4096 | 8192;
+  capacityTokensAtCreation: 512 | 1024 | 2048 | 4096 | 8192;
   sourceTrainingRunId?: string;
   sourceSessionId?: string;
   sourceSnapshot: FieldGuideSourceSnapshot;

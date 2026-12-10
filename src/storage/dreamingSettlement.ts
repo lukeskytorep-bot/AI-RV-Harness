@@ -13,8 +13,8 @@ export type { DreamingSettlementResult } from "../dreaming/run";
 export interface DreamingMemoryBases {
   guideId: string | null;
   notesId: string | null;
-  guideCapacity: 2048 | 4096 | 8192;
-  notesCapacity: 1024 | 2048 | 4096 | 8192;
+  guideCapacity: 512 | 1024 | 2048 | 4096 | 8192;
+  notesCapacity: 512 | 1024 | 2048 | 4096 | 8192;
 }
 
 export interface DreamingSettlementPlan {

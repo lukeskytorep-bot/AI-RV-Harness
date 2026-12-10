@@ -149,7 +149,7 @@ export class SqliteFieldGuideRepository implements FieldGuideRepository {
   }
 
   async setFieldGuideCapacity(aiIdentityId: string, language: "pl" | "en", capacityTokens: FieldGuideCapacity): Promise<void> {
-    if (![2048, 4096, 8192].includes(capacityTokens)) throw new Error("Unsupported Field Guide capacity.");
+    if (![512, 1024, 2048, 4096, 8192].includes(capacityTokens)) throw new Error("Unsupported Field Guide capacity.");
     const bundle = await this.getFieldGuideBundle(aiIdentityId, language);
     if (!bundle) throw new Error("Field Guide identity not found.");
     if (bundle.activeVersion && bundle.activeVersion.estimatedTokens > capacityTokens) throw new Error(`Capacity cannot be reduced below the active Field Guide size (${bundle.activeVersion.estimatedTokens} estimated tokens).`);

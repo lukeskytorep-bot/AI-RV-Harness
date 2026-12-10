@@ -167,6 +167,20 @@ describe("Browser AI Center repository contract", () => {
     expect(completed).toMatchObject({ id: terminalRun.id, status: "NO_CHANGE", reflectionPacketSha256: "terminal-v1" });
   });
 
+  it("supports 512-token Viewer Notes on an empty identity and refuses reductions below active content", async () => {
+    const { repository, storage } = browserHarness();
+    const identity = await repository.ensureAiIdentity(identityInput());
+    expect((await repository.getViewerNoteBundle(identity.id))?.settings.capacityTokens).toBe(1024);
+    await repository.setViewerNoteCapacity(identity.id, 512);
+    await expect(repository.setViewerNoteCapacity(identity.id, 500 as 512)).rejects.toThrow("Unsupported Viewer Notes capacity");
+    await repository.beginViewerNoteReflection({ id: "reflection-a", aiIdentityId: identity.id, sourceSessionId: "session-a", sourceWorkspaceId: "workspace-a", sourceSnapshot: sourceSnapshot(), reflectionPacketSha256: "packet-sha", packetJson: "{}" });
+    const first = await repository.commitViewerNoteReflection({ ...updateInput(identity.id), estimatedTokens: 512, capacityTokens: 512 });
+    expect(first.version?.capacityTokensAtCreation).toBe(512);
+    const reopened = new BrowserAiCenterRepository({ storage });
+    expect((await reopened.getViewerNoteBundle(identity.id))?.settings.capacityTokens).toBe(512);
+    expect((await reopened.getViewerNoteBundle(identity.id))?.activeVersion?.id).toBe(first.version?.id);
+  });
+
   it("blocks capacity reductions below active notes and records human restores", async () => {
     const { repository } = browserHarness();
     const identity = await repository.ensureAiIdentity(identityInput());
@@ -174,6 +188,7 @@ describe("Browser AI Center repository contract", () => {
     const first = await repository.commitViewerNoteReflection({ ...updateInput(identity.id), estimatedTokens: 1500, capacityTokens: 2048 });
     await repository.setViewerNoteCapacity(identity.id, 2048);
     await expect(repository.setViewerNoteCapacity(identity.id, 1024)).rejects.toThrow("Capacity cannot be reduced");
+    await expect(repository.setViewerNoteCapacity(identity.id, 512)).rejects.toThrow("Capacity cannot be reduced");
     await repository.restoreViewerNoteVersion(identity.id, first.version!.id, "workspace-restore");
     expect((await repository.listViewerNoteActivationEvents(identity.id))[0]).toMatchObject({ activationSource: "human_restore", workspaceId: "workspace-restore", toVersionId: first.version!.id });
   });

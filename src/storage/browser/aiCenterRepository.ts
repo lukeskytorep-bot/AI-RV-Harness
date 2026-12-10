@@ -175,6 +175,7 @@ export class BrowserAiCenterRepository implements AiCenterRepository {
   }
 
   async setViewerNoteCapacity(aiIdentityId: string, capacityTokens: ViewerNoteCapacity): Promise<void> {
+    if (![512, 1024, 2048, 4096, 8192].includes(capacityTokens)) throw new Error("Unsupported Viewer Notes capacity.");
     const settings = this.read<ViewerNoteSettings[]>(AI_NOTE_SETTINGS_KEY, []);
     const current = settings.find((item) => item.aiIdentityId === aiIdentityId);
     if (!current) throw new Error("Viewer Notes settings not found.");

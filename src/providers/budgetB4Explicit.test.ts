@@ -33,7 +33,7 @@ describe("B4 explicit learning contract", () => {
       await expect(callWithAnalyticalOutputRecovery({ model, messages: [], operationKind, learningObjectCapacityTokens: 2048, budgetPolicy, call })).rejects.toThrow(/explicit training_reveal/);
       expect(call).not.toHaveBeenCalled();
     });
-    it.each([1024, 2048, 4096, 8192])(`${operationKind} dispatches current headroom with C=%i`, async capacity => {
+    it.each([512, 1024, 2048, 4096, 8192])(`${operationKind} dispatches current headroom with C=%i`, async capacity => {
       const outputs: number[] = [];
       await callWithAnalyticalOutputRecovery({ model, messages: [], operationKind, learningObjectCapacityTokens: capacity, budgetPolicy: "training_reveal", call: async settings => {
         outputs.push(settings.effective.maxOutputTokens!);

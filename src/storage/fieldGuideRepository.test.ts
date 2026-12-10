@@ -86,15 +86,33 @@ describe("Field Guide repository foundation", () => {
     expect(bundle?.activeVersion?.id).toBe(restored.id);
   });
 
-  it("supports only 2048/4096/8192 capacity and only changes settings, not historical versions", async () => {
+  it("supports only 512/1024/2048/4096/8192 capacity and only changes settings, not historical versions", async () => {
     const { repo } = repository();
     const v1 = await repo.createFieldGuideVersion({ aiIdentityId: "ai-a", language: "pl", content: "sygnał", contentSha256: "a".repeat(64), estimatedTokens: 8, sourceSnapshot: source(), activationSource: "initial_version" });
-    for (const capacity of [4096, 8192, 2048] as const) {
+    for (const capacity of [4096, 8192, 2048, 1024, 512] as const) {
       await repo.setFieldGuideCapacity("ai-a", "pl", capacity);
       expect((await repo.getFieldGuideBundle("ai-a", "pl"))?.settings.capacityTokens).toBe(capacity);
     }
     await expect(repo.setFieldGuideCapacity("ai-a", "pl", 3000 as 2048)).rejects.toThrow("Unsupported Field Guide capacity");
     expect((await repo.listFieldGuideVersions("ai-a", "pl")).find((item) => item.id === v1.id)?.capacityTokensAtCreation).toBe(2048);
+  });
+
+  it("starts an empty Field Guide at 512, preserves history and refuses an undersized limit or restore", async () => {
+    const { repo, storage } = repository();
+    await repo.setFieldGuideCapacity("ai-a", "en", 512);
+    const first = await repo.createFieldGuideVersion({ aiIdentityId: "ai-a", language: "en", content: "", contentSha256: "1".repeat(64), estimatedTokens: 0, sourceSnapshot: { ...source(), sourceKind: "clean-start" }, activationSource: "initial_version" });
+    expect(first.capacityTokensAtCreation).toBe(512);
+    await expect(repo.createFieldGuideVersion({ aiIdentityId: "ai-a", language: "en", content: "large", contentSha256: "2".repeat(64), estimatedTokens: 513, sourceSnapshot: source(), activationSource: "training_reflection" })).rejects.toThrow("exceeds the configured capacity");
+    await repo.setFieldGuideCapacity("ai-a", "en", 1024);
+    const large = await repo.createFieldGuideVersion({ aiIdentityId: "ai-a", language: "en", content: "larger", contentSha256: "3".repeat(64), estimatedTokens: 513, sourceSnapshot: source(), activationSource: "training_reflection" });
+    await expect(repo.setFieldGuideCapacity("ai-a", "en", 512)).rejects.toThrow("Capacity cannot be reduced");
+    await repo.restoreFieldGuideVersion("ai-a", "en", first.id);
+    await repo.setFieldGuideCapacity("ai-a", "en", 512);
+    await expect(repo.restoreFieldGuideVersion("ai-a", "en", large.id)).rejects.toThrow(/capacity/i);
+    const reopened = new BrowserFieldGuideRepository({ storage });
+    expect((await reopened.getFieldGuideBundle("ai-a", "en"))?.settings.capacityTokens).toBe(512);
+    expect((await reopened.getFieldGuideBundle("ai-a", "en"))?.versions).toHaveLength(3);
+    expect((await reopened.getFieldGuideBundle("ai-a", "pl"))?.settings.capacityTokens).toBe(2048);
   });
 
   it("preserves a custom legacy Profile prompt unresolved until the user explicitly links identity and language", async () => {

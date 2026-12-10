@@ -164,6 +164,7 @@ export class SqliteAiCenterRepository implements AiCenterRepository {
   }
 
   async setViewerNoteCapacity(aiIdentityId: string, capacityTokens: ViewerNoteCapacity): Promise<void> {
+    if (![512, 1024, 2048, 4096, 8192].includes(capacityTokens)) throw new Error("Unsupported Viewer Notes capacity.");
     const rows = await this.dependencies.select<Array<{ estimated_tokens: number | null }>>(`SELECT v.estimated_tokens FROM ai_note_settings s
       LEFT JOIN ai_note_versions v ON v.id = s.active_version_id WHERE s.ai_identity_id = $1`, [aiIdentityId]);
     if (!rows.length) throw new Error("Viewer Notes settings not found.");

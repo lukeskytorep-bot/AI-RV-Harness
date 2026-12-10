@@ -2,7 +2,7 @@ import type { EffectiveGenerationSettings, ProviderKind } from "../providers/typ
 
 export type AiRole = "viewer" | "monitor" | "judge";
 export type AiRouteStatus = "available" | "unavailable";
-export type ViewerNoteCapacity = 1024 | 2048 | 4096 | 8192;
+export type ViewerNoteCapacity = 512 | 1024 | 2048 | 4096 | 8192;
 export type ViewerNoteExperimentalStatus = "experimental";
 export type ViewerNoteReflectionStatus =
   | "PENDING"

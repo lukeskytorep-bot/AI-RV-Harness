@@ -331,8 +331,8 @@ export function runResearchPreflight(config: ResearchConfig, inventory: Research
           && snapshot.identity.modelId === condition.modelId
           && snapshot.identity.modelRoute === snapshot.modelRoute
           && snapshot.modelRoute === route
-          && [2048, 4096, 8192].includes(snapshot.capacityTokens)
-          && [2048, 4096, 8192].includes(snapshot.capacityTokensAtCreation)
+          && [512, 1024, 2048, 4096, 8192].includes(snapshot.capacityTokens)
+          && [512, 1024, 2048, 4096, 8192].includes(snapshot.capacityTokensAtCreation)
           && snapshot.sourceSnapshot.schemaVersion === 1);
       });
       const promptsMatchSnapshots = config.conditions.every((condition) => condition.fieldGuide

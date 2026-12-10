@@ -44,6 +44,19 @@ describe("VIEWER-LEARNING-3 Research preflight", () => {
     expect(result.ok).toBe(true);
   });
 
+  it.each([512, 1024] as const)("accepts frozen Field Guide and Viewer Notes at %s tokens", capacity => {
+    const config = ordinary(true, true);
+    for (const condition of config.conditions) {
+      condition.fieldGuide = { ...condition.fieldGuide!, capacityTokens: capacity, capacityTokensAtCreation: capacity };
+      condition.systemPrompt = { ...condition.systemPrompt!, fieldGuide: condition.fieldGuide };
+      condition.viewerNotes = { ...condition.viewerNotes!, capacityTokens: capacity };
+    }
+    const result = runResearchPreflight(config, inventory);
+    expect(result.checks.find(check => check.id === "field_guide_control")?.level).toBe("pass");
+    expect(result.checks.find(check => check.id === "viewer_notes_control")?.level).toBe("pass");
+    expect(result.ok).toBe(true);
+  });
+
   it("rejects Field Guide OFF if the locked Core/Base composition is removed", () => {
     const config = ordinary(false, false);
     config.conditions = config.conditions.map((condition) => ({ ...condition, systemPrompt: { ...condition.systemPrompt!, content: "manual raw prompt without locked blocks" } }));

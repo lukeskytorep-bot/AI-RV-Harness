@@ -21,7 +21,7 @@ import type {
   FieldGuideVersion,
 } from "./fieldGuideTypes";
 
-export const FIELD_GUIDE_CAPACITIES = [2048, 4096, 8192] as const;
+export const FIELD_GUIDE_CAPACITIES = [512, 1024, 2048, 4096, 8192] as const;
 export const FIELD_GUIDE_DEFAULT_CAPACITY: FieldGuideCapacity = 2048;
 export const FIELD_GUIDE_ESTIMATOR_VERSION = "conservative-char-v1" as const;
 

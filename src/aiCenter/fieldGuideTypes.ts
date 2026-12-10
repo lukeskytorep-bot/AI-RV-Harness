@@ -1,6 +1,6 @@
 export type FieldGuideLanguage = "pl" | "en";
 
-export type FieldGuideCapacity = 2048 | 4096 | 8192;
+export type FieldGuideCapacity = 512 | 1024 | 2048 | 4096 | 8192;
 export type FieldGuideSourceKind = "factory-baseline" | "clean-start" | "legacy-profile-baseline" | "human-restore" | "training-reflection" | "dreaming";
 export type FieldGuideLegacyResolutionStatus = "unresolved" | "resolved" | "factory-equivalent";
 
