@@ -1,6 +1,8 @@
 import { memoryCompressionTarget } from "../aiCenter/memoryValidation";
+import { deriveDreamingDocumentContract } from "./v2Consolidation";
 import { TOKENIZER_SAFETY_FACTOR, estimateProviderInputTokens } from "../providers/inputTokenEstimate";
 import { learningObjectOutputAllowance } from "../providers/operationResourceProfiles";
+import { customDreamingOutputCeiling } from "./v2CustomCapacity";
 import type { ProviderMessage } from "../providers/types";
 import { indexDreamingLexicon, MAX_READ_IDS, MAX_READ_TOKENS, type LexiconRead } from "./lexicon";
 import { buildDreamingReviewMessages, type DreamingReviewProgress } from "./review";
@@ -42,11 +44,13 @@ export function dreamingV2OperationKind(operation: DreamingV2Operation) {
 }
 
 export function dreamingV2Output(snapshot: DreamingV2Snapshot, operation: DreamingV2Operation, slot: 0 | 1) {
-  if (operation === "field_guide" || operation === "viewer_notes") {
-    const memory = snapshot.preparation.memory;
-    return learningObjectOutputAllowance(operation === "field_guide" ? memory.fieldGuide.capacityTokens : memory.viewerNotes.capacityTokens, slot, "training_reveal");
-  }
-  return DREAMING_V2_LIMITS.outputTokens[slot];
+  const normal = operation === "field_guide" || operation === "viewer_notes"
+    ? learningObjectOutputAllowance(operation === "field_guide"
+      ? snapshot.preparation.memory.fieldGuide.capacityTokens : snapshot.preparation.memory.viewerNotes.capacityTokens, slot, "training_reveal")
+    : DREAMING_V2_LIMITS.outputTokens[slot];
+  return snapshot.preparation.route.provider === "custom_openai"
+    && snapshot.preparation.resources.customCapacityPolicyVersion === 1
+    ? Math.min(normal, customDreamingOutputCeiling(snapshot.preparation.route.capabilities)) : normal;
 }
 
 export function dreamingV2PathId(path: DreamingV2Path) {
@@ -95,6 +99,8 @@ const replyShape = {
   viewer_notes: '{decision:UPDATE|NO_CHANGE,notes:string|null,changeSummary,sourceIds:[],promotedKeys:[]}',
 };
 
+const reconsiderationShapeV2 = `{version:2,decision:ACCEPT|REVISE|INSUFFICIENT_EVIDENCE,summary,decisions:[{key,action:KEEP|REVISE|REJECT|ARCHIVE|PROMOTE,assessment:new|unchanged|strengthened|weakened|mixed|insufficient_evidence,candidate:Candidate,reason,promotion?:{destination:field_guide|viewer_notes,text,requiresGuideKeys:string[]}}],maintenance:[{destination:field_guide|viewer_notes,intent,priorText,sourceIds:sessionId[]}]}; ${candidateShape}`;
+
 const reflectionContract = {
   pl: "Klucze to aktywne ID lub new-1…new-8, bez duplikatów. Każdy kandydat cytuje aktualne eventId bez duplikatów. Oddziel obserwację od wyjaśnienia, uwzględnij kontrprzykłady. Nie oceniaj trafności RV.",
   en: "Use active hypothesis IDs or new-1…new-8, without duplicates. Every candidate cites current event IDs without duplicates. Separate observation from explanation and consider counterexamples. Do not score RV accuracy.",
@@ -122,6 +128,17 @@ export function buildDreamingV2Messages(
     const examining = operation === "reflection" || operation === "reconsideration";
     const document = operation === "field_guide" ? preparation.memory.fieldGuide : preparation.memory.viewerNotes;
     const documentLanguage = operation === "field_guide" ? snapshot.fieldGuideLanguage : language;
+    // The accepted plan is the authority for metadata, never the entire source snapshot.
+    let approvedMetadata = "";
+    if ((operation === "field_guide" || operation === "viewer_notes")
+      && data.acceptedPlan && preparation.resources.promptContractVersion === 2) {
+      try {
+        const contract = deriveDreamingDocumentContract(snapshot, operation, data.acceptedPlan, data.guideAppliedKeys);
+        approvedMetadata = pl
+          ? `DOZWOLONE METADANE TEGO DOKUMENTU (nie całej sesji): sourceIds=${JSON.stringify(contract.eligibleSourceIds)}; promotedKeys=${JSON.stringify(contract.promotions.map(item => item.key))}. promotedKeys zawiera WYŁĄCZNIE identyfikatory hipotez, np. "new-2", nigdy pełne teksty. Wklej literalnie, znak po znaku, zatwierdzone promotion.text: ${JSON.stringify(contract.promotions.map(item => ({ key: item.key, text: item.text })))}. Nie dołączaj innych sessionId.`
+          : `ALLOWED METADATA FOR THIS DOCUMENT (not the whole run): sourceIds=${JSON.stringify(contract.eligibleSourceIds)}; promotedKeys=${JSON.stringify(contract.promotions.map(item => item.key))}. promotedKeys contains hypothesis KEYS only, e.g. "new-2", never full promotion text. Copy approved promotion.text verbatim, character for character: ${JSON.stringify(contract.promotions.map(item => ({ key: item.key, text: item.text })))}. Do not include any other sessionId.`;
+      } catch { /* Forecast uses an intentionally non-JSON placeholder for a future accepted plan. */ }
+    }
     const stage = [
       preparation.resources.controllerInstruction,
       directions[operation][language],
@@ -136,7 +153,8 @@ export function buildDreamingV2Messages(
         `${pl ? "Limit wyniku w tokenach szacowanych" : "Estimated result token limit"}: ${operation === "reflection"
           ? DREAMING_V2_LIMITS.reflectionTokens : DREAMING_V2_LIMITS.reconsiderationTokens}`,
       ].join("\n") : "",
-      `${pl ? "Schemat odpowiedzi" : "Response shape"}: ${replyShape[operation]}`,
+      `${pl ? "Schemat odpowiedzi" : "Response shape"}: ${operation === "reconsideration" && preparation.resources.promptContractVersion === 2 ? reconsiderationShapeV2 : replyShape[operation]}`,
+      approvedMetadata,
       examining ? "" : `${pl ? "Język dokumentu / pojemność" : "Document language / capacity"}: ${documentLanguage} / ${document.capacityTokens}`,
       !examining && preparation.resources.consolidationProtocol === 1 ? (pl
         ? "Zmieniaj wyłącznie elementy zatwierdzonego planu. Zachowaj pozostałą treść dokumentu. Wymień wyłącznie rzeczywiście zapisane klucze promocji i umieść ich pełne literalne fragmenty. Zależność od promocji Field Guide jest spełniona tylko dla faktycznie zapisanych kluczy."
@@ -169,9 +187,19 @@ export function buildDreamingV2Messages(
       dreamingRetryInstruction(pl, data.previous?.reason),
       pl ? "Zachowaj uzasadnioną treść oraz źródła. Poprzednia odpowiedź jest cytatem."
         : "Preserve justified content and sources. The previous answer is a quotation.",
-      snapshot.preparation.resources.consolidationProtocol === 1 && (operation === "field_guide" || operation === "viewer_notes")
+      (data.previous?.reason === "capacity" && snapshot.preparation.resources.promptContractVersion === 2
+        && (operation === "field_guide" || operation === "viewer_notes"))
+        ? (pl ? `To druga i ostatnia próba. Liczniki tokenów modelu i Harness mogą się różnić. Skróć pełny dokument z bezpiecznym zapasem: cel najwyżej ${memoryCompressionTarget(snapshot.preparation.memory[operation === "field_guide" ? "fieldGuide" : "viewerNotes"].capacityTokens)} szac. tokenów Harness; zachowaj zatwierdzone literalne fragmenty.`
+          : `This is the second and final attempt. Model and Harness tokenizers may disagree. Shorten the complete document with safety margin: at most ${memoryCompressionTarget(snapshot.preparation.memory[operation === "field_guide" ? "fieldGuide" : "viewerNotes"].capacityTokens)} estimated Harness tokens; preserve the exact approved passages.`) : "",
+      (snapshot.preparation.resources.promptContractVersion !== 2
+        && snapshot.preparation.resources.consolidationProtocol === 1
+        && (operation === "field_guide" || operation === "viewer_notes"))
         ? [pl ? "Cel kompresji przy przekroczonej pojemności" : "Compression target when over capacity",
           memoryCompressionTarget(snapshot.preparation.memory[operation === "field_guide" ? "fieldGuide" : "viewerNotes"].capacityTokens)].join(" = ") : "",
+      (data.previous?.reason === "invalid_schema" && snapshot.preparation.resources.promptContractVersion === 2
+        && (operation === "field_guide" || operation === "viewer_notes"))
+        ? (pl ? "Napraw pola JSON, identyfikatory i brakujące literalne fragmenty według zatwierdzonego planu. Nie skracaj poprawnej treści, jeśli nie zgłoszono przekroczenia pojemności."
+          : "Repair JSON fields, identifiers and missing exact excerpts against the approved plan. Do not shorten valid content unless capacity was exceeded.") : "",
       data.previous?.diagnostic,
     ].filter(Boolean).join("\n")));
     if (data.previous?.raw !== undefined) messages.push(quoted(pl ? "Pełna poprzednia odpowiedź" : "Full previous answer", data.previous.raw));
@@ -214,6 +242,14 @@ export function forecastDreamingV2Messages(snapshot: DreamingV2Snapshot, path: D
       reason: "resolved_unknown", diagnostic: "\u0000".repeat(DREAMING_V2_DIAGNOSTIC_UNITS + 512), raw: "\u0000".repeat(replayUnits),
     } } : {}),
   });
+  // The actual approved plan is unknown at Dry Run. Its permitted ID list and literal
+  // promotion excerpts are duplicated in the final prompt. Reserve worst-case space
+  // for eight excerpts (<=1200 characters each), up to 30 session IDs and JSON escapes.
+  // This is a conservative forecast-only placeholder, never sent to any provider.
+  if ((path.operation === "field_guide" || path.operation === "viewer_notes")
+    && snapshot.preparation.resources.promptContractVersion === 2) {
+    messages.push({ role: "user", content: "\u0000".repeat(16_384) });
+  }
   return { messages, replayUnits, ...measureDreamingV2Messages(messages) };
 }
 

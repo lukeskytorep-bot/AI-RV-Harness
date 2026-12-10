@@ -11,6 +11,7 @@ import { resolveProviderTimeoutPolicy } from "../providers/streamingPolicy";
 import { createId } from "../storage/repository";
 import { sameDreamingGuidePair } from "./commonGuide";
 import { DREAMING_LEXICON_INDEX_VERSION } from "./lexicon";
+import { customDreamingExplicitlyNonText, DREAMING_CUSTOM_CAPACITY_POLICY } from "./v2CustomCapacity";
 import { readDreamingPreparationInputs, splitDreamingSources, type DreamingPreparationInput } from "./prepare";
 import { DREAMING_MAX_REVIEW_TURNS } from "./run";
 import { classifyDreamingSourceHistory } from "./sourceHistory";
@@ -45,7 +46,9 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
       memory,
       lexicon: { mode: input.lexiconMode, id: lexicon.id, version: lexicon.version, sha256: lexicon.sha256, content: lexicon.content },
       resources: {
-        preparationProtocol: DREAMING_V2_PREPARATION_PROTOCOL, executionProtocol: DREAMING_V2_EXECUTION_PROTOCOL, consolidationProtocol: 1, reviewProtocol: 1, lexiconIndexVersion: DREAMING_LEXICON_INDEX_VERSION,
+        preparationProtocol: DREAMING_V2_PREPARATION_PROTOCOL, executionProtocol: DREAMING_V2_EXECUTION_PROTOCOL, consolidationProtocol: 1, promptContractVersion: 2,
+        ...(config.provider === "custom_openai" ? { customCapacityPolicyVersion: 1 as const } : {}),
+        reviewProtocol: 1, lexiconIndexVersion: DREAMING_LEXICON_INDEX_VERSION,
         timeoutMs: input.timeoutMs, sourceHistory, fullSessionRead: false, maxReviewTurns: DREAMING_MAX_REVIEW_TURNS,
         maxDispatches: DREAMING_V2_LIMITS.slots, maxReviewResultTokens: 2048, slotsPerOperation: 2,
         sourceBatches: [], budgets: [],
@@ -81,11 +84,20 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
       });
       const kind = dreamingV2OperationKind(operation);
       const timeout = resolveProviderTimeoutPolicy(getOperationResourceProfile(kind).timeoutClass, input.timeoutMs);
+      // A Custom server may omit model limits or not fit the *hypothetical largest retry*.
+      // That is not proof that its real request cannot run. Keep transport/integrity hard,
+      // warn for capacity, and check the REAL measured request before reserving every slot.
+      const customAdvisory = config.provider === "custom_openai";
+      const unsupportedText = customAdvisory && customDreamingExplicitlyNonText(model.capabilities);
+      const advisory = customAdvisory && !unsupportedText && !capacity.verified && fitsTransport;
       return {
         operation, slot, phasePath: dreamingV2PathId(path), inputTokens, requestBytes, replayUnits, requestedOutputTokens,
         settings, timeout, ...capacity, verified: capacity.verified && fitsTransport,
+        ...(customAdvisory ? { capacityPolicy: DREAMING_CUSTOM_CAPACITY_POLICY } : {}),
+        ...(advisory ? { unconfirmedOutput: true as const } : {}),
         ...(!fitsTransport ? { refusal: "transport" as const, unconfirmedOutput: undefined }
-          : !capacity.verified && !capacity.unconfirmedOutput ? { refusal: "capacity" as const } : {}),
+          : unsupportedText || (!capacity.verified && !advisory && !capacity.unconfirmedOutput)
+            ? { refusal: "capacity" as const } : {}),
       };
     })));
   };

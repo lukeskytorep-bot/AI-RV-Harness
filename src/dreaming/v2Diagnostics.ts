@@ -35,7 +35,7 @@ export function formatDreamingV2Diagnostic(language: "pl" | "en", mandatory: Dre
   for (const [index, detail] of unique.entries()) {
     const cost = Number(lines.length > 0) + detail.length;
     const reserve = omitted || index < unique.length - 1 ? suffix.length + 1 : 0;
-    if (length + cost + reserve > DREAMING_V2_DIAGNOSTIC_UNITS) { omitted = true; break; }
+    if (length + cost + reserve > DREAMING_V2_DIAGNOSTIC_UNITS) { omitted = true; continue; }
     lines.push(detail);
     length += cost;
   }

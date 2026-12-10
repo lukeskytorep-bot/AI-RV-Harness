@@ -94,7 +94,9 @@ export function DreamingV2Results({
         <button className="secondary-button" disabled={busy || !retryReason.trim()} onClick={onApprove}>{pl ? "Zatwierdź jedną dodatkową próbę" : "Approve one additional attempt"}</button>
       </> : <p>{pl ? "Limit prób tej operacji został wykorzystany." : "This operation has used all its attempts."}</p>}
     </div>}
-    {run.preflightRefusal && <p className="dreaming-attention">{pl ? "Żądanie przekracza sprawdzony limit trasy." : "The request exceeds the verified route limit."}</p>}
+    {run.preflightRefusal && <p className="dreaming-attention">{pl
+      ? "Ta próba została trwale zatrzymana przed wysłaniem żądania z powodu limitu trasy lub zamrożonego budżetu. Nie można jej wznowić z tymi samymi ustawieniami. Zmień model lub jego konfigurację i wykonaj nowy Dry Run."
+      : "This run was permanently refused before dispatch because of a route limit or frozen budget. It cannot be resumed with the same settings. Adjust the model or provider configuration and start a fresh Dry Run."}</p>}
     {state === "conflict" && <p className="dreaming-attention">{pl ? "Pamięć zmieniła się od przygotowania. Ten przebieg nie może zostać wznowiony."
       : "Memory changed after preparation. This run cannot resume."}</p>}
     {detail?.analysis?.summary && <SafeMarkdown content={detail.analysis.summary} />}

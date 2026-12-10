@@ -24,15 +24,17 @@ export async function hypothesisIdForKey(run: DreamingV2Run, key: string) {
   return run.snapshot.hypotheses.active.find(item => item.id === key)?.id ?? `hyp-${await sha256Text(canonicalDreamingJson([run.id, key]))}`;
 }
 
-export async function readDreamingDocumentTask(run: DreamingV2Run, stage: DreamingV2MemoryStage, acceptedPlan: string,
-  committedGuideKeys: string[] = []) {
+/** Derive both the prompt's allowed values and the validator's task from the same accepted plan. */
+export function deriveDreamingDocumentContract(snapshot: DreamingV2Run["snapshot"], stage: DreamingV2MemoryStage,
+  acceptedPlan: string, committedGuideKeys: string[] = []) {
   const raw = JSON.parse(acceptedPlan) as {
     decisions: Array<{ key: string; action: string; candidate: { evidence: Array<{ eventId: string }> };
       promotion?: { destination: string; text: string; requiresGuideKeys: string[] } }>;
     maintenance: Array<{ destination: string; priorText: string; intent: string; sourceIds: string[] }>;
   };
+  const promotions: Array<{ key: string; text: string; requiresGuideKeys: string[] }> = [];
+  const maintenance: DreamingV2DocumentTask["maintenance"] = [];
   const skippedPromotions: string[] = [];
-  const task: DreamingV2DocumentTask = { promotions: [], maintenance: [], eligibleSourceIds: [] };
   const allowed = new Set<string>();
   for (const decision of raw.decisions) {
     const promotion = decision.promotion;
@@ -41,20 +43,31 @@ export async function readDreamingDocumentTask(run: DreamingV2Run, stage: Dreami
       skippedPromotions.push(decision.key);
       continue;
     }
-    task.promotions.push({ key: decision.key, hypothesisId: await hypothesisIdForKey(run, decision.key),
-      text: promotion.text, requiresGuideKeys: promotion.requiresGuideKeys });
+    promotions.push({ key: decision.key, text: promotion.text, requiresGuideKeys: promotion.requiresGuideKeys });
     for (const evidence of decision.candidate.evidence) {
-      const session = run.snapshot.sources.find(source => source.eventId === evidence.eventId)?.sessionId;
+      const session = snapshot.sources.find(source => source.eventId === evidence.eventId)?.sessionId;
       if (session) allowed.add(session);
     }
   }
-  for (const { destination, ...maintenance } of raw.maintenance) {
+  for (const { destination, ...item } of raw.maintenance) {
     if (destination !== stage) continue;
-    task.maintenance.push(maintenance);
-    for (const id of maintenance.sourceIds) allowed.add(id);
+    maintenance.push(item);
+    for (const id of item.sourceIds) allowed.add(id);
   }
-  task.eligibleSourceIds = [...allowed];
-  return { task, skippedPromotions };
+  return { promotions, maintenance, eligibleSourceIds: [...allowed], skippedPromotions };
+}
+
+export async function readDreamingDocumentTask(run: DreamingV2Run, stage: DreamingV2MemoryStage, acceptedPlan: string,
+  committedGuideKeys: string[] = []) {
+  const contract = deriveDreamingDocumentContract(run.snapshot, stage, acceptedPlan, committedGuideKeys);
+  const task: DreamingV2DocumentTask = {
+    promotions: await Promise.all(contract.promotions.map(async promotion => ({
+      ...promotion, hypothesisId: await hypothesisIdForKey(run, promotion.key),
+    }))),
+    maintenance: contract.maintenance,
+    eligibleSourceIds: contract.eligibleSourceIds,
+  };
+  return { task, skippedPromotions: contract.skippedPromotions };
 }
 
 function isText(value: unknown): value is string {
@@ -80,6 +93,24 @@ function measureDocument(run: DreamingV2Run, stage: DreamingV2MemoryStage, conte
   }
 }
 
+/** Keep repair diagnostics bounded: model output and large allowlists must not hide another field's error.
+ * The complete approved IDs are already in the frozen document-task prompt. */
+function compactApprovedIds(ids: string[]): string {
+  const all = JSON.stringify(ids);
+  if (all.length <= 480) return all;
+  const shown: string[] = [];
+  for (const id of ids) {
+    if (JSON.stringify([...shown, id]).length > 360) break;
+    shown.push(id);
+  }
+  return `${JSON.stringify(shown)} (${ids.length - shown.length} more in the approved task prompt)`;
+}
+
+function compactInvalidIds(values: unknown[]): string {
+  const example = values.slice(0, 3).map(item => typeof item === "string" ? item.slice(0, 64) : `<${typeof item}>`);
+  return `${JSON.stringify(example)}${values.length > 3 ? ` (${values.length - 3} more invalid)` : ""}`;
+}
+
 function inspectDocument(run: DreamingV2Run, stage: DreamingV2MemoryStage, task: DreamingV2DocumentTask,
   value: Record<string, unknown>, description?: string) {
   const field = stage === "field_guide" ? "fieldGuide" : "notes";
@@ -87,9 +118,16 @@ function inspectDocument(run: DreamingV2Run, stage: DreamingV2MemoryStage, task:
   const keys = value.promotedKeys;
   const errors: string[] = [];
   const capacity: DreamingCapacityMeasurement[] = [];
+  const allowedKeys = task.promotions.map(item => item.key);
   if (!isDistinctSubset(value.sourceIds, task.eligibleSourceIds)
-    || (value.decision === "UPDATE" && !value.sourceIds.length)) errors.push("$.sourceIds: expected distinct approved sources");
-  if (!isDistinctSubset(keys, task.promotions.map(item => item.key))) errors.push("$.promotedKeys: expected distinct approved keys");
+    || (value.decision === "UPDATE" && Array.isArray(value.sourceIds) && !value.sourceIds.length)) {
+    const invalid = Array.isArray(value.sourceIds)
+      ? value.sourceIds.filter(item => typeof item !== "string" || !task.eligibleSourceIds.includes(item)) : [];
+    errors.push(`$.sourceIds: use distinct approved session IDs only; allowed=${compactApprovedIds(task.eligibleSourceIds)}; invalid=${compactInvalidIds(invalid)}`);
+  }
+  if (!isDistinctSubset(keys, allowedKeys)) {
+    errors.push(`$.promotedKeys: use approved hypothesis keys, NOT promotion text; allowed=${compactApprovedIds(allowedKeys)}`);
+  }
 
   if (value.decision === "UPDATE") {
     if (!isText(content) || (isText(value.changeSummary) && content.trim() === value.changeSummary.trim())
@@ -100,10 +138,10 @@ function inspectDocument(run: DreamingV2Run, stage: DreamingV2MemoryStage, task:
       const base = run.snapshot.preparation.memory[stage === "field_guide" ? "fieldGuide" : "viewerNotes"].content;
       for (const promotion of task.promotions) {
         if (Array.isArray(keys) && keys.includes(promotion.key) && !content.includes(promotion.text)) {
-          errors.push("$.promotedKeys: a declared promotion is absent from the document");
+          errors.push(`$.${field}: promotion ${JSON.stringify(promotion.key)} requires its exact approved text (including punctuation) from the plan; it is missing.`);
         }
         if (Array.isArray(keys) && !keys.includes(promotion.key) && content.includes(promotion.text) && !base.includes(promotion.text)) {
-          errors.push("$.promotedKeys: declare approved promotion text added to the document");
+          errors.push(`$.promotedKeys: document includes approved promotion ${JSON.stringify(promotion.key)}; declare its KEY in promotedKeys, not the text.`);
         }
       }
       if (!task.maintenance.length && Array.isArray(keys) && !keys.length) errors.push("$.decision: UPDATE requires an approved change");

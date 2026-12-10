@@ -24,6 +24,8 @@ import { dreamingExport } from "../exports/dreaming";
 
 import { prepareDreamingV2, startPreparedDreamingV2 } from "./prepareV2";
 import { reservePreparedDreamingV2Attempt } from "./attemptExecution";
+import { executeDreamingV2Analysis } from "./v2Execution";
+import { dreamingV2State } from "./v2History";
 import { buildDreamingV2Messages, dreamingV2Paths, forecastDreamingV2Messages } from "./v2Messages";
 import { canonicalDreamingJson, makeHypothesisCatalog, type DreamingV2Run } from "./v2StorageContract";
 
@@ -513,11 +515,61 @@ describe("D2-2 Dreaming V2 preparation", () => {
       repository: input.repository, scope: preview.scope, runId: run.id, expectedRevision: 1,
       lease: { owner: "owner", epoch: 1 }, key: { operation: "review", turn: 0, slot: 0 },
     });
-    expect(result.settings.effective.maxOutputTokens).toBe(32768);
+    expect(result.settings.effective.maxOutputTokens).toBe(16384);
     expect(saveAttempts).toHaveBeenCalledTimes(1);
 
+    // The worst-case retry is above 64k, but the live request can still fit.
     model.capabilities.contextTokens = 64_000;
-    expect((await prepareDreamingV2(input)).blockers).toContain("capacity");
+    const constrained = await prepareDreamingV2(input);
+    expect(constrained.blockers).not.toContain("capacity");
+    expect(constrained.snapshot.preparation.resources.budgets.some(row => row.unconfirmedOutput)).toBe(true);
+    expect(constrained.snapshot.preparation.resources.budgets.every(row => row.capacityPolicy === "custom_advisory_v1")).toBe(true);
+  });
+
+  it("persists a known impossible Custom request as a non-resumable refusal before any reservation", async () => {
+    const { input, model, get, saveAttempts } = v2Fixture("en", 10, "full", "custom_openai");
+    model.capabilities.contextTokens = 500;
+    model.capabilities.maxOutputTokens = 4_096;
+    const preview = await prepareDreamingV2(input);
+    expect(preview.blockers).not.toContain("capacity"); // Speculative retry remains advisory.
+    let run: DreamingV2Run = {
+      id: "custom-refused", scope: preview.scope, snapshot: preview.snapshot, snapshotSha256: preview.snapshotSha256!,
+      createdAt: "t", revision: 0, ownerEpoch: 0, owner: null, expiresAt: 0, phase: "paused", attempts: [],
+    };
+    get.mockImplementation(async () => run);
+    const claim = vi.fn(async (_scope: unknown, _id: string, owner: string) => {
+      run = { ...run, owner, ownerEpoch: run.ownerEpoch + 1, revision: run.revision + 1,
+        phase: "running", expiresAt: Date.now() + 30_000 };
+      return { owner, epoch: run.ownerEpoch };
+    });
+    const updateLease = vi.fn(async (_scope: unknown, _id: string, _lease: unknown, action: "renew" | "stop", refusal?: string) => {
+      if (action !== "stop") throw new Error("Unexpected lease renewal");
+      run = { ...run, phase: "paused", owner: null, expiresAt: 0, revision: run.revision + 1,
+        ...(refusal ? { preflightRefusal: refusal as DreamingV2Run["preflightRefusal"] } : {}) };
+    });
+    Object.assign(input.repository.dreamingV2, { claim, updateLease });
+    const attempt = vi.fn();
+    const execute = () => executeDreamingV2Analysis({ repository: input.repository, scope: preview.scope,
+      runId: run.id, attempt });
+    expect(await execute()).toMatchObject({ state: "failed", reason: "payload_exceeds_budget" });
+    expect(run.preflightRefusal).toBe("payload_exceeds_budget");
+    expect(dreamingV2State(run, [])).toBe("failed");
+    expect(saveAttempts).not.toHaveBeenCalled();
+    expect(attempt).not.toHaveBeenCalled();
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(await execute()).toMatchObject({ state: "failed", reason: "payload_exceeds_budget" });
+    expect(claim).toHaveBeenCalledTimes(1); // No identical Resume loop.
+  });
+
+  it("permits Custom OpenAI dry run with unknown context and output metadata, but never certifies it", async () => {
+    const { input, model } = v2Fixture("pl", 10, "full", "custom_openai");
+    model.capabilities.contextTokens = undefined;
+    model.capabilities.maxOutputTokens = undefined;
+    const preview = await prepareDreamingV2(input);
+    expect(preview.blockers).not.toContain("capacity");
+    expect(preview.snapshot.preparation.resources.budgets.every(row => row.unconfirmedOutput)).toBe(true);
+    expect(preview.snapshot.preparation.resources.budgets.every(row => row.capacityPolicy === "custom_advisory_v1")).toBe(true);
+    expect(preview.snapshot.preparation.resources.budgets.every(row => row.requestedOutputTokens <= 16384)).toBe(true);
   });
 
   it("reports inadequate capacity without dropping any eligible evidence", async () => {

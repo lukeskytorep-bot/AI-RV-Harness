@@ -38,8 +38,9 @@ it("requires a fresh PL/EN confirmation after a conflicting Start", async () => 
     selection: { selected: ["source"], excluded: [] },
     snapshot: { modelRoute: "provider/model" },
     preparation: {
+      route: { provider: "custom_openai" },
       memory: { fieldGuide: { capacityTokens: 2048 }, viewerNotes: { capacityTokens: 1024 } },
-      resources: { sourceBatches: [], budgets: [], maxReviewTurns: 4, maxDispatches: 12 },
+      resources: { sourceBatches: [], budgets: [{ unconfirmedOutput: true }], maxReviewTurns: 4, maxDispatches: 12 },
     },
   }) as unknown as Awaited<ReturnType<typeof prepareDreaming>>);
   vi.mocked(startPreparedDreaming).mockImplementation(async (_input, preview) => {
@@ -65,6 +66,9 @@ it("requires a fresh PL/EN confirmation after a conflicting Start", async () => 
     expect(host.querySelector('section[aria-label="Dreaming setup"]')).not.toBeNull();
     await click("Dry run");
     expect(host.querySelector('section[aria-label="Dry run result"]')).not.toBeNull();
+    expect(host.textContent).not.toContain("Output is capped at the reported maximum");
+    expect(host.textContent).not.toContain("16,384 tokens when unknown");
+    expect(host.textContent).toContain("The output limit is unknown and the provider may reject the request.");
     expect([...host.querySelectorAll("details")].every(item => !item.open)).toBe(true);
     expect(host.textContent).toContain("First English guide");
     expect(button("Start").disabled).toBe(true);

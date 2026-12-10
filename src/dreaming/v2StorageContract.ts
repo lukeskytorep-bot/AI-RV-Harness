@@ -85,6 +85,8 @@ export interface DreamingV2PathBudget extends Omit<DreamingPathBudget, "operatio
   requestBytes?: number;
   replayUnits?: number;
   refusal?: "capacity" | "transport";
+  /** Frozen version of the Custom OpenAI capacity policy. Absent for legacy runs. */
+  capacityPolicy?: "custom_advisory_v1";
 }
 
 export interface DreamingV2Snapshot extends Omit<DreamingSnapshot, "version" | "preparation"> {
@@ -98,6 +100,10 @@ export interface DreamingV2Snapshot extends Omit<DreamingSnapshot, "version" | "
       preparationProtocol?: 1;
       executionProtocol?: 1;
       consolidationProtocol?: 1;
+      /** New prompt contract; absent in historical frozen snapshots. */
+      promptContractVersion?: 2;
+      /** New Custom provider output ceiling; absent in historical frozen snapshots. */
+      customCapacityPolicyVersion?: 1;
       budgets: DreamingV2PathBudget[];
     };
   };

@@ -528,7 +528,16 @@ function DreamingPanelSession({ repository, profile, viewers, initialViewerId, s
             <div className="dreaming-document"><NotebookPen size={20} aria-hidden="true" /><div><strong>Viewer Notes</strong><small>{number(preview.preparation.memory.viewerNotes.capacityTokens)} {pl ? "tokenów pojemności" : "token capacity"}</small></div></div>
           </div>
           {preview.blockers.length > 0 && <ul className="dreaming-blockers" role="status">{preview.blockers.map(blocker => <li key={blocker}><AlertTriangle size={15} aria-hidden="true" />{blockers[blocker]}</li>)}</ul>}
-          {preview.preparation.resources.budgets.some(budget => budget.unconfirmedOutput) && <p role="status">
+          {previewState?.variant === 2
+            && previewState.data.snapshot.preparation.route.provider === "custom_openai"
+            && previewState.data.snapshot.preparation.resources.customCapacityPolicyVersion === 1 && <p role="status">
+            {pl ? "Custom OpenAI-compatible (np. Venice): brak części danych o limitach lub niezgodność z pesymistyczną prognozą ponowienia nie blokują rozpoczęcia. Budżet wyjścia ograniczono do deklarowanego maksimum albo do 16 384 tokenów, gdy maksimum jest nieznane. Rzeczywiste żądanie jest sprawdzane przed każdą próbą; znany zbyt mały kontekst może zatrzymać konkretny krok bez wysyłki. Możesz kontynuować na własnym serwerze."
+              : "Custom OpenAI-compatible (e.g. Venice): missing capability fields or an oversized hypothetical retry do not block Start. Output is capped at the reported maximum, or 16,384 tokens when unknown. Each actual request is checked before dispatch; a known insufficient context may stop a specific step without sending it. You can proceed with your endpoint."}
+          </p>}
+          {!(previewState?.variant === 2
+            && previewState.data.snapshot.preparation.route.provider === "custom_openai"
+            && previewState.data.snapshot.preparation.resources.customCapacityPolicyVersion === 1)
+            && preview.preparation.resources.budgets.some(budget => budget.unconfirmedOutput) && <p role="status">
             {pl ? "Provider podał pojemność kontekstu. Limit odpowiedzi pozostaje nieznany i provider może odrzucić żądanie."
               : "The provider reported its context window. The output limit is unknown and the provider may reject the request."}
           </p>}
@@ -549,7 +558,7 @@ function DreamingPanelSession({ repository, profile, viewers, initialViewerId, s
             <ul className="dreaming-evidence-list">{preview.selection.excluded.map(({ sessionId, reason }) => <li key={sessionId}><code>{sessionId}</code> · {exclusions[reason]}</li>)}</ul></details>}
           <details className="dreaming-disclosure"><summary>{pl ? "Diagnostyka przygotowania" : "Preparation diagnostics"}</summary>
             <dl className="dreaming-technical"><dt>{pl ? "Trasa" : "Route"}</dt><dd>{preview.snapshot.modelRoute}</dd><dt>Field Guide ID</dt><dd>{preview.preparation.memory.fieldGuide.versionId ?? "—"}</dd><dt>Viewer Notes ID</dt><dd>{preview.preparation.memory.viewerNotes.versionId ?? "—"}</dd><dt>{pl ? "Maks. tur" : "Max. turns"}</dt><dd>{preview.preparation.resources.maxReviewTurns}</dd></dl>
-            <ul className="dreaming-evidence-list">{preview.preparation.resources.budgets.map(budget => <li key={`${"phasePath" in budget ? budget.phasePath ?? budget.operation : budget.operation}:${budget.slot}`}><strong>{operationLabel(budget.operation)} · {pl ? "próba" : "attempt"} {budget.slot + 1}</strong><br />{pl ? "Wyjście żądane / efektywne" : "Requested / effective output"} {number(budget.requestedOutputTokens)} / {budget.effectiveOutputTokens == null ? "—" : number(budget.effectiveOutputTokens)} · {pl ? "kontekst" : "context"} {number(budget.requiredContext)}{!budget.verified && !budget.unconfirmedOutput && (pl ? " (niepotwierdzony)" : " (unverified)")} · {pl ? "limit czasu" : "timeout"} {Math.round((preview.preparation.route.streamingMode === "streaming" ? budget.timeout.absoluteEmergencyTimeoutMs : budget.timeout.nonStreamingTimeoutMs) / 1000)} s</li>)}</ul>
+            <ul className="dreaming-evidence-list">{preview.preparation.resources.budgets.map(budget => <li key={`${"phasePath" in budget ? budget.phasePath ?? budget.operation : budget.operation}:${budget.slot}`}><strong>{operationLabel(budget.operation)} · {pl ? "próba" : "attempt"} {budget.slot + 1}</strong><br />{pl ? "Wyjście żądane / efektywne" : "Requested / effective output"} {number(budget.requestedOutputTokens)} / {budget.effectiveOutputTokens == null ? "—" : number(budget.effectiveOutputTokens)} · {pl ? "kontekst" : "context"} {number(budget.requiredContext)}{budget.unconfirmedOutput && (pl ? " (ostrzegawczo: niepotwierdzony)" : " (advisory: unconfirmed)")}{!budget.verified && !budget.unconfirmedOutput && (pl ? " (niepotwierdzony)" : " (unverified)")} · {pl ? "limit czasu" : "timeout"} {Math.round((preview.preparation.route.streamingMode === "streaming" ? budget.timeout.absoluteEmergencyTimeoutMs : budget.timeout.nonStreamingTimeoutMs) / 1000)} s</li>)}</ul>
             <details className="dreaming-disclosure"><summary>{pl ? "Kontrakt przebiegu" : "Run contract"}</summary><pre>{preview.preparation.resources.controllerInstruction}</pre></details>
           </details>
         </section>}

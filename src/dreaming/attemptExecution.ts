@@ -1,5 +1,6 @@
 import { expectedV2Memory, ownV2MemoryHistory } from "../storage/dreamingV2Memory";
 import { readDreamingDocumentTask } from "./v2Consolidation";
+import { assessCustomDreamingCapacity, DREAMING_CUSTOM_CAPACITY_POLICY } from "./v2CustomCapacity";
 import { matchesDreamingEvidenceHistory } from "./v2EvidenceHistory";
 import { requireExistingViewerIdentity } from "../aiCenter/viewerIdentitySelection";
 import { normalizedViewerBaseUrl } from "../aiCenter/viewerIdentityRoute";
@@ -354,7 +355,16 @@ export async function reservePreparedDreamingV2Attempt(input: DreamingV2Reservat
     ...(config.provider === "openrouter" ? { requireFreshDiscovery: true, existingRouting: budget.routing,
       discover: id => discoverOpenRouterModelEndpoints(config, id) } : {}),
   });
-  if (!capacity.verified && !(budget.unconfirmedOutput && capacity.unconfirmedOutput)) throw new Error("Dreaming V2 provider capacity is no longer verified.");
+  const conditionalCustom = config.provider === "custom_openai"
+    && budget.capacityPolicy === DREAMING_CUSTOM_CAPACITY_POLICY;
+  if (conditionalCustom) {
+    const actual = assessCustomDreamingCapacity(model.capabilities, measured.inputTokens, maximum);
+    if (!actual.allowed) throw new DreamingV2PreflightRefusal("payload_exceeds_budget",
+      `Dreaming V2 Custom OpenAI actual request does not fit verified model limits (required context: ${actual.requiredContext}, available: ${actual.knownContext ?? "unknown"}, requested output: ${maximum}, output limit: ${actual.knownOutput ?? "unknown"}). No attempt was reserved; perform a fresh Dry Run after adjusting the provider.`);
+  }
+  if (!capacity.verified && !(budget.unconfirmedOutput && (capacity.unconfirmedOutput || conditionalCustom))) {
+    throw new Error("Dreaming V2 provider capacity is no longer verified.");
+  }
   await assertCurrentV2Documents(repository, run);
   if (stableJson(await currentReviewRoute(repository, run)) !== stableJson(current)) {
     throw new Error("Dreaming V2 provider route changed during preflight.");
