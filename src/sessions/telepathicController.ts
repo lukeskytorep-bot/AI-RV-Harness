@@ -27,6 +27,7 @@ import type { TargetRecord } from "../targets/types";
 import type { InterfaceLanguage, ViewerSystemPromptSnapshot } from "../types";
 import { APP_VERSION } from "../version";
 import { sha256Text, type SessionProgress } from "./controller";
+import { assertCapturedMonitorConnection, monitorConnectionIdentity } from "./monitorConnectionIdentity";
 import { withEstimatedCost } from "./costGuard";
 import { emptySessionRequestMetrics, recordProviderRequest, snapshotSessionMetrics, type SessionRequestMetrics } from "./metrics";
 import { sanitizeRepetitiveOutput } from "./repetitionGuard";
@@ -100,6 +101,8 @@ export interface AutomaticTelepathicRunInput {
     model: ProviderModel;
     editablePrompt?: string;
     effectivePrompt?: string;
+    selectionProfileId?: string;
+    selectionProfileName?: string;
   };
   signal?: AbortSignal;
   maxRetries?: number;
@@ -162,6 +165,11 @@ async function runAutomaticTelepathicSessionOwned(input: AutomaticTelepathicRunI
     assertSessionTargetCodeBinding(storedSnapshot, { id: sessionId, sessionCode });
   }
   if (input.resumeSession && !storedSnapshot) throw new Error("Telepathic Resume requires a saved Session Snapshot.");
+  if (input.resumeSession && storedSnapshot?.monitor && !input.monitor) throw new Error("The captured Telepathic Monitor route is unavailable; Resume cannot skip the saved Monitor.");
+  if (input.resumeSession && !storedSnapshot?.monitor && input.monitor) throw new Error("Resume cannot add a Monitor absent from the saved Session Snapshot.");
+  if (storedSnapshot?.monitor && input.monitor) {
+    await assertCapturedMonitorConnection(storedSnapshot.monitor, input.monitor.providerConfig, input.monitor.model);
+  }
   const frozenCode = storedSnapshot && input.resumeSession ? await restoreTelepathicTargetCode(storedSnapshot, input.resumeSession) : undefined;
   if (input.resumeSession && input.targetCodeMode !== undefined && !frozenCode) throw new Error("Telepathic target-code Resume requires its saved policy.");
   const profilePolicy = frozenCode?.policy ?? (!input.resumeSession && input.targetCodeMode !== undefined ? telepathicTargetCodePolicy(resolveTargetCodeMode(input.targetCodeMode)) : undefined);
@@ -250,6 +258,11 @@ async function runAutomaticTelepathicSessionOwned(input: AutomaticTelepathicRunI
         provider: input.monitor.providerConfig.provider,
         modelId: input.monitor.model.modelId,
         modelRoute: input.monitor.model.route,
+        ...(!storedSnapshot?.monitor ? { connectionIdentitySha256: await monitorConnectionIdentity(input.monitor.providerConfig) }
+          : storedSnapshot.monitor.connectionIdentitySha256 ? { connectionIdentitySha256: storedSnapshot.monitor.connectionIdentitySha256 } : {}),
+        ...(input.resumeSession && storedSnapshot?.monitor?.selectionProfileId
+          ? { selectionProfileId: storedSnapshot.monitor.selectionProfileId, selectionProfileName: storedSnapshot.monitor.selectionProfileName }
+          : input.monitor.selectionProfileId ? { selectionProfileId: input.monitor.selectionProfileId, selectionProfileName: input.monitor.selectionProfileName } : {}),
         promptVersion: MONITOR_PROMPT_VERSION,
         libraryVersion: "telepathic-natural-language-v1",
         maxInterventions: 5,
@@ -337,7 +350,7 @@ async function runAutomaticTelepathicSessionOwned(input: AutomaticTelepathicRunI
           const requestStartedAt = Date.now();
           try {
             const phase = typeof metadata.step === "number" ? metadata.step : undefined;
-            let next = await runWithStreamingRepetitionGuard({ parentSignal: input.signal, language: input.sessionLanguage, execute: (signal, internalOnStreamEvent) => chat({ config: input.providerConfig, modelId: input.model.modelId, messages: [...messages], settings, timeoutMs: input.requestTimeoutMs, signal, onStreamEvent: createSessionStreamPreviewHandler({ role: "viewer", phase, source: typeof metadata.source === "string" ? metadata.source : undefined, emit: input.onStreamPreview }), internalOnStreamEvent }) });
+            let next = await runWithStreamingRepetitionGuard({ parentSignal: input.signal, language: input.sessionLanguage, execute: (signal, internalOnStreamEvent) => chat({ config: input.providerConfig, modelId: input.model.modelId, messages: [...messages], settings, timeoutMs: input.requestTimeoutMs, signal, onStreamEvent: createSessionStreamPreviewHandler({ sessionId, role: "viewer", phase, source: typeof metadata.source === "string" ? metadata.source : undefined, emit: input.onStreamPreview }), internalOnStreamEvent }) });
             next = { ...next, usage: withEstimatedCost(next.usage, input.model) };
             const elapsed = Date.now() - requestStartedAt; responseDurationMs += elapsed; metrics = recordProviderRequest(metrics, next.usage, elapsed);
             activeViewerAttemptId = undefined;
@@ -439,7 +452,7 @@ async function runAutomaticTelepathicSessionOwned(input: AutomaticTelepathicRunI
           maxRetries,
           signal: input.signal,
           streamWorkflowContext: input.streamWorkflowContext ?? "rv_session",
-          onStreamEvent: createSessionStreamPreviewHandler({ role: "monitor", phase: step, exchangeNumber, source: "live_monitor", emit: input.onStreamPreview }),
+          onStreamEvent: createSessionStreamPreviewHandler({ sessionId, role: "monitor", phase: step, exchangeNumber, source: "live_monitor", emit: input.onStreamPreview }),
           onOutputRecovery: async (cause) => {
             await input.repository.appendSessionEvent(sessionId, { eventType: "MONITOR_PROVIDER_ERROR", role: "controller", content: cause.message, metadata: { step, exchangeNumber, attempt: 1, recovery: "output_budget" } });
           },
@@ -688,7 +701,7 @@ async function resumeTelepathicManualQuestionStageOwned(input: ResumeTelepathicM
           const requestStartedAt = Date.now();
           try {
             const phase = typeof metadata.step === "number" ? metadata.step : undefined;
-            let next = await runWithStreamingRepetitionGuard({ parentSignal: input.signal, language: snapshot.sessionLanguage, execute: (signal, internalOnStreamEvent) => chat({ config: input.providerConfig, modelId: input.model.modelId, messages: [...messages], settings, timeoutMs: input.requestTimeoutMs, signal, onStreamEvent: createSessionStreamPreviewHandler({ role: "viewer", phase, source: typeof metadata.source === "string" ? metadata.source : "resume", emit: input.onStreamPreview }), internalOnStreamEvent }) });
+            let next = await runWithStreamingRepetitionGuard({ parentSignal: input.signal, language: snapshot.sessionLanguage, execute: (signal, internalOnStreamEvent) => chat({ config: input.providerConfig, modelId: input.model.modelId, messages: [...messages], settings, timeoutMs: input.requestTimeoutMs, signal, onStreamEvent: createSessionStreamPreviewHandler({ sessionId: input.session.id, role: "viewer", phase, source: typeof metadata.source === "string" ? metadata.source : "resume", emit: input.onStreamPreview }), internalOnStreamEvent }) });
             next = { ...next, usage: withEstimatedCost(next.usage, input.model) };
             const elapsed = Date.now() - requestStartedAt; responseDurationMs += elapsed; metrics = recordProviderRequest(metrics, next.usage, elapsed);
             activeResumeViewerAttemptId = undefined;

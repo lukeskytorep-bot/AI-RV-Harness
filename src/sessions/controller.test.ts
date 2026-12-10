@@ -4,9 +4,10 @@ import type { ProviderConfig, ProviderModel } from "../providers/types";
 import { ProviderCallError } from "../providers/providerError";
 import { getFullRcp } from "../resources/protocolRegistry";
 import type { AppRepository } from "../storage/repository";
-import { detectRepetitiveOutput, runAutomaticRcpSession } from "./controller";
+import { detectRepetitiveOutput, runAutomaticRcpSession, type SessionProgress } from "./controller";
 import { RCP_CONTROLLER_PROMPT_VERSION, rcpPhasePrompt } from "./controllerPrompts";
 import type { SessionSnapshot } from "./types";
+import type { SessionStreamPreview } from "./streamingPreview";
 import { composeResearchContext } from "../research/contextComposition";
 
 const config: ProviderConfig = {
@@ -89,6 +90,63 @@ describe("automatic RCP controller", () => {
     expect(calls).toBe(6);
     expect((result.transcript.match(/PHASE2_UNIQUE_ANSWER/g) ?? []).length).toBe(1);
     expect(log.filter((entry) => entry === "event:VIEWER_RESPONSE")).toHaveLength(6);
+  });
+
+  it("keeps the exact Viewer invocation visible through event and transcript persistence", async () => {
+    const repo = fakeRepository([]);
+    let releaseEvent!: () => void, releaseTranscript!: () => void, eventStarted!: () => void, transcriptStarted!: () => void;
+    const eventGate = new Promise<void>(resolve => { releaseEvent = resolve; });
+    const transcriptGate = new Promise<void>(resolve => { releaseTranscript = resolve; });
+    const eventPending = new Promise<void>(resolve => { eventStarted = resolve; });
+    const transcriptPending = new Promise<void>(resolve => { transcriptStarted = resolve; });
+    const originalAppend = repo.appendSessionEvent.bind(repo), originalUpdate = repo.updatePreRevealTranscript.bind(repo);
+    let acceptedMetadata: Record<string, unknown> | undefined;
+    repo.appendSessionEvent = async (id, event) => {
+      if (event.eventType === "VIEWER_RESPONSE" && event.metadata?.phase === 1) {
+        acceptedMetadata = event.metadata;
+        eventStarted(); await eventGate;
+      }
+      await originalAppend(id, event);
+    };
+    repo.updatePreRevealTranscript = async (id, transcript) => {
+      if (!transcript.includes("## Phase 2")) { transcriptStarted(); await transcriptGate; }
+      await originalUpdate(id, transcript);
+    };
+    const trace: Array<{ kind: "preview"; value: SessionStreamPreview | null } | { kind: "progress"; value: SessionProgress }> = [];
+    let calls = 0;
+    const run = runAutomaticRcpSession({ repository: repo, workspaceId: "w", profileId: "p", providerConfig: config, model, protocol: getFullRcp("en"), sessionLanguage: "en", requestedSettings: { maxOutputTokens: 16384 }, maxRetries: 0,
+      onStreamPreview: value => trace.push({ kind: "preview", value }), onProgress: value => trace.push({ kind: "progress", value }),
+      chat: async ({ onStreamEvent }) => {
+        const content = `Unique live reply ${++calls}.`;
+        onStreamEvent?.({ event: "started", data: {} });
+        onStreamEvent?.({ event: "contentDelta", data: { content } });
+        return { content, finishReason: "stop", usage: {} };
+      },
+    });
+    const premature = run.then(() => { throw new Error("Run finished before the gated save"); });
+    const lastPreview = () => trace.filter(item => item.kind === "preview").at(-1)?.value as SessionStreamPreview | null | undefined;
+    try {
+      await Promise.race([eventPending, premature]);
+      const pending = lastPreview()!;
+      expect(pending.content).toBe("Unique live reply 1.");
+      expect(pending.publicationRequired).toBe(true);
+      expect(pending.logicalStepId).toBe(acceptedMetadata?.stepId);
+      expect(pending.attemptId).toBe(acceptedMetadata?.attemptId);
+      expect(pending.invocationId).toBe(acceptedMetadata?.streamInvocationId);
+      expect(trace.some(item => item.kind === "progress" && item.value.transcript.includes(pending.content))).toBe(false);
+      releaseEvent(); await Promise.race([transcriptPending, premature]);
+      expect(lastPreview()).toBe(pending);
+      expect(trace.some(item => item.kind === "progress" && item.value.transcript.includes(pending.content))).toBe(false);
+      releaseTranscript();
+      expect((await run).state).toBe("AwaitingReveal");
+      const shown = trace.findIndex(item => item.kind === "preview" && item.value?.invocationId === pending.invocationId);
+      const published = trace.findIndex(item => item.kind === "progress" && item.value.publishedStreamInvocationId === pending.invocationId);
+      const cleared = trace.findIndex((item, index) => index > shown && item.kind === "preview" && item.value === null);
+      expect(shown).toBeGreaterThanOrEqual(0);
+      expect(published).toBeGreaterThan(shown);
+      expect(cleared).toBeGreaterThan(published);
+      expect(calls).toBe(6);
+    } finally { releaseEvent(); releaseTranscript(); await run.catch(() => undefined); }
   });
 
   it("persists each completed phase before issuing the next provider call", async () => {
@@ -234,6 +292,90 @@ describe("automatic RCP controller", () => {
     expect(log.filter((item) => item === "event:VIEWER_OUTPUT_INCOMPLETE")).toHaveLength(1);
   });
 
+  it("publishes only the accepted retry invocation, never the incomplete generation", async () => {
+    const repo = fakeRepository([]), previews: SessionStreamPreview[] = [], published: SessionProgress[] = [];
+    const incomplete: Record<string, unknown>[] = [];
+    const append = repo.appendSessionEvent.bind(repo);
+    repo.appendSessionEvent = async (id, event) => {
+      if (event.eventType === "VIEWER_OUTPUT_INCOMPLETE") incomplete.push(event.metadata ?? {});
+      await append(id, event);
+    };
+    let calls = 0;
+    const result = await runAutomaticRcpSession({ repository: repo, workspaceId: "w", profileId: "p", providerConfig: config, model, protocol: getFullRcp("en"), sessionLanguage: "en", requestedSettings: { maxOutputTokens: 8192 }, maxRetries: 0,
+      onStreamPreview: preview => { if (preview) previews.push(preview); }, onProgress: p => { if (p.publishedStreamInvocationId) published.push(p); },
+      chat: async ({ onStreamEvent }) => {
+        calls++;
+        const content = calls <= 2 ? "Repeated beginning" : `Distinct response ${calls}`;
+        onStreamEvent?.({ event: "started", data: {} });
+        onStreamEvent?.({ event: "contentDelta", data: { content } });
+        return { content, finishReason: calls === 1 ? "length" : "stop", usage: {} };
+      },
+    });
+    expect(result.state).toBe("AwaitingReveal");
+    expect(calls).toBe(7);
+    expect(previews[0].logicalStepId).toBe(previews[1].logicalStepId);
+    expect(previews[0].attemptId).not.toBe(previews[1].attemptId);
+    expect(previews[0].invocationId).not.toBe(previews[1].invocationId);
+    expect(incomplete[0].streamInvocationId).toBe(previews[0].invocationId);
+    expect(published.some(p => p.publishedStreamInvocationId === previews[0].invocationId)).toBe(false);
+    expect(published[0].publishedStreamInvocationId).toBe(previews[1].invocationId);
+    expect((result.transcript.match(/Repeated beginning/g) ?? [])).toHaveLength(1);
+  });
+
+  it("keeps a published Monitor instruction visible until its deepening is published", async () => {
+    const repo = fakeRepository([]), previews: SessionStreamPreview[] = [], updates: SessionProgress[] = [];
+    const command = "Describe additional spatial relationships only.";
+    let monitorCalls = 0, viewerCalls = 0;
+    const result = await runAutomaticRcpSession({ repository: repo, workspaceId: "w", profileId: "p", providerConfig: config, model, protocol: getFullRcp("en"), sessionLanguage: "en", requestedSettings: { maxOutputTokens: 8192 }, maxRetries: 0, monitor: { providerConfig: config, model },
+      specialTask: { selectedOptions: [], customText: "Describe Subject A." },
+      onStreamPreview: preview => { if (preview) previews.push(preview); }, onProgress: p => { updates.push(p); },
+      chat: async ({ messages, onStreamEvent }) => {
+        const isMonitor = messages.some(m => m.role === "system" && m.content.includes("AI Monitor conducting a blind"));
+        const content = isMonitor ? (++monitorCalls === 1 ? command : "CONTINUE_PROTOCOL") : `Unique Viewer response ${++viewerCalls}.`;
+        onStreamEvent?.({ event: "started", data: {} });
+        onStreamEvent?.({ event: "contentDelta", data: { content } });
+        return { content, finishReason: "stop", usage: {} };
+      },
+    });
+    expect(result.state).toBe("AwaitingReveal");
+    expect(monitorCalls).toBe(5);
+    expect(viewerCalls).toBe(7);
+    const monitorPreview = previews.find(p => p.role === "monitor" && p.content === command)!;
+    const commandUpdateIndex = updates.findIndex(p => p.pendingMonitorInstruction?.invocationId === monitorPreview.invocationId);
+    expect(commandUpdateIndex).toBeGreaterThanOrEqual(0);
+    const commandUpdate = updates[commandUpdateIndex];
+    expect(commandUpdate.pendingMonitorInstruction?.content).toBe(command);
+    expect(commandUpdate.publishedStreamInvocationId).toBe(monitorPreview.invocationId);
+    expect(commandUpdate.transcript).not.toContain(command);
+    const deepening = previews.find(p => p.role === "viewer" && p.source === "monitor_intervention")!;
+    expect(deepening.exchangeNumber).toBe(1);
+    const deepeningUpdateIndex = updates.findIndex(p => p.publishedStreamInvocationId === deepening.invocationId);
+    expect(deepeningUpdateIndex).toBeGreaterThan(commandUpdateIndex);
+    const deepeningUpdate = updates[deepeningUpdateIndex];
+    expect(deepeningUpdate.pendingMonitorInstruction).toBeUndefined();
+    expect(deepeningUpdate.transcript).toContain(command);
+    expect(deepeningUpdate.transcript).toContain(deepening.content);
+  });
+
+  it("publishes the special task invocation in an unmonitored session", async () => {
+    const previews: SessionStreamPreview[] = [], updates: SessionProgress[] = [];
+    let viewerCalls = 0;
+    const result = await runAutomaticRcpSession({ repository: fakeRepository([]), workspaceId: "w", profileId: "p", providerConfig: config, model, protocol: getFullRcp("en"), sessionLanguage: "en", requestedSettings: { maxOutputTokens: 8192 }, maxRetries: 0,
+      specialTask: { selectedOptions: [], customText: "Describe Subject A." },
+      onStreamPreview: preview => { if (preview) previews.push(preview); }, onProgress: p => { updates.push(p); },
+      chat: async ({ onStreamEvent }) => {
+        const content = `Unique Viewer response ${++viewerCalls}.`;
+        onStreamEvent?.({ event: "started", data: {} });
+        onStreamEvent?.({ event: "contentDelta", data: { content } });
+        return { content, finishReason: "stop", usage: {} };
+      },
+    });
+    expect(result.state).toBe("AwaitingReveal");
+    expect(viewerCalls).toBe(7);
+    const specialTask = previews.find(p => p.role === "viewer" && p.source === "special_task")!;
+    expect(updates.some(p => p.publishedStreamInvocationId === specialTask.invocationId && p.transcript.includes(specialTask.content))).toBe(true);
+  });
+
   it("stops RCP after a second length result without starting the next phase", async () => {
     const log: string[] = [];
     const prompts: string[] = [];
@@ -340,7 +482,7 @@ describe("automatic RCP controller", () => {
     });
     expect(result.state).toBe("AwaitingReveal");
     expect(viewerCalls).toBe(8);
-    expect(monitorCalls).toBe(7);
+    expect(monitorCalls).toBe(6);
     expect(log).toContain("event:MONITOR_INTERVENTION");
     expect(log).not.toContain("event:MONITOR_ATTEMPT_REJECTED");
     expect(log).toContain("sealed");
@@ -368,7 +510,7 @@ describe("automatic RCP controller", () => {
     });
     expect(result.state).toBe("AwaitingReveal");
     expect(viewerCalls).toBe(6);
-    expect(monitorCalls).toBe(6);
+    expect(monitorCalls).toBe(5);
     expect(log.filter((entry) => entry === "event:MONITOR_PROVIDER_ERROR")).toHaveLength(1);
   });
 
@@ -395,7 +537,7 @@ describe("automatic RCP controller", () => {
     });
     expect(result.state).toBe("AwaitingReveal");
     expect(viewerCalls).toBe(6);
-    expect(monitorCalls).toBe(6);
+    expect(monitorCalls).toBe(5);
     expect(monitorBudgets.slice(0, 2)).toEqual([16384, 32768]);
     expect(log.filter((entry) => entry === "event:MONITOR_PROVIDER_ERROR")).toHaveLength(1);
   });
@@ -415,7 +557,7 @@ describe("automatic RCP controller", () => {
         return { content: "Distinct Viewer evidence for the current phase.", usage: {} };
       },
     });
-    expect(monitorPackets).toHaveLength(5);
+    expect(monitorPackets).toHaveLength(4);
     expect(monitorPackets[0]).toContain("CURRENT PHASE: 2");
     expect(monitorPackets[0]).not.toContain("SPECIAL MONITOR TASK");
     expect(monitorPackets[1]).toContain("CURRENT PHASE: 3");
@@ -424,7 +566,8 @@ describe("automatic RCP controller", () => {
     expect(monitorPackets[2]).toContain("SPECIAL MONITOR TASK");
     expect(monitorPackets[2]).toContain("Subject A");
     expect(monitorPackets[2]).toContain("Subject B");
-    expect(monitorPackets[4]).toContain("SPECIAL MONITOR TASK");
+    expect(monitorPackets[3]).toContain("SPECIAL MONITOR TASK");
+    expect(monitorPackets.some(packet => packet.includes("CURRENT PHASE: 6"))).toBe(false);
   });
 
   it("honors STOP after sealing and never auto-reveals the target", async () => {
@@ -484,7 +627,7 @@ describe("automatic RCP controller", () => {
   });
 
   it("keeps the versioned ASCII-sketch instruction in the first Full RCP call in both languages", () => {
-    expect(RCP_CONTROLLER_PROMPT_VERSION).toBe("1.1.0");
+    expect(RCP_CONTROLLER_PROMPT_VERSION).toBe("1.2.0");
     expect(rcpPhasePrompt("en", 1, "1234 5678")).toMatch(/ASCII sketch[\s\S]*fenced code block/i);
     expect(rcpPhasePrompt("pl", 1, "1234 5678")).toMatch(/szkic ASCII[\s\S]*bloku kodu/i);
     expect(rcpPhasePrompt("en", 2, "1234 5678")).not.toMatch(/ASCII sketch/i);

@@ -251,7 +251,7 @@ async function runAutomaticCustomSessionOwned(input: AutomaticCustomRunInput): P
       let responseDurationMs = 0;
       let responseAcceptedMetadata: Record<string, unknown> = {};
       try {
-        const recovered = await runViewerCall([...messages], createSessionStreamPreviewHandler({ emit: input.onStreamPreview, role: "viewer", phase: step }), { step });
+        const recovered = await runViewerCall([...messages], createSessionStreamPreviewHandler({ sessionId, emit: input.onStreamPreview, role: "viewer", phase: step }), { step });
         response = recovered.response; responseDurationMs = recovered.durationMs; responseAcceptedMetadata = recovered.acceptedMetadata;
       } catch (cause) {
         if (input.signal?.aborted) return stopRun("USER STOP");

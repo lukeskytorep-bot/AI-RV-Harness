@@ -180,9 +180,16 @@ export interface SessionSnapshot {
     provider: ProviderKind;
     modelId: string;
     modelRoute: string;
+    /** New sessions bind the endpoint and credential identity without persisting the secret. Legacy snapshots omit it. */
+    connectionIdentitySha256?: string;
     promptVersion: string;
     libraryVersion: string;
     maxInterventions: number;
+    /** Absent in legacy snapshots: the Monitor also ran after phase 6. */
+    lastBlindPhase?: 5;
+    /** Optional provenance of a Monitor profile selection, never an instruction source. */
+    selectionProfileId?: string;
+    selectionProfileName?: string;
     generationSettings?: GenerationSettings;
     effectivePrompt?: string;
     effectivePromptSha256?: string;

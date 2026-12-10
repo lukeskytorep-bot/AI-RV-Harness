@@ -1,13 +1,15 @@
 import { sha256Text } from "../application/sha256";
 import { isTargetCodeMode, resolveTargetCodeMode, type TargetCodeMode } from "../domain/targetCodeMode";
-import { rcpPhasePrompt } from "./controllerPrompts";
+import { RCP_CONTROLLER_PROMPT_LEGACY_VERSION, RCP_CONTROLLER_PROMPT_VERSION, rcpPhasePrompt } from "./controllerPrompts";
 import type { InterfaceLanguage } from "../types";
 
-export const RCP_TARGET_CODE_VERSION = "rcp-target-code-v1" as const;
-export const RCP_TARGET_CODE_TEMPLATES_SHA256 = "c33b0277a1756ac666e474064d218e3b7ee9534a977f60a0b38c1f8e4a5a4b9e";
+export const RCP_TARGET_CODE_LEGACY_VERSION = "rcp-target-code-v1" as const;
+export const RCP_TARGET_CODE_VERSION = "rcp-target-code-v2" as const;
+export const RCP_TARGET_CODE_LEGACY_TEMPLATES_SHA256 = "c33b0277a1756ac666e474064d218e3b7ee9534a977f60a0b38c1f8e4a5a4b9e";
+export const RCP_TARGET_CODE_TEMPLATES_SHA256 = "74036adbc3099b04177fd8fddc90ef3b235f87918d5aadbbc246feaedc7234fd";
 export interface RcpTargetCodePolicy {
   mode: TargetCodeMode;
-  version: typeof RCP_TARGET_CODE_VERSION;
+  version: typeof RCP_TARGET_CODE_LEGACY_VERSION | typeof RCP_TARGET_CODE_VERSION;
   templatesSha256: string;
 }
 export interface RcpTargetCodeSnapshot {
@@ -22,32 +24,33 @@ export function rcpTargetCodePolicy(mode: TargetCodeMode): RcpTargetCodePolicy {
   };
 }
 export function assertRcpTargetCodePolicy(policy: RcpTargetCodePolicy): void {
-  if (!policy || !isTargetCodeMode(policy.mode) || policy.version !== RCP_TARGET_CODE_VERSION || policy.templatesSha256 !== RCP_TARGET_CODE_TEMPLATES_SHA256) {
+  if (!policy || !isTargetCodeMode(policy.mode) || !((policy.version === RCP_TARGET_CODE_VERSION && policy.templatesSha256 === RCP_TARGET_CODE_TEMPLATES_SHA256) || (policy.version === RCP_TARGET_CODE_LEGACY_VERSION && policy.templatesSha256 === RCP_TARGET_CODE_LEGACY_TEMPLATES_SHA256))) {
     throw new Error("RCP target-code mode/version/template hash mismatch.");
   }
 }
 // Canonical render matrix includes both modes and both languages with an inert code placeholder.
-export function rcpTargetCodeTemplateMatrix(): string {
+export function rcpTargetCodeTemplateMatrix(version: RcpTargetCodePolicy["version"] = RCP_TARGET_CODE_VERSION): string {
   return JSON.stringify({
-    version: RCP_TARGET_CODE_VERSION,
+    version,
     prompts: (["pl", "en"] as const).flatMap((language) =>
       (["with_code", "without_code"] as const).map((mode) => ({
         language,
         mode,
         phases: Array.from({ length: 6 }, (_, i) =>
-          rcpPhasePrompt(language, i + 1, "{{SESSION_CODE}}", mode)),
+          rcpPhasePrompt(language, i + 1, "{{SESSION_CODE}}", mode, version === RCP_TARGET_CODE_LEGACY_VERSION ? RCP_CONTROLLER_PROMPT_LEGACY_VERSION : RCP_CONTROLLER_PROMPT_VERSION)),
       }))),
   });
 }
 export async function verifyRcpTargetCodeTemplates(): Promise<void> {
-  if (await sha256Text(rcpTargetCodeTemplateMatrix()) !== RCP_TARGET_CODE_TEMPLATES_SHA256) {
+  if (await sha256Text(rcpTargetCodeTemplateMatrix()) !== RCP_TARGET_CODE_TEMPLATES_SHA256 ||
+      await sha256Text(rcpTargetCodeTemplateMatrix(RCP_TARGET_CODE_LEGACY_VERSION)) !== RCP_TARGET_CODE_LEGACY_TEMPLATES_SHA256) {
     throw new Error("RCP target-code template changed; a reviewed version is required.");
   }
 }
 export async function freezeRcpTargetCode(language: InterfaceLanguage, code: string, policy: RcpTargetCodePolicy): Promise<RcpTargetCodeSnapshot> {
   assertRcpTargetCodePolicy(policy);
   await verifyRcpTargetCodeTemplates();
-  const prompts = Array.from({ length: 6 }, (_, i) => rcpPhasePrompt(language, i + 1, code, policy.mode));
+  const prompts = Array.from({ length: 6 }, (_, i) => rcpPhasePrompt(language, i + 1, code, policy.mode, policy.version === RCP_TARGET_CODE_LEGACY_VERSION ? RCP_CONTROLLER_PROMPT_LEGACY_VERSION : RCP_CONTROLLER_PROMPT_VERSION));
   return {
     policy: structuredClone(policy),
     renderedPrompts: await Promise.all(prompts.map(async (content) => ({

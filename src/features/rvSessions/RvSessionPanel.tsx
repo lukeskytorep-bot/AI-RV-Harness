@@ -60,12 +60,14 @@ import { parsePostRevealTranscript } from "../../sessions/postRevealTranscript";
 import { exportSessionRecord } from "../../exports/session";
 import { AsyncRunGuard } from "../../sessions/runGuard";
 import { findCredentialScopedModelByRouteKey, resolveRoleDefault } from "../../modelRoutes";
+import { resolveMonitorProfileRoute } from "../../sessions/monitorProfileRoute";
+import { assertCapturedMonitorConnection } from "../../sessions/monitorConnectionIdentity";
 import { ModelRouteSelect } from "../../components/ModelRouteSelect";
 import { useAppDialogs } from "../../components/AppDialogProvider";
 import { profileGenerationDefaults } from "../../profileViewerDefaults";
 import { canSelectMonitor, canSelectProtocol, isRunModeCompatible } from "../../sessions/modeCompatibility";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
-import { BlindTranscriptRecord } from "../../components/BlindTranscriptRecord";
+import { LiveBlindTranscript } from "./LiveBlindTranscript";
 import { reasoningOptions } from "../../providers/modelReasoningRegistry";
 import { aiIsBeDisplayName, humanIsBeDisplayName } from "../../domain/isBeIdentity";
 import { localizedMonitorEditablePrompt } from "../../resources/systemPrompts";
@@ -109,7 +111,7 @@ export function buildRvSessionRequestedSettings(input: {
   };
 }
 
-export function RvSessionPanel({ copy, settings, profile, workspace, repository, onBusyChange }: { copy: ReturnType<typeof getCopy>; settings: AppSettings; profile: Profile | null; workspace: Workspace; repository: AppRepository | null; onBusyChange?: (busy: boolean) => void }) {
+export function RvSessionPanel({ copy, settings, profile, profiles = [], workspace, repository, onBusyChange }: { copy: ReturnType<typeof getCopy>; settings: AppSettings; profile: Profile | null; profiles?: Profile[]; workspace: Workspace; repository: AppRepository | null; onBusyChange?: (busy: boolean) => void }) {
   const dialogs = useAppDialogs();
   const ownership=useWorkflowOwnership(repository,profile?.id);
   const [endedSessions,setEndedSessions]=useState<Record<string,true>>({});
@@ -139,6 +141,7 @@ export function RvSessionPanel({ copy, settings, profile, workspace, repository,
   const [customBuilderNew, setCustomBuilderNew] = useState(false);
   const [selectedTargetId, setSelectedTargetId] = useState("__random__");
   const [monitorModelKey, setMonitorModelKey] = useState("");
+  const [monitorProfileId, setMonitorProfileId] = useState("");
   const [reasoning, setReasoning] = useState<"" | ReasoningEffort>("");
   const [customReasoningMode, setCustomReasoningMode] = useState<CustomReasoningMode>("default");
   const [reasoningSelectionSource, setReasoningSelectionSource] = useState<ReasoningSelectionSource>("provider");
@@ -148,7 +151,7 @@ export function RvSessionPanel({ copy, settings, profile, workspace, repository,
   const unsupportedWithoutCode = profile?.targetCodeMode === "without_code" && protocol !== "lite" && protocol !== "rcp" && protocol !== "telepathic";
   const activeSessionFocus = runType === "automatic" && protocol !== "telepathic" ? sessionFocus : undefined;
   const [progress, setProgress] = useState<SessionProgress | null>(null);
-  const [liveBlindEvents, setLiveBlindEvents] = useState<SessionEventRecord[]>([]);
+  const [liveBlindEvents, setLiveBlindEvents] = useState<{ sessionId: string; events: SessionEventRecord[] } | null>(null);
   const [streamPreview, setStreamPreview] = useState<SessionStreamPreview | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const [revealText, setRevealText] = useState("");
@@ -192,11 +195,19 @@ export function RvSessionPanel({ copy, settings, profile, workspace, repository,
   const customManualTemperature = selectedModel?.provider === "custom_openai" && selectedProfileDefaults.customTemperatureMode === "manual";
   const customReasoningActive = selectedModel?.provider === "custom_openai";
   const customReasoningSuppressesEffort = customReasoningActive && (customReasoningMode === "on" || customReasoningMode === "off");
-  const monitorModel = findCredentialScopedModelByRouteKey(monitorModelKey, profile?.credentialId, providerConfigs, allModels);
-  const monitorProvider = monitorModel ? providerConfigs.find((item) => item.id === monitorModel.providerConfigId) ?? null : null;
+  const activeMonitorProfiles = profiles.filter((item) => !item.archivedAt);
+  const selectedMonitorProfile = monitorProfileId ? activeMonitorProfiles.find((item) => item.id === monitorProfileId) ?? null : null;
+  const monitorProfileRoute = selectedMonitorProfile ? resolveMonitorProfileRoute(selectedMonitorProfile, providerConfigs, allModels) : null;
+  const monitorModel = monitorProfileId
+    ? monitorProfileRoute?.model ?? null
+    : findCredentialScopedModelByRouteKey(monitorModelKey, profile?.credentialId, providerConfigs, allModels);
+  const monitorProvider = monitorProfileId
+    ? monitorProfileRoute?.providerConfig ?? null
+    : monitorModel ? providerConfigs.find((item) => item.id === monitorModel.providerConfigId && item.enabled) ?? null : null;
+  const monitorSelectionValue = monitorProfileId ? `profile:${monitorProfileId}` : monitorModelKey ? `model:${monitorModelKey}` : "";
   const eligibleTargets = targets.filter((target) => targetIsEligibleForProtocol(target, protocol));
   const batchPool = eligibleTargets;
-  const batchConfigSignature = JSON.stringify({ providerConfigId: activeProvider?.id ?? null, providerStatus: activeProvider?.lastStatus ?? null, providerTestedAt: activeProvider?.lastTestedAt ?? null, aiIdentityId: selectedIdentity?.identity.id ?? null, modelId: selectedModel?.modelId ?? null, protocol, liteVariant, targetCodeMode: profile?.targetCodeMode ?? "with_code", sessionFocus: activeSessionFocus, specialTaskOptions, specialTaskText, telepathicQuestionMode, telepathicQuestions, customProtocolVersionId, runType, viewerNotesEnabled, monitorModelKey, sessionLanguage: resolvedLanguage, reasoning, customReasoningMode, temperature, profileSystemPrompt: profile?.defaultViewerSystemPrompt ?? null, maxOutputTokens: selectedModel ? Math.min(settings.rvSessionMaxOutputTokens, selectedModel.capabilities.maxOutputTokens ?? settings.rvSessionMaxOutputTokens) : settings.rvSessionMaxOutputTokens, requestTimeoutMs: settings.requestTimeoutMs, maxRetries: settings.maxRetries, sessionCodePrefix: settings.sessionCodePrefix, batchCount, targetIds: batchPool.map((target) => target.id).sort() });
+  const batchConfigSignature = JSON.stringify({ providerConfigId: activeProvider?.id ?? null, providerStatus: activeProvider?.lastStatus ?? null, providerTestedAt: activeProvider?.lastTestedAt ?? null, aiIdentityId: selectedIdentity?.identity.id ?? null, modelId: selectedModel?.modelId ?? null, protocol, liteVariant, targetCodeMode: profile?.targetCodeMode ?? "with_code", sessionFocus: activeSessionFocus, specialTaskOptions, specialTaskText, telepathicQuestionMode, telepathicQuestions, customProtocolVersionId, runType, viewerNotesEnabled, monitorModelKey, monitorProfileId, monitorProviderConfigId: monitorProvider?.id ?? null, monitorProviderCredentialId: monitorProvider?.credentialId ?? null, monitorProviderStatus: monitorProvider?.lastStatus ?? null, monitorProviderTestedAt: monitorProvider?.lastTestedAt ?? null, monitorModelRoute: monitorModel?.route ?? null, monitorModelRefreshedAt: monitorModel?.refreshedAt ?? null, monitorProfileUpdatedAt: selectedMonitorProfile?.updatedAt ?? null, sessionLanguage: resolvedLanguage, reasoning, customReasoningMode, temperature, profileSystemPrompt: profile?.defaultViewerSystemPrompt ?? null, maxOutputTokens: selectedModel ? Math.min(settings.rvSessionMaxOutputTokens, selectedModel.capabilities.maxOutputTokens ?? settings.rvSessionMaxOutputTokens) : settings.rvSessionMaxOutputTokens, requestTimeoutMs: settings.requestTimeoutMs, maxRetries: settings.maxRetries, sessionCodePrefix: settings.sessionCodePrefix, batchCount, targetIds: batchPool.map((target) => target.id).sort() });
   const selectedCustomProtocol = customProtocols.find((item) => item.versionId === customProtocolVersionId) ?? null;
   const activeStepCount = protocol === "custom" ? selectedCustomProtocol?.steps.length ?? 0 : protocol === "lite" ? 4 : protocol === "telepathic" ? 9 : 6;
   const running = sessionRunning || batchRunning || Boolean(postRevealBusy && abortRef.current) || progress?.state === "BlindRunning" || progress?.state === "Preflight";
@@ -220,16 +231,18 @@ export function RvSessionPanel({ copy, settings, profile, workspace, repository,
   useEffect(() => {
     let cancelled = false;
     if (!repository || !progress?.sessionId) {
-      setLiveBlindEvents([]);
+      setLiveBlindEvents(null);
       return () => { cancelled = true; };
     }
-    void repository.listSessionEvents(progress.sessionId).then((events) => {
-      if (!cancelled) setLiveBlindEvents(events);
+    const requestedSessionId = progress.sessionId;
+    setLiveBlindEvents((previous) => previous?.sessionId === requestedSessionId ? previous : null);
+    void repository.listSessionEvents(requestedSessionId).then((events) => {
+      if (!cancelled) setLiveBlindEvents({ sessionId: requestedSessionId, events });
     }).catch(() => {
-      if (!cancelled) setLiveBlindEvents([]);
+      if (!cancelled) setLiveBlindEvents({ sessionId: requestedSessionId, events: [] });
     });
     return () => { cancelled = true; };
-  }, [repository, progress?.sessionId, progress?.state, progress?.transcript]);
+  }, [repository, progress?.sessionId, progress?.state, progress?.transcript, progress?.pendingMonitorInstruction?.invocationId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -245,6 +258,7 @@ export function RvSessionPanel({ copy, settings, profile, workspace, repository,
     const context = JSON.stringify([profile?.id, profile?.credentialId, profile?.defaultMonitorProviderConfigId, profile?.defaultMonitorModelId]);
     const sameContext = monitorRouteContext.current === context;
     monitorRouteContext.current = context;
+    if (!sameContext) setMonitorProfileId("");
     setMonitorModelKey(current => sameContext && findCredentialScopedModelByRouteKey(current, profile?.credentialId, providerConfigs, allModels)
       ? current : resolveRoleDefault(profile, "monitor", providerConfigs, allModels));
   }, [viewerRouteReady, profile?.id, profile?.credentialId, profile?.defaultMonitorProviderConfigId, profile?.defaultMonitorModelId, providerConfigs, allModels]);
@@ -410,19 +424,22 @@ export function RvSessionPanel({ copy, settings, profile, workspace, repository,
         refreshedAt: snapshot.capabilityCapturedAt,
       };
       const capturedMonitorProvider = snapshot.monitor ? providerConfigs.find((item) => item.id === snapshot.monitor?.providerConfigId) : undefined;
-      const capturedMonitorModel = snapshot.monitor ? allModels.find((item) => item.providerConfigId === snapshot.monitor?.providerConfigId && item.modelId === snapshot.monitor?.modelId) : undefined;
+      const capturedMonitorModel = snapshot.monitor ? allModels.find((item) => item.providerConfigId === snapshot.monitor?.providerConfigId && item.modelId === snapshot.monitor?.modelId && item.route === snapshot.monitor?.modelRoute) : undefined;
+      const monitorAvailable = !snapshot.monitor || Boolean(capturedMonitorProvider?.enabled && capturedMonitorModel
+        && capturedMonitorModel.provider === snapshot.monitor.provider
+        && await assertCapturedMonitorConnection(snapshot.monitor, capturedMonitorProvider!).then(() => true, () => false));
       const transcript = await runAutomaticPostRevealReview({
         repository,
         sessionId,
         viewer: { providerConfig: viewerProvider, model: viewerModel },
-        ...(capturedMonitorProvider && capturedMonitorModel ? { monitor: { providerConfig: capturedMonitorProvider, model: capturedMonitorModel } } : {}),
+        ...(monitorAvailable && capturedMonitorProvider && capturedMonitorModel ? { monitor: { providerConfig: capturedMonitorProvider, model: capturedMonitorModel } } : {}),
         timeoutMs: settings.requestTimeoutMs,
         streamWorkflowContext: "rv_session",
         signal,
         maxRetries: settings.maxRetries,
       });
       if (updateVisibleTranscript) setPostRevealTranscript(transcript);
-      if (snapshot.monitor && (!capturedMonitorProvider || !capturedMonitorModel)) throw new Error(copy.postRevealRouteUnavailable);
+      if (snapshot.monitor && !monitorAvailable) throw new Error(copy.postRevealRouteUnavailable);
       return transcript;
     } catch (cause) {
       if (updateVisibleTranscript) {
@@ -541,7 +558,7 @@ export function RvSessionPanel({ copy, settings, profile, workspace, repository,
           streamWorkflowContext: "rv_session", onStreamPreview: setStreamPreview, onProgress: setProgress,
           ...(executionScope === "single" && runType === "automatic" && telepathicQuestionMode === "manual" ? { onManualQuestionStage: setManualQuestionHandle } : {}),
           ...(target ? { automaticTarget: target } : {}),
-          ...(runType === "monitor" && monitorModel && monitorProvider ? { monitor: { providerConfig: monitorProvider, model: monitorModel, editablePrompt: localizedMonitorEditablePrompt(profile.defaultMonitorSystemPrompt, resolvedLanguage) } } : {}),
+          ...(runType === "monitor" && monitorModel && monitorProvider ? { monitor: { providerConfig: monitorProvider, model: monitorModel, editablePrompt: localizedMonitorEditablePrompt(profile.defaultMonitorSystemPrompt, resolvedLanguage), ...(selectedMonitorProfile ? { selectionProfileId: selectedMonitorProfile.id, selectionProfileName: selectedMonitorProfile.name } : {}) } } : {}),
         });
         await finishRevealedSession(result,repository,signal);
         return result;
@@ -568,7 +585,7 @@ export function RvSessionPanel({ copy, settings, profile, workspace, repository,
         sessionCodePrefix: settings.sessionCodePrefix,
         streamWorkflowContext: "rv_session", onStreamPreview: setStreamPreview, onProgress: setProgress,
         ...(target ? { automaticTarget: target } : {}),
-        ...(runType === "monitor" && monitorModel && monitorProvider ? { monitor: { providerConfig: monitorProvider, model: monitorModel, editablePrompt: localizedMonitorEditablePrompt(profile.defaultMonitorSystemPrompt, resolvedLanguage) } } : {}),
+        ...(runType === "monitor" && monitorModel && monitorProvider ? { monitor: { providerConfig: monitorProvider, model: monitorModel, editablePrompt: localizedMonitorEditablePrompt(profile.defaultMonitorSystemPrompt, resolvedLanguage), ...(selectedMonitorProfile ? { selectionProfileId: selectedMonitorProfile.id, selectionProfileName: selectedMonitorProfile.name } : {}) } } : {}),
       });
       await finishRevealedSession(result,repository,signal);
       return result;
@@ -809,7 +826,8 @@ export function RvSessionPanel({ copy, settings, profile, workspace, repository,
       }
       const capturedMonitorProvider = snapshot.monitor ? providerConfigs.find((item) => item.id === snapshot.monitor?.providerConfigId) : undefined;
       const capturedMonitorModel = snapshot.monitor ? allModels.find((item) => item.providerConfigId === snapshot.monitor?.providerConfigId && item.modelId === snapshot.monitor?.modelId && item.route === snapshot.monitor?.modelRoute) : undefined;
-      if (snapshot.monitor && (!capturedMonitorProvider || !capturedMonitorModel)) throw new Error(copy.postRevealRouteUnavailable);
+      if (snapshot.monitor && (!capturedMonitorProvider?.enabled || !capturedMonitorModel || capturedMonitorModel.provider !== snapshot.monitor.provider)) throw new Error(copy.postRevealRouteUnavailable);
+      if (snapshot.monitor && capturedMonitorProvider) await assertCapturedMonitorConnection(snapshot.monitor, capturedMonitorProvider);
       const events = resume ? await repository.listSessionEvents(session.id) : [];
       if (resume && !isRecoverableProviderInterruption(session, events, snapshot)) throw new Error(settings.interfaceLanguage === "pl" ? "Ta sesja nie została przerwana przez odzyskiwalny błąd providera." : "This session was not interrupted by a recoverable provider error.");
       if (resume && !await prepareViewerSessionResume({ repository, sessionId: session.id, language: settings.interfaceLanguage, signal: controller.signal,
@@ -821,7 +839,12 @@ export function RvSessionPanel({ copy, settings, profile, workspace, repository,
       const runChat = replay?.chat;
       const viewerPrompt = snapshot.rvSystemPrompt ? { id: snapshot.rvSystemPrompt.id, version: snapshot.rvSystemPrompt.version, content: snapshot.rvSystemPrompt.fullContent, contentSha256: snapshot.rvSystemPrompt.contentSha256, ...(snapshot.rvSystemPrompt.baseVocabularyEnabled === false ? { baseVocabularyEnabled: false as const } : {}), ...(snapshot.rvSystemPrompt.fieldGuide ? { fieldGuide: snapshot.rvSystemPrompt.fieldGuide } : {}) } : undefined;
       const capturedSpecialTask: SpecialTaskInput | undefined = snapshot.specialTask ? { selectedOptions: snapshot.specialTask.selectedOptions as SpecialTaskOption[], ...(snapshot.specialTask.customText ? { customText: snapshot.specialTask.customText } : {}) } : undefined;
-      const monitor = snapshot.monitor && capturedMonitorProvider && capturedMonitorModel ? { providerConfig: capturedMonitorProvider, model: capturedMonitorModel, effectivePrompt: snapshot.monitor.effectivePrompt } : undefined;
+      const monitor = snapshot.monitor && capturedMonitorProvider && capturedMonitorModel ? {
+        providerConfig: capturedMonitorProvider,
+        model: capturedMonitorModel,
+        ...(resume ? { effectivePrompt: snapshot.monitor.effectivePrompt } : { editablePrompt: localizedMonitorEditablePrompt(profile.defaultMonitorSystemPrompt, snapshot.sessionLanguage) }),
+        ...(snapshot.monitor.selectionProfileId ? { selectionProfileId: snapshot.monitor.selectionProfileId, selectionProfileName: snapshot.monitor.selectionProfileName } : {}),
+      } : undefined;
       setSessionLanguage(snapshot.sessionLanguage);
       setRunType(snapshot.monitor ? "monitor" : "automatic");
       setActiveTargetId(snapshot.targetId ?? null);
@@ -1057,9 +1080,18 @@ export function RvSessionPanel({ copy, settings, profile, workspace, repository,
             </div>
             {executionScope === "batch" && batchProgress && <div className="batch-progress-strip"><strong>{copy.batchProgress}</strong><span>{batchProgress.current} / {batchProgress.total}</span><small>{copy.completedSessions}: {batchProgress.completed}</small></div>}
             {progress.metrics && <div className="session-run-metrics"><span><small>{copy.apiCalls}</small><strong>{progress.metrics.requestCount}</strong></span>{progress.metrics.totalTokens !== undefined && <span><small>{copy.tokens}</small><strong>{Math.round(progress.metrics.totalTokens).toLocaleString()}</strong></span>}{progress.metrics.costUsd !== undefined && <span><small>{copy.cost}</small><strong>${progress.metrics.costUsd.toFixed(4)}</strong></span>}<span><small>{copy.elapsed}</small><strong>{formatDuration(progress.metrics.sessionDurationMs)}</strong></span></div>}
-            {(progress.transcript || liveBlindEvents.length > 0) && <BlindTranscriptRecord className="live-transcript" events={liveBlindEvents} fallbackTranscript={progress.transcript} interfaceLanguage={settings.interfaceLanguage} sessionLanguage={resolvedLanguage} liveSnapshot={sessionRunning || batchRunning} />}
-            {streamPreview?.content && <section className={`session-stream-preview ${streamPreview.role}`} aria-live="polite"><small>{streamPreview.role === "monitor" ? (settings.interfaceLanguage === "pl" ? "AI Monitor · odpowiedź w toku" : "AI Monitor · streaming") : (settings.interfaceLanguage === "pl" ? "AI Viewer · odpowiedź w toku" : "AI Viewer · streaming")}</small><SafeMarkdown content={streamPreview.content} /></section>}
-            {!progress.transcript && liveBlindEvents.length === 0 && !streamPreview?.content && <div className="session-wait"><span className="loader-orb" /><p>{progress.state === "Preflight" ? "Preflight" : `${copy.runningPhase} ${progress.phase ?? 1}`}</p></div>}
+            <LiveBlindTranscript
+              sessionId={progress.sessionId}
+              events={liveBlindEvents?.sessionId === progress.sessionId ? liveBlindEvents.events : []}
+              transcript={progress.transcript}
+              preview={streamPreview}
+              publishedStreamInvocationId={progress.publishedStreamInvocationId}
+              pendingMonitorInstruction={progress.pendingMonitorInstruction}
+              running={sessionRunning || batchRunning}
+              interfaceLanguage={settings.interfaceLanguage}
+              sessionLanguage={resolvedLanguage}
+              waitLabel={progress.state === "Preflight" ? "Preflight" : `${copy.runningPhase} ${progress.phase ?? 1}`}
+            />
             {progress.awaitingStep8Questions && manualQuestionHandle && <section className="telepathic-question-stage"><div><BrainCircuit size={18} /><span><strong>{settings.interfaceLanguage === "pl" ? "Krok 8 zakończony — pytania T9" : "Step 8 complete — T9 questions"}</strong><small>{settings.interfaceLanguage === "pl" ? `Zadane pytania: ${progress.telepathicQuestionCount ?? 0}. Możesz zadawać kolejne pojedynczo.` : `Questions asked: ${progress.telepathicQuestionCount ?? 0}. You may ask more, one at a time.`}</small></span></div><textarea rows={3} value={manualQuestionText} onChange={(event) => setManualQuestionText(event.target.value)} disabled={manualQuestionBusy} placeholder={settings.interfaceLanguage === "pl" ? "Wpisz pytanie do AI Viewera…" : "Enter a question for the AI Viewer…"} /><div className="telepathic-question-actions"><button className="secondary-button" disabled={!manualQuestionText.trim() || manualQuestionBusy} onClick={() => void askManualTelepathicQuestion()}>{manualQuestionBusy ? copy.sending : (settings.interfaceLanguage === "pl" ? "Zadaj pytanie" : "Ask question")}</button><button className="primary-button" disabled={manualQuestionBusy} onClick={finishManualTelepathicQuestions}>{settings.interfaceLanguage === "pl" ? "Zakończ Krok 8 i przejdź do Kroku 9" : "Finish Step 8 and continue to Step 9"}</button></div></section>}
             {progress.state === "AwaitingReveal" && !endedSessions[progress.sessionId] && <div className="reveal-box"><div><LockKeyhole size={18} /><span><strong>{copy.awaitingReveal}</strong><small>{copy.blindRunComplete}</small></span></div><textarea rows={5} value={revealText} onChange={(event) => setRevealText(event.target.value)} placeholder={copy.revealPlaceholder} /><div className="reveal-artifact-row"><label className="secondary-button reveal-file-button">{copy.revealFiles}<input type="file" multiple accept=".txt,.md,image/png,image/jpeg,image/webp,image/gif" disabled={artifactBusy} onChange={(event) => void attachRevealFiles(event.target.files)} /></label>{artifactBusy && <small>{copy.storingFile}</small>}{revealArtifacts.map((artifact) => <span className="reveal-artifact-chip" key={`${artifact.artifactId}-${artifact.originalFileName}`}>{artifact.mimeType.startsWith("image/") ? "▣" : "≡"} {artifact.originalFileName}</span>)}</div>{revealArtifacts.some((artifact) => artifact.mimeType.startsWith("image/")) && <small className="vision-guard-note">{copy.imageJudgeGuard}</small>}<button className="primary-button" disabled={ownership.unavailable || endingSession!==null || artifactBusy || (!revealText.trim() && !revealArtifacts.length)} onClick={() => void submitReveal()}>{copy.submitReveal}</button></div>}
             {(progress.state === "Revealed" || progress.state === "Completed") && <>
@@ -1097,7 +1129,25 @@ export function RvSessionPanel({ copy, settings, profile, workspace, repository,
         </ConfigBlock>
         {runType === "monitor" && <ConfigBlock label={copy.monitorModel}>
           <div className="monitor-model-config">
-            <ModelRouteSelect role="monitor" profile={profile} providers={providerConfigs} models={allModels} value={monitorModelKey} onChange={setMonitorModelKey} emptyLabel={copy.selectModel} />
+            <ModelRouteSelect
+              role="monitor" profile={profile} providers={providerConfigs.filter(item => item.enabled)} models={allModels}
+              value={monitorSelectionValue} emptyLabel={copy.selectModel} className="monitor-route-select"
+              profileGroupLabel={settings.interfaceLanguage === "pl" ? "Profile" : "Profiles"}
+              modelGroupLabel={settings.interfaceLanguage === "pl" ? "Modele" : "Models"}
+              monitorProfiles={activeMonitorProfiles.map((candidate) => {
+                const route = resolveMonitorProfileRoute(candidate, providerConfigs, allModels);
+                return {
+                  id: candidate.id,
+                  label: `${candidate.name} · ${route.model && route.providerConfig ? `${route.providerConfig.label} · ${route.model.displayName}` : settings.interfaceLanguage === "pl" ? "niedostępny lub niejednoznaczny model" : "unavailable or ambiguous model"}`,
+                  disabled: !route.model,
+                };
+              })}
+              onChange={(value) => {
+                if (value.startsWith("profile:")) { setMonitorProfileId(value.slice(8)); setMonitorModelKey(""); }
+                else { setMonitorProfileId(""); setMonitorModelKey(value.startsWith("model:") ? value.slice(6) : ""); }
+              }}
+            />
+            {monitorProfileId && !monitorModel && <small role="alert">{settings.interfaceLanguage === "pl" ? "Wybrany profil nie ma jednej dostępnej trasy modelu. Popraw jego połączenie lub wybierz inny profil." : "The selected profile has no single available model route. Correct its connection or select another profile."}</small>}
             <small>{copy.monitorGuard}</small>
           </div>
         </ConfigBlock>}

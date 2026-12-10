@@ -409,6 +409,49 @@ Clearly separate this post-Reveal analysis from the earlier blind data and do no
     expect(repository.appendPostRevealTurn.mock.calls.filter((call) => call[1] === "assistant")).toHaveLength(1);
   });
 
+  it("refuses a Monitor post-Reveal send after the captured Custom endpoint changes", async () => {
+    const { monitorConnectionIdentity } = await import("./monitorConnectionIdentity");
+    const capturedConfig: ProviderConfig = { ...config, id: "custom-monitor", provider: "custom_openai", baseUrl: "https://trusted.example/v1", credentialId: "original-credential" };
+    const alteredConfig: ProviderConfig = { ...capturedConfig, baseUrl: "https://redirected.example/v1" };
+    const capturedModel: ProviderModel = { ...model, providerConfigId: capturedConfig.id, provider: capturedConfig.provider, modelId: "monitor", route: "custom_openai:monitor" };
+    const repository = workflowTestRepository({
+      getSessionSnapshot: vi.fn().mockResolvedValue({ schemaVersion: 1, workspaceId: "w", sessionLanguage: "en",
+        monitor: { providerConfigId: capturedConfig.id, provider: capturedConfig.provider, modelId: capturedModel.modelId,
+          modelRoute: capturedModel.route, connectionIdentitySha256: await monitorConnectionIdentity(capturedConfig) },
+      }),
+      getReveal: vi.fn().mockResolvedValue({ source: "external_text", text: "A lighthouse", artifactManifest: [] }),
+      getViewerEvidence: vi.fn().mockResolvedValue("Blind evidence"),
+      listTargetClarifications: vi.fn().mockResolvedValue([]),
+    });
+    const chat = vi.fn(async () => ({ content: "Must never dispatch", usage: {} }));
+    await expect(sendMonitorPostRevealReview({ repository: repository as never, sessionId: "s", existingTranscript: "", providerConfig: alteredConfig, model: capturedModel, chat })).rejects.toThrow("endpoint or credential has changed");
+    expect(chat).not.toHaveBeenCalled();
+  });
+
+  it("can persist the Viewer post-Reveal opinion even when the saved Monitor route is unavailable", async () => {
+    let transcript = "";
+    const repository = workflowTestRepository({
+      getSessionSnapshot: vi.fn().mockResolvedValue({ schemaVersion: 1, workspaceId: "w", providerConfigId: config.id, modelId: model.modelId, sessionLanguage: "en", monitor: {
+        providerConfigId: "missing-monitor", modelId: "monitor", modelRoute: "custom_openai:monitor",
+      } }),
+      getReveal: vi.fn().mockResolvedValue({ source: "external_text", text: "A lighthouse", artifactManifest: [] }),
+      getViewerEvidence: vi.fn().mockResolvedValue("Blind evidence"),
+      listTargetClarifications: vi.fn().mockResolvedValue([]),
+      appendPostRevealTurn: vi.fn(async (_id: string, role: "user" | "assistant" | "monitor", content: string) => {
+        transcript += serializePostRevealTurn(role, content);
+        return transcript;
+      }),
+    });
+    const chat = vi.fn(async ({ config: usedConfig }: { config: ProviderConfig }) => {
+      expect(usedConfig.id).toBe(config.id);
+      return { content: "Viewer opinion is preserved", usage: {} };
+    });
+    const result = await runAutomaticPostRevealReview({ repository: repository as never, sessionId: "s", viewer: { providerConfig: config, model }, chat: chat as never });
+    expect(result).toContain("Viewer opinion is preserved");
+    expect(result).not.toContain('"role":"monitor"');
+    expect(chat).toHaveBeenCalledTimes(1);
+  });
+
   it("retries a Viewer body-read failure without duplicating either persisted turn", async () => {
     let transcript = "";
     const repository = workflowTestRepository({

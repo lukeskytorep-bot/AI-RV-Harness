@@ -14,6 +14,16 @@ This setting applies to supported automatic RV Lite Core and Extended, Full RCP,
 
 Resuming uses the saved mode. If a protected request contains the assigned identifier, Harness stops that request before sending it. See [Research and AI Judge](Research-and-AI-Judge.md) for the separate Experiment Lock rules.
 
+## Full RCP Monitor phases and historical sessions
+
+New monitored Full RCP blind sessions call the Viewer in Phases 1–6, and the AI Monitor only after Phases **2, 3, 4 and 5**. Phase 6 belongs to the Viewer; the Monitor may still review the result after Reveal through the separate post-Reveal workflow. The existing limit of five deepening questions per monitored phase, STOP and replay guards remain in place. The locked Monitor instruction is versioned, and the newer Phase 6 Viewer instruction omits the former sentence about using Reveal knowledge. The blind/reveal data boundary remains enforced by the controller.
+
+New target-code RCP sessions freeze the `rcp-target-code-v2` prompt matrix; the previous `rcp-target-code-v1` matrix and hash remain available for saved sessions and locked research. A resumed legacy session without the new Monitor phase marker continues with its original Monitor schedule, saved effective prompt and frozen route. There is no migration of historical transcripts.
+
+In automatic **AI Monitor** setup, the model selector shows **Profiles** first and then **Models**. Selecting a profile uses only its default model and the corresponding credential-bound provider connection; it does not borrow that profile’s Viewer persona, Field Guide or Viewer Notes. Ambiguous, archived or disabled routes are unavailable. New sessions and batches freeze the selected Monitor route; Resume must use the exact saved connection rather than falling back to another one.
+
+The live blind transcript now uses one scroll viewport for committed evidence and streaming preview. It follows new content at the bottom, but preserves an intentionally scrolled-up reading position. The accepted transcript remains the source of truth; provisional streaming text must not be recorded as accepted evidence.
+
 ## Evidence and Reveal
 
 The blind record is sealed before Reveal. Viewer Review, Monitor Review, Judge and later operator discussion cannot rewrite it. Sessions freeze identity, prompt, learning, route and allowed generation policy. Partial stream text is provisional; it cannot advance a phase just because it is visible.

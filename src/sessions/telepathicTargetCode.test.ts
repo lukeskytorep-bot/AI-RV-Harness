@@ -33,6 +33,30 @@ function input(repository: AppRepository, language: "en" | "pl" = "en") {
 const response = (n: number) => ({ content: `Distinct observation ${n}.`, finishReason: "stop", usage: {} });
 
 describe("ordinary Telepathic target-code mode", () => {
+  it("refuses Telepathic Resume with another Monitor model on the same connection before dispatch", async () => {
+    const repository = setup(), stop = new AbortController();
+    let calls = 0;
+    const original = await runAutomaticTelepathicSession({ ...input(repository), targetCodeMode: "without_code", monitor: { providerConfig: config, model }, signal: stop.signal, chat: async () => {
+      const answer = response(++calls);
+      if (calls === 2) stop.abort();
+      return answer;
+    } });
+    expect(original.state).toBe("Interrupted");
+    const session = (await repository.getRvSession(original.sessionId))!;
+    const snapshot = (await repository.getSessionSnapshot(session.id))!;
+    expect(snapshot.monitor?.modelId).toBe(model.modelId);
+    expect(snapshot.monitor?.connectionIdentitySha256).toMatch(/^[a-f0-9]{64}$/);
+    let resumedCalls = 0;
+    const otherModel = { ...model, modelId: "substituted", route: "openrouter:substituted" };
+    const resume = { ...input(repository), resumeSession: session, resumeContinuationRoute: snapshot.continuationRoute, monitor: { providerConfig: config, model: otherModel }, chat: async () => response(++resumedCalls) };
+    await expect(runAutomaticTelepathicSession(resume)).rejects.toThrow("Monitor route captured");
+    // The historical model ID is still authoritative even without an endpoint digest.
+    const savedSnapshot = repository.getSessionSnapshot.bind(repository);
+    repository.getSessionSnapshot = async () => ({ ...snapshot, monitor: { ...snapshot.monitor!, connectionIdentitySha256: undefined } });
+    try { await expect(runAutomaticTelepathicSession(resume)).rejects.toThrow("Monitor route captured"); }
+    finally { repository.getSessionSnapshot = savedSnapshot; }
+    expect(resumedCalls).toBe(0);
+  });
   it("verifies the matrix and preserves all original step bodies", async () => {
     await verifyTelepathicTargetCodeTemplates();
     for (const language of ["pl", "en"] as const) for (let step = 1; step <= 9; step++) {

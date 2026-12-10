@@ -123,7 +123,9 @@ export function BlindTranscriptRecord({ events, fallbackTranscript, interfaceLan
   // accepted transcript until the event ledger catches up. History/inspection
   // keeps the legacy mixed view so incomplete historical evidence is never lost.
   if (liveSnapshot && showLegacyFallback) {
-    return <pre className={`blind-transcript-legacy ${className}`.trim()}>{fallbackTranscript}</pre>;
+    // Keep the same root element as event-backed rendering. The SQLite ledger
+    // is still behind, so show only the newer accepted transcript, not a mix.
+    return <div className={`blind-transcript-record blind-transcript-live-fallback ${className}`.trim()}><SafeMarkdown content={fallbackTranscript} /></div>;
   }
 
   if (!blocks.length) {

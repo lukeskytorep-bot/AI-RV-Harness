@@ -6,7 +6,8 @@ export const FACTORY_PROMPT_VERSION = "1.4.0" as const;
 export const VIEWER_PROMPT_VERSION = "1.5.0" as const;
 export const LOCKED_IDENTITY_VERSION = "1.1.0" as const;
 export const LOCKED_BASE_VOCABULARY_VERSION = "1.0.0" as const;
-export const LOCKED_MONITOR_EXECUTION_VERSION = "1.0.0" as const;
+export const LOCKED_MONITOR_EXECUTION_LEGACY_VERSION = "1.0.0" as const;
+export const LOCKED_MONITOR_EXECUTION_VERSION = "1.1.0" as const;
 export const LOCKED_TELEPATHIC_MONITOR_EXECUTION_VERSION = "1.0.0" as const;
 
 const VIEWER_IDENTITY: Record<InterfaceLanguage, string> = {
@@ -226,6 +227,12 @@ CONTINUE_PROTOCOL
 After the fifth instruction, the controller will automatically end the Monitor's work for that phase and continue to the next step. Do not attempt to exceed this limit.`,
 };
 
+const MONITOR_EXECUTION_LEGACY = MONITOR_EXECUTION;
+const MONITOR_EXECUTION_CURRENT: Record<InterfaceLanguage, string> = {
+  pl: MONITOR_EXECUTION_LEGACY.pl.replace("Monitor jest uruchamiany po Fazach 2, 3, 4, 5 i 6.", "Monitor jest uruchamiany po Fazach 2, 3, 4 i 5. Fazę 6 wykonuje Viewer bez Monitora."),
+  en: MONITOR_EXECUTION_LEGACY.en.replace("The Monitor is invoked after Phases 2, 3, 4, 5, and 6.", "The Monitor is invoked after Phases 2, 3, 4, and 5. The Viewer performs Phase 6 without the Monitor."),
+};
+
 const TELEPATHIC_MONITOR_EXECUTION: Record<InterfaceLanguage, string> = {
   pl: `[LOCKED TELEPATHIC EXECUTION RULE — REGUŁA WIDOCZNA, ALE NIEEDYTOWALNA]
 
@@ -324,8 +331,8 @@ export function lockedViewerIdentity(language: InterfaceLanguage): string {
 }
 
 
-export function lockedMonitorExecution(language: InterfaceLanguage): string {
-  return MONITOR_EXECUTION[language];
+export function lockedMonitorExecution(language: InterfaceLanguage, version: typeof LOCKED_MONITOR_EXECUTION_LEGACY_VERSION | typeof LOCKED_MONITOR_EXECUTION_VERSION = LOCKED_MONITOR_EXECUTION_VERSION): string {
+  return (version === LOCKED_MONITOR_EXECUTION_LEGACY_VERSION ? MONITOR_EXECUTION_LEGACY : MONITOR_EXECUTION_CURRENT)[language];
 }
 
 export function lockedTelepathicMonitorExecution(language: InterfaceLanguage): string {
@@ -347,9 +354,9 @@ export function buildLegacyEffectiveViewerPrompt(language: InterfaceLanguage, ed
   return `${VIEWER_IDENTITY[language]}\n\n${body}`;
 }
 
-export function buildEffectiveMonitorPrompt(language: InterfaceLanguage, editable?: string): string {
+export function buildEffectiveMonitorPrompt(language: InterfaceLanguage, editable?: string, version: typeof LOCKED_MONITOR_EXECUTION_LEGACY_VERSION | typeof LOCKED_MONITOR_EXECUTION_VERSION = LOCKED_MONITOR_EXECUTION_VERSION): string {
   const body = editable?.trim() || MONITOR_EDITABLE[language];
-  return `${body}\n\n${MONITOR_EXECUTION[language]}`;
+  return `${body}\n\n${lockedMonitorExecution(language, version)}`;
 }
 
 export function buildEffectiveTelepathicMonitorPrompt(language: InterfaceLanguage, editable?: string): string {

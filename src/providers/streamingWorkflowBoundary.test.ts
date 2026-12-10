@@ -28,7 +28,10 @@ describe("S2 streaming workflow boundaries", () => {
     const controller = read("src/sessions/controller.ts");
     expect(preview).not.toContain("repository");
     expect(panel).toContain("onStreamPreview: setStreamPreview");
-    expect(panel).toContain("session-stream-preview");
+    expect(panel).toContain("<LiveBlindTranscript");
+    const viewport = read("src/features/rvSessions/LiveBlindTranscript.tsx");
+    expect(viewport).toContain("session-stream-preview");
+    expect(viewport).not.toContain("appendSessionEvent");
     expect(controller).toContain('role: "viewer"');
     expect(controller).toContain('role: "monitor"');
     expect(controller).toContain("updatePreRevealTranscript");

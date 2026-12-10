@@ -22,6 +22,15 @@ function normalizeS2MonitorStreamingWiring(value: string): string {
     .replace(', streamWorkflowContext: input.streamWorkflowContext, onStreamEvent: input.onStreamEvent, attempt:', ', attempt:');
 }
 
+function normalizeVersionedMonitorResource(value: string): string {
+  return value
+    .replace('export const LOCKED_MONITOR_EXECUTION_LEGACY_VERSION = "1.0.0" as const;\nexport const LOCKED_MONITOR_EXECUTION_VERSION = "1.1.0" as const;', 'export const LOCKED_MONITOR_EXECUTION_VERSION = "1.0.0" as const;')
+    .replace(/\nconst MONITOR_EXECUTION_LEGACY = MONITOR_EXECUTION;\nconst MONITOR_EXECUTION_CURRENT: Record<InterfaceLanguage, string> = \{[\s\S]*?\n\};\n/, "")
+    .replace('export function lockedMonitorExecution(language: InterfaceLanguage, version: typeof LOCKED_MONITOR_EXECUTION_LEGACY_VERSION | typeof LOCKED_MONITOR_EXECUTION_VERSION = LOCKED_MONITOR_EXECUTION_VERSION): string {\n  return (version === LOCKED_MONITOR_EXECUTION_LEGACY_VERSION ? MONITOR_EXECUTION_LEGACY : MONITOR_EXECUTION_CURRENT)[language];\n}', 'export function lockedMonitorExecution(language: InterfaceLanguage): string {\n  return MONITOR_EXECUTION[language];\n}')
+    .replace('export function buildEffectiveMonitorPrompt(language: InterfaceLanguage, editable?: string, version: typeof LOCKED_MONITOR_EXECUTION_LEGACY_VERSION | typeof LOCKED_MONITOR_EXECUTION_VERSION = LOCKED_MONITOR_EXECUTION_VERSION): string {', 'export function buildEffectiveMonitorPrompt(language: InterfaceLanguage, editable?: string): string {')
+    .replace('return `${body}\\n\\n${lockedMonitorExecution(language, version)}`;', 'return `${body}\\n\\n${MONITOR_EXECUTION[language]}`;');
+}
+
 function aggregateHash(roots: string[], normalizeMonitorStreaming = false): string {
   const files = roots.flatMap((root) => {
     const absolute = path.join(process.cwd(), root);
@@ -52,7 +61,7 @@ function aggregateHash(roots: string[], normalizeMonitorStreaming = false): stri
       : normalizeMonitorStreaming && relative === "src/features/monitor/MonitorPanel.test.tsx"
         ? Buffer.from(bytes.toString("utf8").replace('kind: "legacy_combined", ', ""))
       : relative === "src/resources/systemPrompts.ts"
-        ? Buffer.from(bytes.toString("utf8")
+        ? Buffer.from(normalizeVersionedMonitorResource(bytes.toString("utf8"))
           // Clean start changes only Viewer composition. Keep all prompt resources pinned.
           .replace(`, includeBaseVocabulary = true): string {
   if (!includeBaseVocabulary) {

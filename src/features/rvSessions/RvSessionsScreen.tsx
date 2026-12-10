@@ -62,7 +62,7 @@ export function RvSessionsScreen({
         </div>
         {view === "manual"
           ? <ChatPanel copy={copy} settings={settings} profile={profile} workspace={workspace} repository={repository} fixedMode="manual_rv" onBusyChange={handleBusyChange} />
-          : <RvSessionPanel copy={copy} settings={settings} profile={profile} workspace={workspace} repository={repository} onBusyChange={handleBusyChange} />}
+          : <RvSessionPanel copy={copy} settings={settings} profile={profile} profiles={profiles} workspace={workspace} repository={repository} onBusyChange={handleBusyChange} />}
       </div>
     </>
   );

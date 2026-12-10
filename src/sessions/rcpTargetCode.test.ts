@@ -7,10 +7,10 @@ import type { AppRepository } from "../storage/repository";
 import { workflowTestRepository } from "../testing/workflowRepository";
 import type { ProviderConfig, ProviderModel, ProviderMessage } from "../providers/types";
 import { runAutomaticRcpSession, submitExternalReveal } from "./controller";
-import { rcpPhasePrompt } from "./controllerPrompts";
+import { RCP_CONTROLLER_PROMPT_LEGACY_VERSION, rcpPhasePrompt } from "./controllerPrompts";
 import { createSessionReplay } from "./resumeReplay";
 import { sendMonitorPostRevealReview, sendPostRevealTurn } from "./postReveal";
-import { assertRcpTargetCodeSnapshotMatches, freezeRcpTargetCode, rcpTargetCodePolicy, verifyRcpTargetCodeTemplates } from "./rcpTargetCode";
+import { RCP_TARGET_CODE_LEGACY_TEMPLATES_SHA256, RCP_TARGET_CODE_LEGACY_VERSION, assertRcpTargetCodeSnapshotMatches, freezeRcpTargetCode, rcpTargetCodePolicy, verifyRcpTargetCodeTemplates } from "./rcpTargetCode";
 import { capturedSessionTargetCode } from "../features/rvSessions/capturedSessionTargetCode";
 
 const code = "RVH-RCP-PRIVATE-123";
@@ -31,6 +31,30 @@ function input(repository: AppRepository, language: "en" | "pl" = "en") {
 const response = (n: number) => ({ content: `Distinct observation ${n}.`, finishReason: "stop", usage: {} });
 
 describe("ordinary RCP target-code mode", () => {
+  it("refuses RCP Resume with another Monitor model on the same connection before dispatch", async () => {
+    const repository = setup(), stop = new AbortController();
+    let calls = 0;
+    const original = await runAutomaticRcpSession({ ...input(repository), targetCodeMode: "without_code", monitor: { providerConfig: config, model }, signal: stop.signal, chat: async () => {
+      const answer = response(++calls);
+      if (calls === 2) stop.abort();
+      return answer;
+    } });
+    expect(original.state).toBe("Interrupted");
+    const session = (await repository.getRvSession(original.sessionId))!;
+    const snapshot = (await repository.getSessionSnapshot(session.id))!;
+    expect(snapshot.monitor?.modelId).toBe(model.modelId);
+    expect(snapshot.monitor?.connectionIdentitySha256).toMatch(/^[a-f0-9]{64}$/);
+    let resumedCalls = 0;
+    const otherModel = { ...model, modelId: "substituted", route: "openrouter:substituted" };
+    const resume = { ...input(repository), resumeSession: session, resumeContinuationRoute: snapshot.continuationRoute, monitor: { providerConfig: config, model: otherModel }, chat: async () => response(++resumedCalls) };
+    await expect(runAutomaticRcpSession(resume)).rejects.toThrow("Monitor route captured");
+    // The historical model ID is still authoritative even without an endpoint digest.
+    const savedSnapshot = repository.getSessionSnapshot.bind(repository);
+    repository.getSessionSnapshot = async () => ({ ...snapshot, monitor: { ...snapshot.monitor!, connectionIdentitySha256: undefined } });
+    try { await expect(runAutomaticRcpSession(resume)).rejects.toThrow("Monitor route captured"); }
+    finally { repository.getSessionSnapshot = savedSnapshot; }
+    expect(resumedCalls).toBe(0);
+  });
   it("verifies the frozen template matrix and preserves the phase bodies", async () => {
     await verifyRcpTargetCodeTemplates();
     for (const language of ["pl", "en"] as const) for (let phase = 1; phase <= 6; phase++) {
@@ -38,6 +62,16 @@ describe("ordinary RCP target-code mode", () => {
       expect(rcpPhasePrompt(language, phase, code, "with_code")).toBe(legacy);
       const expected = legacy.slice(legacy.indexOf("\n") + 1);
       expect(rcpPhasePrompt(language, phase, code, "without_code")).toBe((phase === 1 ? (language === "pl" ? "Cel został wybrany.\n" : "The target has been selected.\n") : "") + expected);
+    }
+  });
+  it("retains the original RCP matrix and sealed phase-6 instruction for legacy snapshots", async () => {
+    const policy = { mode: "with_code" as const, version: RCP_TARGET_CODE_LEGACY_VERSION, templatesSha256: RCP_TARGET_CODE_LEGACY_TEMPLATES_SHA256 };
+    for (const language of ["pl", "en"] as const) {
+      const frozen = await freezeRcpTargetCode(language, code, policy);
+      const phase6 = frozen.renderedPrompts[5].content;
+      expect(phase6).toBe(rcpPhasePrompt(language, 6, code, "with_code", RCP_CONTROLLER_PROMPT_LEGACY_VERSION));
+      expect(phase6).toContain(language === "pl" ? "Nie korzystaj z żadnego revealu" : "Do not use any reveal");
+      expect(rcpPhasePrompt(language, 6, code)).not.toContain(language === "pl" ? "Nie korzystaj z żadnego revealu" : "Do not use any reveal");
     }
   });
   for (const language of ["pl", "en"] as const) for (const mode of ["with_code", "without_code", undefined] as const) {
@@ -81,7 +115,7 @@ describe("ordinary RCP target-code mode", () => {
       if (messages.some(m => m.role === "system" && m.content.includes("AI Monitor conducting a blind"))) { monitor++; return { content: monitor === 1 ? "Describe new spatial data." : "CONTINUE_PROTOCOL", usage: {} }; }
       return response(++viewer);
     } });
-    expect(result.state).toBe("AwaitingReveal"); expect(viewer).toBe(7); expect(monitor).toBe(6);
+    expect(result.state).toBe("AwaitingReveal"); expect(viewer).toBe(7); expect(monitor).toBe(5);
   });
   it("rejects a leaked code in the system prompt before any Viewer dispatch", async () => {
     let calls = 0;

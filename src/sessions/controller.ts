@@ -1,6 +1,6 @@
 import { assertSessionTargetCodeBinding, captureSessionTargetCodeContract, validateSessionTargetCodeContract } from "./targetCodeContract";
 import { assertTargetCodeAbsent, resolveTargetCodeMode, type TargetCodeMode } from "../domain/targetCodeMode";
-import { assertRcpTargetCodePolicy, assertRcpTargetCodeSnapshotMatches, freezeRcpTargetCode, rcpTargetCodePolicy } from "./rcpTargetCode";
+import { RCP_TARGET_CODE_LEGACY_VERSION, assertRcpTargetCodePolicy, assertRcpTargetCodeSnapshotMatches, freezeRcpTargetCode, rcpTargetCodePolicy } from "./rcpTargetCode";
 import { getFullRcp } from "../resources/protocolRegistry";
 import { newRunGenerationSettings } from "../providers/customCompatibility";
 import { withAutomaticWorkflow, withRvWorkflow } from "../application/workflowOwnership";
@@ -9,6 +9,7 @@ import { focusResumeMetrics, prepareSessionFocus, focusSnapshotFields, focusFing
 import { assertFocusPassesComplete, focusFeedbackIntroduction, focusTranscriptContent, focusPasses, focusMetadata, focusOpening, type SessionFocusPlan } from "./sessionFocus";
 import { resolveGenerationSettings } from "../providers/capabilities";
 import { sha256Text } from "../application/sha256";
+import { assertCapturedMonitorConnection, monitorConnectionIdentity } from "./monitorConnectionIdentity";
 import { createProviderChatExecutor, providerChatOnce } from "../providers/requestExecutor";
 import type { OperationKind } from "../providers/operationResourceProfiles";
 import { ProviderCallError } from "../providers/providerError";
@@ -20,7 +21,7 @@ import type { InterfaceLanguage, ViewerSystemPromptSnapshot } from "../types";
 import type { TargetRecord } from "../targets/types";
 import { evaluateMonitor, isIncompleteMonitorResponse, type MonitorDecision } from "../monitor/engine";
 import { MONITOR_PROMPT_VERSION } from "../monitor/prompt";
-import { RCP_CONTROLLER_PROMPT_ID, RCP_CONTROLLER_PROMPT_VERSION, rcpPhasePrompt } from "./controllerPrompts";
+import { RCP_CONTROLLER_PROMPT_ID, RCP_CONTROLLER_PROMPT_LEGACY_VERSION, RCP_CONTROLLER_PROMPT_VERSION, rcpPhasePrompt } from "./controllerPrompts";
 import { emptySessionRequestMetrics, recordProviderRequest, snapshotSessionMetrics, type SessionRequestMetrics, type SessionRunMetrics } from "./metrics";
 import type { RevealArtifactRecord, RevealInput, RvSession, RvSessionState, SessionContinuationRouteSnapshot, SessionSnapshot } from "./types";
 import { buildAutomaticTargetReveal, targetHasSupportedReveal } from "../targets/service";
@@ -41,13 +42,14 @@ import {
   LOCKED_IDENTITY_VERSION,
   LOCKED_BASE_VOCABULARY_VERSION,
   LOCKED_MONITOR_EXECUTION_VERSION,
+  LOCKED_MONITOR_EXECUTION_LEGACY_VERSION,
 } from "../resources/systemPrompts";
 import { viewerNotesSystemBlock } from "../aiCenter/viewerNotes";
 import { researchContextProviderMessages, researchContextSessionEvidence } from "../research/contextRuntime";
 import { buildResearchContextRequestEvidence, RESEARCH_CONTEXT_REQUEST_EVIDENCE_EVENT } from "../research/contextRequestEvidence";
 import type { ResearchFrozenContextComposition } from "../research/types";
 import type { ViewerNotesSessionSnapshot } from "../aiCenter/types";
-import { createSessionStreamPreviewHandler, type SessionStreamPreview } from "./streamingPreview";
+import { createSessionStreamPreviewHandler, type PublishedMonitorInstruction, type SessionStreamPreview } from "./streamingPreview";
 import { isStreamingRepetitionRunawayError, runWithStreamingRepetitionGuard } from "./streamingRepetitionGuard";
 import { ANTHROPIC_SANITIZED_TURN_AUTO_STOP_REASON, appendAssistantMessageWithContinuation, captureSessionContinuationRoute, persistSessionAssistantResponse, requiresAnthropicContinuationStopAfterContentMutation, SessionContinuationError, validateSessionContinuationBudget } from "./providerContinuation";
 
@@ -110,6 +112,8 @@ export interface AutomaticRcpRunInput {
     maxInterventions?: number;
     editablePrompt?: string;
     effectivePrompt?: string;
+    selectionProfileId?: string;
+    selectionProfileName?: string;
   };
   chat?: (input: {
     config: ProviderConfig;
@@ -137,6 +141,9 @@ export interface SessionProgress {
   metrics?: SessionRunMetrics;
   awaitingStep8Questions?: boolean;
   telepathicQuestionCount?: number;
+  /** Accepted stream invocation published with this exact transcript revision. */
+  publishedStreamInvocationId?: string;
+  pendingMonitorInstruction?: PublishedMonitorInstruction;
 }
 
 export interface AutomaticRcpRunResult {
@@ -181,6 +188,11 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
     assertSessionTargetCodeBinding(storedSnapshot, { id: sessionId, sessionCode });
   }
   if (input.resumeSession && !storedSnapshot) throw new Error("RCP Resume requires a saved Session Snapshot.");
+  if (input.resumeSession && storedSnapshot?.monitor && !input.monitor) throw new Error("The captured RCP Monitor route is unavailable; Resume cannot skip the saved Monitor.");
+  if (input.resumeSession && !storedSnapshot?.monitor && input.monitor) throw new Error("Resume cannot add a Monitor absent from the saved Session Snapshot.");
+  if (storedSnapshot?.monitor && input.monitor) {
+    await assertCapturedMonitorConnection(storedSnapshot.monitor, input.monitor.providerConfig, input.monitor.model);
+  }
   const frozenCode = storedSnapshot?.rcpProfileTargetCode;
   const researchRun = Boolean(input.researchProjectId || input.operationKind === "research_viewer" || input.researchContext || input.researchConditionInstruction);
   const researchInitialization = input.operationKind === "research_viewer" && input.initializationExistingSession && !input.resumeSession && !storedSnapshot;
@@ -207,6 +219,11 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
     if (input.protocol.id !== approved.id || input.protocol.version !== approved.version || input.protocol.language !== approved.language || input.protocol.contentSha256 !== approved.contentSha256 || input.protocol.content !== approved.content) throw new Error("RCP profile target-code protocol drift.");
     if (frozenCode && (storedSnapshot?.protocol.id !== approved.id || storedSnapshot.protocol.version !== approved.version || storedSnapshot.protocol.contentSha256 !== approved.contentSha256 || storedSnapshot.sessionLanguage !== input.sessionLanguage || storedSnapshot.sessionCode !== sessionCode)) throw new Error("Frozen RCP protocol or session mismatch.");
   }
+  const rcpControllerVersion = (frozenCode?.policy.version === RCP_TARGET_CODE_LEGACY_VERSION ||
+    (!frozenCode && profilePolicy?.version === RCP_TARGET_CODE_LEGACY_VERSION) ||
+    (input.resumeSession && storedSnapshot?.controllerPrompt?.version !== RCP_CONTROLLER_PROMPT_VERSION))
+    ? RCP_CONTROLLER_PROMPT_LEGACY_VERSION : RCP_CONTROLLER_PROMPT_VERSION;
+  const monitorLastBlindPhase = input.resumeSession && storedSnapshot?.monitor?.lastBlindPhase !== 5 ? 6 : 5;
   const rcpProfileTargetCode = profilePolicy ? await freezeRcpTargetCode(input.sessionLanguage, sessionCode, profilePolicy) : undefined;
   if (frozenCode) assertRcpTargetCodeSnapshotMatches(frozenCode, rcpProfileTargetCode);
   const viewerCodeMode = profilePolicy?.mode ?? "with_code";
@@ -281,7 +298,7 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
   });
   const rawChat = (request: Parameters<typeof chat>[0]) => providerChatOnce(request, input.chat);
   const maxMonitorInterventionsPerPhase = input.monitor ? 5 : 0;
-  const effectiveMonitorPrompt = input.monitor ? input.monitor.effectivePrompt?.trim() || buildEffectiveMonitorPrompt(input.sessionLanguage, input.monitor.editablePrompt) : undefined;
+  const effectiveMonitorPrompt = input.monitor ? (input.resumeSession && storedSnapshot?.monitor?.effectivePrompt?.trim()) || input.monitor.effectivePrompt?.trim() || buildEffectiveMonitorPrompt(input.sessionLanguage, input.monitor.editablePrompt, monitorLastBlindPhase === 5 ? LOCKED_MONITOR_EXECUTION_VERSION : LOCKED_MONITOR_EXECUTION_LEGACY_VERSION) : undefined;
   let monitorInterventionCount = 0;
   const messages: ProviderMessage[] = [
     { role: "system", content: input.protocol.content },
@@ -291,10 +308,12 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
       ...(input.researchConditionInstruction?.content.trim() ? [{ role: "system" as const, content: `[LOCKED RESEARCH CONDITION INSTRUCTION]\n${input.researchConditionInstruction.content.trim()}` }] : []),
     ]),
   ];
-  const stop = (reason: string) => stopRun(input, sessionId, sessionCode, transcript, reason, metrics, startedAtMs);
-  const runViewerCall = async (requestMessages: ProviderMessage[], onStreamEvent: ((event: ProviderStreamEvent) => void) | undefined, metadata: Record<string, unknown>) => {
+  let pendingMonitorInstruction: PublishedMonitorInstruction | undefined;
+  const stop = (reason: string) => stopRun(input, sessionId, sessionCode, transcript, reason, metrics, startedAtMs, pendingMonitorInstruction);
+  const runViewerCall = async (requestMessages: ProviderMessage[], metadata: Record<string, unknown>) => {
     assertTargetCodeAbsent(viewerCodeMode, sessionCode, requestMessages);
     let durationMs = 0;
+    let streamInvocationId: string | undefined;
     metadata = {...metadata,...focusMetadata(sessionFocus, currentPassIndex)};
     const fingerprint = focusFingerprint(viewerRequestFingerprintInput(requestMessages),sessionFocus,currentPassIndex,effectiveSettings,input.providerConfig,input.model,input.sessionLanguage,input.protocol.contentSha256);
     const requestSha256 = await sha256Text(profilePolicy ? JSON.stringify({ fingerprint, rcpProfileTargetCode: profilePolicy }) : fingerprint);
@@ -325,9 +344,19 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
         activeViewerManualRetry = Boolean(durable.resumeAuthorizationId);
         const started = Date.now();
         const failuresBefore=focusedPhysicalFailures;
+        const onStreamEvent = createSessionStreamPreviewHandler({
+          sessionId, emit: input.onStreamPreview, role: "viewer", publicationRequired: true,
+          phase: typeof metadata.phase === "number" ? metadata.phase : undefined,
+          source: typeof metadata.source === "string" ? metadata.source : undefined,
+          exchangeNumber: typeof metadata.exchangeNumber === "number" ? metadata.exchangeNumber : undefined,
+          logicalStepId: stepId, attemptId: dispatchAttempt.attemptId,
+        });
+        streamInvocationId = undefined;
         try {
           let response = await runWithStreamingRepetitionGuard({ parentSignal: input.signal, language: input.sessionLanguage, execute: (signal, internalOnStreamEvent) => chat({ config: input.providerConfig, modelId: input.model.modelId, messages: requestMessages.map((message) => ({ ...message })), settings, timeoutMs: input.requestTimeoutMs, signal, onStreamEvent, internalOnStreamEvent }) });
-          input.onStreamPreview?.(null);
+          // Transport completion is not publication. Freeze deltas, but retain
+          // the preview until the accepted event and transcript are both saved.
+          streamInvocationId = onStreamEvent?.seal();
           response = { ...response, usage: withEstimatedCost(response.usage, input.model) };
           const elapsed = Date.now() - started; durationMs += elapsed; metrics = recordProviderRequest(metrics, response.usage, elapsed);
           activeViewerAttemptId = undefined;
@@ -335,6 +364,7 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
           activeResearchEvidence = undefined;
           return response;
         } catch (cause) {
+          onStreamEvent?.seal();
           input.onStreamPreview?.(null);
           if (!input.signal?.aborted && (!sessionFocus || focusedPhysicalFailures === failuresBefore)) metrics = recordProviderRequest(metrics, undefined, Date.now() - started);
           if (!isStreamingRepetitionRunawayError(cause)) {
@@ -349,9 +379,15 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
         }
       },
       onRecoveryBlocked: (reason) => input.repository.appendSessionEvent(sessionId, { eventType: "VIEWER_OUTPUT_RECOVERY_BLOCKED", role: "controller", metadata: { ...durableMetadata, reason } }),
-      onIncompleteAttempt: (attempt) => input.repository.appendSessionEvent(sessionId, { eventType: "VIEWER_OUTPUT_INCOMPLETE", role: "assistant", content: attempt.content, metadata: { ...durableMetadata, ...viewerOutputAttemptMetadata(attempt) } }),
+      onIncompleteAttempt: async (attempt) => {
+        await input.repository.appendSessionEvent(sessionId, { eventType: "VIEWER_OUTPUT_INCOMPLETE", role: "assistant", content: attempt.content, metadata: { ...durableMetadata, ...viewerOutputAttemptMetadata(attempt), ...(streamInvocationId ? { streamInvocationId } : {}) } });
+        // Rejected output is not an accepted publication. Clear only after its
+        // partial evidence is recorded, before any new semantic attempt.
+        streamInvocationId = undefined;
+        input.onStreamPreview?.(null);
+      },
     });
-    return { response: result.response, durationMs, acceptedMetadata: { ...focusMetadata(sessionFocus, currentPassIndex), stepId, ...viewerOutputAcceptedMetadata(result) } };
+    return { response: result.response, durationMs, acceptedMetadata: { ...focusMetadata(sessionFocus, currentPassIndex), stepId, ...viewerOutputAcceptedMetadata(result), ...(streamInvocationId ? { streamInvocationId } : {}) } };
   };
 
   if (!input.initializationExistingSession) {
@@ -406,7 +442,7 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
     },
     controllerPrompt: {
       id: RCP_CONTROLLER_PROMPT_ID,
-      version: RCP_CONTROLLER_PROMPT_VERSION,
+      version: rcpControllerVersion,
       language: input.sessionLanguage,
     },
     ...(input.monitor ? {
@@ -416,13 +452,20 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
         provider: input.monitor.providerConfig.provider,
         modelId: input.monitor.model.modelId,
         modelRoute: input.monitor.model.route,
+        ...(!storedSnapshot?.monitor ? { connectionIdentitySha256: await monitorConnectionIdentity(input.monitor.providerConfig) }
+          : storedSnapshot.monitor.connectionIdentitySha256 ? { connectionIdentitySha256: storedSnapshot.monitor.connectionIdentitySha256 } : {}),
         promptVersion: MONITOR_PROMPT_VERSION,
         libraryVersion: "natural-language-open-v1",
         maxInterventions: maxMonitorInterventionsPerPhase,
+        ...(monitorLastBlindPhase === 5 ? { lastBlindPhase: 5 as const } : {}),
+        ...(input.resumeSession && storedSnapshot?.monitor?.selectionProfileId ? { selectionProfileId: storedSnapshot.monitor.selectionProfileId, selectionProfileName: storedSnapshot.monitor.selectionProfileName } :
+          input.monitor.selectionProfileId ? { selectionProfileId: input.monitor.selectionProfileId, selectionProfileName: input.monitor.selectionProfileName } : {}),
         effectivePrompt: effectiveMonitorPrompt,
         effectivePromptSha256: await sha256Text(effectiveMonitorPrompt!),
         lockedBlocks: [
-          { id: "locked-monitor-execution", version: LOCKED_MONITOR_EXECUTION_VERSION, contentSha256: await sha256Text(lockedMonitorExecution(input.sessionLanguage)), fullContent: lockedMonitorExecution(input.sessionLanguage) },
+          ...(input.resumeSession && storedSnapshot?.monitor?.lockedBlocks?.length ? structuredClone(storedSnapshot.monitor.lockedBlocks) : [
+            { id: "locked-monitor-execution", version: monitorLastBlindPhase === 5 ? LOCKED_MONITOR_EXECUTION_VERSION : LOCKED_MONITOR_EXECUTION_LEGACY_VERSION, contentSha256: await sha256Text(lockedMonitorExecution(input.sessionLanguage, monitorLastBlindPhase === 5 ? LOCKED_MONITOR_EXECUTION_VERSION : LOCKED_MONITOR_EXECUTION_LEGACY_VERSION)), fullContent: lockedMonitorExecution(input.sessionLanguage, monitorLastBlindPhase === 5 ? LOCKED_MONITOR_EXECUTION_VERSION : LOCKED_MONITOR_EXECUTION_LEGACY_VERSION) },
+          ]),
         ],
       },
     } : {}),
@@ -506,7 +549,7 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
     transcript = await startFocusPass(input.repository, sessionId, sessionFocus, passIndex, transcript, input.sessionLanguage);
     for (let phase = 1; phase <= 6; phase += 1) {
       if (input.signal?.aborted) return stop("USER STOP");
-      const originalPhasePrompt = rcpProfileTargetCode?.renderedPrompts[phase - 1].content ?? rcpPhasePrompt(input.sessionLanguage, phase, sessionCode);
+      const originalPhasePrompt = rcpProfileTargetCode?.renderedPrompts[phase - 1].content ?? rcpPhasePrompt(input.sessionLanguage, phase, sessionCode, viewerCodeMode, rcpControllerVersion);
       const phasePrompt = phase === 1 ? focusOpening(originalPhasePrompt,sessionFocus,currentPassIndex,input.sessionLanguage,viewerCodeMode === "without_code" ? undefined : sessionCode) : originalPhasePrompt;
       const controllerPrompt = phase === 1 && !(sessionFocus && currentPassIndex === 2)
         ? `${politeSessionGreeting(input.sessionLanguage, input.aiIsBeDisplayName)}\n\n${phasePrompt}` : phasePrompt;
@@ -523,7 +566,7 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
       let responseDurationMs = 0;
       let responseAcceptedMetadata: Record<string, unknown> = {};
       try {
-        const recovered = await runViewerCall([...messages], createSessionStreamPreviewHandler({ emit: input.onStreamPreview, role: "viewer", phase }), { phase });
+        const recovered = await runViewerCall([...messages], { phase });
         response = recovered.response; responseDurationMs = recovered.durationMs; responseAcceptedMetadata = recovered.acceptedMetadata;
       } catch (cause) {
         if (input.signal?.aborted) return stop("USER STOP");
@@ -560,7 +603,8 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
       transcript = appendPhaseTranscript(transcript, phase, focusTranscriptContent(controllerPrompt,sessionFocus), focusTranscriptContent(response.content,sessionFocus), input.sessionLanguage);
       // Persistence is awaited before any next provider call. This is the autosave boundary.
       await input.repository.updatePreRevealTranscript(sessionId, transcript);
-      notify(input, sessionId, sessionCode, currentState, transcript, phase, undefined, metrics, startedAtMs);
+      notify(input, sessionId, sessionCode, currentState, transcript, phase, undefined, metrics, startedAtMs, typeof responseAcceptedMetadata.streamInvocationId === "string" ? responseAcceptedMetadata.streamInvocationId : undefined);
+      input.onStreamPreview?.(null);
       if (stopAfterSanitizedAnthropicTurn) return stop(ANTHROPIC_SANITIZED_TURN_AUTO_STOP_REASON);
 
       if (input.signal?.aborted) return stop("USER STOP");
@@ -578,7 +622,7 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
           let taskDurationMs = 0;
           let taskAcceptedMetadata: Record<string, unknown> = {};
           try {
-            const recovered = await runViewerCall([...messages], createSessionStreamPreviewHandler({ emit: input.onStreamPreview, role: "viewer", phase, source: "special_task" }), { phase, source: "special_task" });
+            const recovered = await runViewerCall([...messages], { phase, source: "special_task" });
             taskResponse = recovered.response; taskDurationMs = recovered.durationMs; taskAcceptedMetadata = recovered.acceptedMetadata;
           } catch (cause) {
             if (input.signal?.aborted) return stop("USER STOP");
@@ -614,17 +658,20 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
           appendAssistantMessageWithContinuation(messages, taskResponse.content, taskContinuationState);
           transcript = appendSpecialTaskTranscript(transcript, phase, focusTranscriptContent(taskPrompt,sessionFocus), focusTranscriptContent(taskResponse.content,sessionFocus), input.sessionLanguage);
           await input.repository.updatePreRevealTranscript(sessionId, transcript);
-          notify(input, sessionId, sessionCode, currentState, transcript, phase, undefined, metrics, startedAtMs);
+          notify(input, sessionId, sessionCode, currentState, transcript, phase, undefined, metrics, startedAtMs, typeof taskAcceptedMetadata.streamInvocationId === "string" ? taskAcceptedMetadata.streamInvocationId : undefined);
+          input.onStreamPreview?.(null);
           if (stopAfterSanitizedAnthropicTask) return stop(ANTHROPIC_SANITIZED_TURN_AUTO_STOP_REASON);
         }
       }
 
-      if (input.monitor && monitorRunId && phase >= 2) {
+      if (input.monitor && monitorRunId && phase >= 2 && phase <= monitorLastBlindPhase) {
         for (let exchangeNumber = 1; exchangeNumber <= maxMonitorInterventionsPerPhase; exchangeNumber += 1) {
           let decision: MonitorDecision | null = null;
           let monitorError = "";
+          let monitorInvocationId: string | undefined;
           {
             const attempt = 0;
+            const monitorStream = createSessionStreamPreviewHandler({ sessionId, emit: input.onStreamPreview, role: "monitor", phase, exchangeNumber, publicationRequired: true, logicalStepId: `rcp:monitor:${currentPassIndex}:${phase}:${exchangeNumber}` });
             try {
               decision = await evaluateMonitor({
               requestedSettings: monitorGenerationSettings,
@@ -641,7 +688,7 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
               maxRetries,
               signal: input.signal,
               streamWorkflowContext: input.streamWorkflowContext ?? "rv_session",
-              onStreamEvent: createSessionStreamPreviewHandler({ emit: input.onStreamPreview, role: "monitor", phase, exchangeNumber }),
+              onStreamEvent: monitorStream,
               onOutputRecovery: async (cause) => {
                 await input.repository.appendSessionEvent(sessionId, {
                   eventType: "MONITOR_PROVIDER_ERROR",
@@ -677,8 +724,9 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
                 }
               },
               });
-              input.onStreamPreview?.(null);
+              monitorInvocationId = monitorStream?.seal();
             } catch (cause) {
+              monitorStream?.seal();
               input.onStreamPreview?.(null);
               if (input.signal?.aborted) return stop("USER STOP");
               monitorError = cause instanceof Error ? cause.message : String(cause);
@@ -692,9 +740,10 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
           }
           if (!decision) return stop(`AUTO-STOP: Monitor provider failure — ${monitorError}`);
           if (input.signal?.aborted) return stop("USER STOP");
-          await input.repository.appendSessionEvent(sessionId, { eventType: "MONITOR_DECISION", role: "monitor", content: decision.decision === "INTERVENE" ? decision.commandText : "CONTINUE_PROTOCOL", metadata: { ...focusMetadata(sessionFocus, currentPassIndex), phase, exchangeNumber, decision: decision.decision } });
+          await input.repository.appendSessionEvent(sessionId, { eventType: "MONITOR_DECISION", role: "monitor", content: decision.decision === "INTERVENE" ? decision.commandText : "CONTINUE_PROTOCOL", metadata: { ...focusMetadata(sessionFocus, currentPassIndex), phase, exchangeNumber, decision: decision.decision, ...(monitorInvocationId ? { streamInvocationId: monitorInvocationId } : {}) } });
           if (decision.decision === "CONTINUE_PROTOCOL") {
             await input.repository.appendMonitorIntervention(monitorRunId, { decision: "CONTINUE_PROTOCOL", rationale: JSON.stringify({ phase, exchangeNumber }) });
+            input.onStreamPreview?.(null);
             break;
           }
           monitorInterventionCount += 1;
@@ -707,15 +756,23 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
             eventType: "MONITOR_INTERVENTION",
             role: "controller",
             content: decision.commandText,
-            metadata: { ...focusMetadata(sessionFocus, currentPassIndex), phase, exchangeNumber, rawResponse: decision.rawResponse },
+            metadata: { ...focusMetadata(sessionFocus, currentPassIndex), phase, exchangeNumber, rawResponse: decision.rawResponse, ...(monitorInvocationId ? { streamInvocationId: monitorInvocationId } : {}) },
           });
+          // A streamed intervention has now been persisted. Publish its exact
+          // accepted instruction until the deepening transcript includes it.
+          // CONTINUE_PROTOCOL is a control decision, not a transcript entry.
+          if (monitorInvocationId) {
+            pendingMonitorInstruction = { sessionId, invocationId: monitorInvocationId, phase, exchangeNumber, content: decision.commandText };
+            notify(input, sessionId, sessionCode, currentState, transcript, phase, undefined, metrics, startedAtMs, monitorInvocationId, pendingMonitorInstruction);
+          }
+          input.onStreamPreview?.(null);
           messages.push({ role: "user", content: decision.commandText });
 
           let deepening: ProviderChatResponse;
           let deepeningDurationMs = 0;
           let deepeningAcceptedMetadata: Record<string, unknown> = {};
           try {
-            const recovered = await runViewerCall([...messages], createSessionStreamPreviewHandler({ emit: input.onStreamPreview, role: "viewer", phase, source: "monitor_intervention" }), { phase, source: "monitor_intervention", exchangeNumber });
+            const recovered = await runViewerCall([...messages], { phase, source: "monitor_intervention", exchangeNumber });
             deepening = recovered.response; deepeningDurationMs = recovered.durationMs; deepeningAcceptedMetadata = recovered.acceptedMetadata;
           } catch (cause) {
             if (input.signal?.aborted) return stop("USER STOP");
@@ -750,7 +807,9 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
           appendAssistantMessageWithContinuation(messages, deepening.content, deepeningContinuationState);
           transcript = appendMonitorTranscript(transcript, phase, decision.commandText, deepening.content, input.sessionLanguage);
           await input.repository.updatePreRevealTranscript(sessionId, transcript);
-          notify(input, sessionId, sessionCode, currentState, transcript, phase, undefined, metrics, startedAtMs);
+          pendingMonitorInstruction = undefined;
+          notify(input, sessionId, sessionCode, currentState, transcript, phase, undefined, metrics, startedAtMs, typeof deepeningAcceptedMetadata.streamInvocationId === "string" ? deepeningAcceptedMetadata.streamInvocationId : undefined);
+          input.onStreamPreview?.(null);
           if (stopAfterSanitizedAnthropicDeepening) return stop(ANTHROPIC_SANITIZED_TURN_AUTO_STOP_REASON);
         }
       }
@@ -789,10 +848,12 @@ async function stopRun(
   reason: string,
   metrics: SessionRequestMetrics,
   startedAtMs: number,
+  pendingMonitorInstruction?: PublishedMonitorInstruction,
 ): Promise<AutomaticRcpRunResult> {
   await input.repository.updateRvSessionState(sessionId, "Interrupted");
   await input.repository.appendSessionEvent(sessionId, { eventType: "SESSION_STOPPED", role: "controller", content: reason, metadata: { metrics: snapshotSessionMetrics(metrics, startedAtMs) } });
-  notify(input, sessionId, sessionCode, "Interrupted", transcript, undefined, reason, metrics, startedAtMs);
+  notify(input, sessionId, sessionCode, "Interrupted", transcript, undefined, reason, metrics, startedAtMs, undefined, pendingMonitorInstruction);
+  input.onStreamPreview?.(null);
   return { sessionId, sessionCode, state: "Interrupted", transcript, stopReason: reason };
 }
 
@@ -806,8 +867,10 @@ function notify(
   stopReason?: string,
   metrics?: SessionRequestMetrics,
   startedAtMs?: number,
+  publishedStreamInvocationId?: string,
+  pendingMonitorInstruction?: PublishedMonitorInstruction,
 ): void {
-  input.onProgress?.({ sessionId, sessionCode, state, transcript, phase, stopReason, ...(metrics && startedAtMs !== undefined ? { metrics: snapshotSessionMetrics(metrics, startedAtMs) } : {}) });
+  input.onProgress?.({ sessionId, sessionCode, state, transcript, phase, stopReason, ...(publishedStreamInvocationId ? { publishedStreamInvocationId } : {}), ...(pendingMonitorInstruction ? { pendingMonitorInstruction } : {}), ...(metrics && startedAtMs !== undefined ? { metrics: snapshotSessionMetrics(metrics, startedAtMs) } : {}) });
 }
 
 function validateRunInput(input: AutomaticRcpRunInput): void {
@@ -864,5 +927,8 @@ async function submitExternalRevealOwned(repository: SessionRepository, sessionI
 
 export { sha256Text };
 
-export const runAutomaticRcpSession = (input: Parameters<typeof runAutomaticRcpSessionOwned>[0]) => withAutomaticWorkflow(input, runAutomaticRcpSessionOwned);
+export const runAutomaticRcpSession = (input: Parameters<typeof runAutomaticRcpSessionOwned>[0]) => withAutomaticWorkflow(input, async (owned) => {
+  try { return await runAutomaticRcpSessionOwned(owned); }
+  catch (cause) { owned.onStreamPreview?.(null); throw cause; }
+});
 export const submitExternalReveal = (repository: Parameters<typeof submitExternalRevealOwned>[0],sessionId:string,text:string,artifactManifest:RevealArtifactRecord[]=[],language:InterfaceLanguage="en") => withRvWorkflow(repository as AppRepository,sessionId,undefined,owned=>submitExternalRevealOwned(owned,sessionId,text,artifactManifest,language));

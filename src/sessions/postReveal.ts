@@ -1,6 +1,7 @@
 import { assertSessionTargetCodeBinding, validateSessionTargetCodeContract } from "./targetCodeContract";
 import { assertTargetCodeAbsent } from "../domain/targetCodeMode";
 import { restoreTelepathicTargetCode } from "./telepathicTargetCode";
+import { assertCapturedMonitorConnection } from "./monitorConnectionIdentity";
 import type { SessionSnapshot } from "./types";
 import { newRunGenerationSettings } from "../providers/customCompatibility";
 import { withPostRevealReceipt, postRevealReceiptRoute, releasePostRevealReceipt, PostRevealCheckpointError, isPostRevealCheckpointFailure } from "./postRevealReceipt";
@@ -546,9 +547,13 @@ async function sendMonitorPostRevealReviewOwned(input: {
     assertSessionTargetCodeBinding(snapshot, session);
   }
   const telepathicTargetCode = await restorePostRevealTelepathicTargetCode(input.repository, input.sessionId, snapshot);
-  if (snapshot.monitor.providerConfigId !== input.providerConfig.id || snapshot.monitor.modelId !== input.model.modelId) {
+  if ((snapshot.monitor.connectionIdentitySha256 && (!snapshot.monitor.provider || !snapshot.monitor.modelRoute))
+    || snapshot.monitor.providerConfigId !== input.providerConfig.id || snapshot.monitor.modelId !== input.model.modelId
+    || (snapshot.monitor.provider && snapshot.monitor.provider !== input.providerConfig.provider)
+    || (snapshot.monitor.modelRoute && snapshot.monitor.modelRoute !== input.model.route)) {
     throw new Error("The post-reveal Monitor review must use the Monitor route captured in the Session Snapshot.");
   }
+  await assertCapturedMonitorConnection(snapshot.monitor, input.providerConfig);
   const runs = await input.repository.listMonitorRuns(snapshot.workspaceId);
   const run = runs.find((item) => item.sessionId === input.sessionId);
   const interventions = run ? await input.repository.listMonitorInterventions(run.id) : [];

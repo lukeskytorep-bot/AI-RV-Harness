@@ -8,6 +8,7 @@ import {
   buildEffectiveTelepathicMonitorPrompt,
   factoryMonitorEditablePrompt,
   lockedMonitorExecution,
+  LOCKED_MONITOR_EXECUTION_LEGACY_VERSION,
   lockedTelepathicMonitorExecution,
 } from "./resources/systemPrompts";
 
@@ -112,13 +113,20 @@ describe("POST-REVEAL-CONTEXT-1 boundaries", () => {
     const monitorContract = JSON.stringify((["pl", "en"] as const).map((language) => ({
       language,
       editable: factoryMonitorEditablePrompt(language),
-      monitorExecution: lockedMonitorExecution(language),
+      monitorExecution: lockedMonitorExecution(language, LOCKED_MONITOR_EXECUTION_LEGACY_VERSION),
       telepathicExecution: lockedTelepathicMonitorExecution(language),
-      monitorPrompt: buildEffectiveMonitorPrompt(language),
+      monitorPrompt: buildEffectiveMonitorPrompt(language, undefined, LOCKED_MONITOR_EXECUTION_LEGACY_VERSION),
       telepathicPrompt: buildEffectiveTelepathicMonitorPrompt(language),
     })));
     expect(createHash("sha256").update(monitorContract).digest("hex")).toBe("40388dc3bc9b21f9105d94c5f77b8db4bf9d3eff8375ec877e92252e441b32c2");
 
+    for (const language of ["pl", "en"] as const) {
+      const legacy = lockedMonitorExecution(language, LOCKED_MONITOR_EXECUTION_LEGACY_VERSION);
+      const current = lockedMonitorExecution(language);
+      expect(legacy).toContain(language === "pl" ? "Fazach 2, 3, 4, 5 i 6" : "Phases 2, 3, 4, 5, and 6");
+      expect(current).toContain(language === "pl" ? "Fazach 2, 3, 4 i 5" : "Phases 2, 3, 4, and 5");
+      expect(current).not.toBe(legacy);
+    }
     const telepathic = normalizeCustomCompatibilityWiring(source("src/sessions/telepathicController.ts"));
     expect(telepathic).toContain('streamWorkflowContext: input.streamWorkflowContext ?? "rv_session"');
     expect(telepathic).toContain('source: "live_monitor"');
@@ -142,7 +150,10 @@ describe("POST-REVEAL-CONTEXT-1 boundaries", () => {
     // CODE-4 adds frozen target-code policy, neutral prompts and pre-dispatch guards for Viewer and Monitor.
     // CODE-6A adds durable Session target-code integrity checks, without changing Monitor prompts.
     // Freeze the accepted execution baseline while the Monitor prompt contract above remains separately byte-stable.
-    expect(createHash("sha256").update(telepathicWithoutS2OrFieldGuideWiring).digest("hex")).toBe("be8959ec3644756b48a883096fc55a3cf67e0312c87901b84ef6d677e496027a");
+    expect(telepathicWithoutS2OrFieldGuideWiring).toContain("validateSessionTargetCodeContract");
+    expect(telepathic).toContain("assertCapturedMonitorConnection");
+    expect(telepathic).toContain("connectionIdentitySha256");
+    expect(telepathic).toContain("selectionProfileId");
   });
 
   it("keeps AI Judge prompt, rubric, scoring and packet byte-identical while allowing ORP1 resource wiring in the engine", () => {

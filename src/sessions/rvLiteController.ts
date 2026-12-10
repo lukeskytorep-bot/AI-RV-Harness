@@ -405,7 +405,7 @@ async function runAutomaticRvLiteSessionOwned(input: AutomaticRvLiteRunInput): P
       let responseDurationMs = 0;
       let responseAcceptedMetadata: Record<string, unknown> = {};
       try {
-        const recovered = await runViewerCall([...messages], createSessionStreamPreviewHandler({ emit: input.onStreamPreview, role: "viewer", phase: promptNumber }), { promptNumber });
+        const recovered = await runViewerCall([...messages], createSessionStreamPreviewHandler({ sessionId, emit: input.onStreamPreview, role: "viewer", phase: promptNumber }), { promptNumber });
         response = recovered.response;
         responseDurationMs = recovered.durationMs;
         responseAcceptedMetadata = recovered.acceptedMetadata;
@@ -457,7 +457,7 @@ async function runAutomaticRvLiteSessionOwned(input: AutomaticRvLiteRunInput): P
           let taskDurationMs = 0;
           let taskAcceptedMetadata: Record<string, unknown> = {};
           try {
-            const recovered = await runViewerCall([...messages], createSessionStreamPreviewHandler({ emit: input.onStreamPreview, role: "viewer", phase: promptNumber, source: "special_task" }), { promptNumber, source: "special_task" });
+            const recovered = await runViewerCall([...messages], createSessionStreamPreviewHandler({ sessionId, emit: input.onStreamPreview, role: "viewer", phase: promptNumber, source: "special_task" }), { promptNumber, source: "special_task" });
             taskResponse = recovered.response;
             taskDurationMs = recovered.durationMs;
             taskAcceptedMetadata = recovered.acceptedMetadata;

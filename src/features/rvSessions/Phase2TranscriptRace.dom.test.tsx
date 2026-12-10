@@ -77,7 +77,10 @@ describe("RV Sessions live transcript revision coherence", () => {
       await act(async () => start()!.click());
       await vi.waitFor(() => expect(progressPublished).toBe(true));
       await vi.waitFor(() => expect(resolveEvents).toBeTypeOf("function"));
+      const stableViewport = host.querySelector(".live-transcript");
+      expect(stableViewport).not.toBeNull();
       await act(async () => resolveEvents(staleEvents(language)));
+      expect(host.querySelector(".live-transcript")).toBe(stableViewport);
       await vi.waitFor(() => expect(host.querySelector(".live-transcript")).not.toBeNull());
       const text = host.querySelector(".live-transcript")!.textContent ?? "";
       const phaseLabel = language === "pl" ? "Faza 2" : "Phase 2";

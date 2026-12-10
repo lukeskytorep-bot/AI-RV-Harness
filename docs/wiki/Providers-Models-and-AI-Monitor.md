@@ -28,6 +28,7 @@ Continuation is stored outside visible transcripts, bounded/validated and tied t
 Private reasoning is not a final answer. Literal think tags inside JSON remain data. A bounded final-channel learning candidate can be retained/exported for offline review without exposing private reasoning.
 
 AI Monitor operates only on supported monitored flows. It cannot rewrite sealed Viewer evidence, and classic Training/Research do not gain an extra live Monitor role from the budget table.
+On new Full RCP blind runs the Monitor is called after Phases 2–5 only; Phase 6 is Viewer-only. The Monitor model can be selected from another active Profile while using its own credential-bound provider connection, without importing that Profile’s Viewer memory or persona. Historical sessions preserve their frozen Monitor prompt, route and scheduling policy on Resume.
 
 
 ## OpenRouter additional sampling parameters

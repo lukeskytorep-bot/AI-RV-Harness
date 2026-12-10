@@ -20,6 +20,10 @@ export interface ModelRouteSelectProps {
   disabled?: boolean;
   className?: string;
   allowEmpty?: boolean;
+  /** Optional Monitor profile shortcuts. Other roles preserve their canonical model-key selection. */
+  monitorProfiles?: Array<{ id: string; label: string; disabled?: boolean }>;
+  profileGroupLabel?: string;
+  modelGroupLabel?: string;
 }
 
 export function ModelRouteSelect({
@@ -35,13 +39,19 @@ export function ModelRouteSelect({
   disabled = false,
   className,
   allowEmpty = true,
+  monitorProfiles,
+  profileGroupLabel = "Profiles",
+  modelGroupLabel = "Models",
 }: ModelRouteSelectProps) {
   const scopedCredentialId = credentialId ?? profile?.credentialId;
   const scopedModels = preferredModelOrder(
     modelsForCredential(scopedCredentialId, providers, models)
       .filter((model) => !providerConfigId || model.providerConfigId === providerConfigId),
   );
-  const validValue = scopedModels.some((model) => modelRouteKeyFor(model) === value) ? value : "";
+  const validValue = monitorProfiles && role === "monitor"
+    ? (monitorProfiles.some((item) => `profile:${item.id}` === value)
+      || (value.startsWith("model:") && scopedModels.some((model) => modelRouteKeyFor(model) === value.slice(6)))) ? value : ""
+    : scopedModels.some((model) => modelRouteKeyFor(model) === value) ? value : "";
 
   return <select
     className={className}
@@ -51,7 +61,17 @@ export function ModelRouteSelect({
     disabled={disabled}
   >
     {allowEmpty && <option value="">{emptyLabel}</option>}
-    {scopedModels.map((model) => {
+    {monitorProfiles && role === "monitor" && <optgroup label={profileGroupLabel}>
+      {monitorProfiles.map((item) => <option key={`profile:${item.id}`} value={`profile:${item.id}`} disabled={item.disabled}>{item.label}</option>)}
+    </optgroup>}
+    {monitorProfiles && role === "monitor" ? <optgroup label={modelGroupLabel}>
+      {scopedModels.map((model) => {
+        const provider = providers.find((item) => item.id === model.providerConfigId);
+        return <option key={modelRouteKeyFor(model)} value={`model:${modelRouteKeyFor(model)}`}>
+          {model.favorite ? "★ " : model.recommended ? "✦ " : ""}{provider?.label ?? model.provider} · {model.displayName}
+        </option>;
+      })}
+    </optgroup> : scopedModels.map((model) => {
       const provider = providers.find((item) => item.id === model.providerConfigId);
       return <option key={modelRouteKeyFor(model)} value={modelRouteKeyFor(model)}>
         {model.favorite ? "★ " : model.recommended ? "✦ " : ""}{provider?.label ?? model.provider} · {model.displayName}
