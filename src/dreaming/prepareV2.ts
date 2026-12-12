@@ -9,7 +9,6 @@ import { discoverOpenRouterModelEndpoints } from "../providers/native";
 import { getOperationResourceProfile } from "../providers/operationResourceProfiles";
 import { resolveProviderTimeoutPolicy } from "../providers/streamingPolicy";
 import { createId } from "../storage/repository";
-import { sameDreamingGuidePair } from "./commonGuide";
 import { DREAMING_LEXICON_INDEX_VERSION } from "./lexicon";
 import { customDreamingExplicitlyNonText, DREAMING_CUSTOM_CAPACITY_POLICY } from "./v2CustomCapacity";
 import { readDreamingPreparationInputs, splitDreamingSources, type DreamingPreparationInput } from "./prepare";
@@ -18,12 +17,12 @@ import { classifyDreamingSourceHistory } from "./sourceHistory";
 import { dreamingV2OperationKind, dreamingV2Output, dreamingV2PathId, dreamingV2Paths, DREAMING_V2_PREPARATION_PROTOCOL, forecastDreamingV2Messages } from "./v2Messages";
 import { assertDreamingV2Snapshot, canonicalDreamingJson, DREAMING_V2_EXECUTION_PROTOCOL, DREAMING_V2_LIMITS, estimateDreamingHypothesisContext, type DreamingV2PathBudget, type DreamingV2Run, type DreamingV2Snapshot } from "./v2StorageContract";
 
-export type DreamingV2Blocker = "sources" | "guide_choice" | "legacy_guide" | "capacity" | "transport" | "snapshot_size" | "hypothesis_capacity";
+export type DreamingV2Blocker = "sources" | "capacity" | "transport" | "snapshot_size" | "hypothesis_capacity";
 
 export async function prepareDreamingV2(input: DreamingPreparationInput) {
   const { repository, profile, language, requestedSessions } = input;
   if (![10, 20, 30].includes(requestedSessions)) throw new Error("Invalid Dreaming V2 source window.");
-  const { scope, viewer, config, model, selection, choice, guides, memory, lexicon, unresolvedLegacyGuide }
+  const { scope, viewer, config, model, selection, memory, lexicon }
     = await readDreamingPreparationInputs(input, true);
   const hypothesisScope = { ...scope, language, modelRoute: model.route };
   const [{ catalog, rows }, earlierV1, earlierV2] = await Promise.all([
@@ -32,7 +31,7 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
   const sourceHistory = await classifyDreamingSourceHistory(selection.sources,
     [...earlierV1.filter(run => run.snapshot.language === language && run.snapshot.modelRoute === model.route), ...earlierV2]);
   const snapshot: DreamingV2Snapshot = {
-    version: 2, language, modelRoute: model.route, sources: selection.sources, fieldGuideLanguage: choice.language,
+    version: 2, language, modelRoute: model.route, sources: selection.sources,
     fieldGuideVersionId: memory.fieldGuide.versionId, viewerNotesVersionId: memory.viewerNotes.versionId,
     hypotheses: catalog, hypothesisEvidence: projectDreamingEvidence(catalog, rows, selection.sources),
     preparation: {
@@ -61,8 +60,6 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
   const resources = snapshot.preparation.resources;
   const blockers: DreamingV2Blocker[] = [];
   if (selection.selected.length !== requestedSessions) blockers.push("sources");
-  if (choice.needsChoice) blockers.push("guide_choice");
-  if (unresolvedLegacyGuide) blockers.push("legacy_guide");
   const hypothesisContextTokens = estimateDreamingHypothesisContext(snapshot);
   if (hypothesisContextTokens > DREAMING_V2_LIMITS.catalogTokens) blockers.push("hypothesis_capacity");
 
@@ -137,20 +134,16 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
       blockers.push("snapshot_size");
     }
   }
-  return { scope: hypothesisScope, selection, choice, guides, snapshot: frozen, snapshotSha256, blockers, hypothesisContextTokens };
+  return { scope: hypothesisScope, selection, snapshot: frozen, snapshotSha256, blockers, hypothesisContextTokens };
 }
 
 export async function startPreparedDreamingV2(input: DreamingPreparationInput, preview: Awaited<ReturnType<typeof prepareDreamingV2>>) {
   const fresh = await prepareDreamingV2(input);
   if (preview.blockers.length || fresh.blockers.length || !preview.snapshotSha256
     || preview.snapshotSha256 !== await sha256Text(canonicalDreamingJson(preview.snapshot))
-    || preview.snapshotSha256 !== fresh.snapshotSha256 || !sameDreamingGuidePair(preview.guides, fresh.guides)
+    || preview.snapshotSha256 !== fresh.snapshotSha256
     || canonicalDreamingJson(preview.scope) !== canonicalDreamingJson(fresh.scope)) {
     throw new Error(input.language === "pl" ? "Dane przebiegu zmieniły się. Wykonaj ponownie próbę na sucho." : "Run inputs changed. Run a new dry run.");
   }
-  const { pl, en } = fresh.guides;
-  return input.repository.dreamingV2.create(fresh.scope, createId("dreaming"), fresh.snapshot, {
-    pl: pl ? { id: pl.id, content: pl.content } : null,
-    en: en ? { id: en.id, content: en.content } : null,
-  });
+  return input.repository.dreamingV2.create(fresh.scope, createId("dreaming"), fresh.snapshot);
 }

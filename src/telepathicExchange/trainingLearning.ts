@@ -21,11 +21,10 @@ async function snapshotFieldGuide(input: {
 }): Promise<TelepathicLearningSnapshotRef | undefined> {
   const identityId = input.participant.ai?.aiIdentityId;
   if (!identityId) return undefined;
-  const bundle = await input.repository.getExistingFieldGuideBundle(identityId, input.language);
+  const bundle = await input.repository.getExistingFieldGuideBundle(identityId);
   const active = bundle?.activeVersion;
   if (!active) return undefined;
   if (active.aiIdentityId !== identityId) throw new Error("Field Guide active version does not belong to the selected AI Identity.");
-  if (active.language !== input.language) throw new Error("Field Guide active version language does not match the training language.");
   await assertStoredHash("Field Guide", active.content, active.contentSha256);
   return {
     id: active.id,

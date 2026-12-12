@@ -39,8 +39,6 @@ WHERE json_extract(b.snapshot_json, '$.preparation.resources.consolidationProtoc
 CREATE VIEW dreaming_v2_document_ready AS
 SELECT b.run_id
 FROM dreaming_v2_document_state b
-LEFT JOIN field_guide_settings other ON other.ai_identity_id = b.viewer_id AND other.language <> b.guide_language
-LEFT JOIN field_guide_versions other_version ON other_version.id = other.active_version_id
 LEFT JOIN field_guide_versions guide ON guide.id = b.guide_id
 LEFT JOIN ai_note_versions notes ON notes.id = b.notes_id
 WHERE b.guide_id IS b.expected_guide_id
@@ -50,8 +48,6 @@ WHERE b.guide_id IS b.expected_guide_id
   AND (b.notes_id IS NULL OR (notes.content_sha256 IS b.expected_notes_hash AND notes.content IS json_extract(b.snapshot_json, '$.preparation.memory.viewerNotes.content')))
   AND b.guide_capacity IS json_extract(b.snapshot_json, '$.preparation.memory.fieldGuide.capacityTokens')
   AND b.notes_capacity IS json_extract(b.snapshot_json, '$.preparation.memory.viewerNotes.capacityTokens')
-  AND other.active_version_id IS json_extract(b.snapshot_json, '$.preparation.memory.guideBases.' || CASE b.guide_language WHEN 'pl' THEN 'en' ELSE 'pl' END)
-  AND other_version.content_sha256 IS json_extract(b.snapshot_json, '$.preparation.memory.guideHashes.' || CASE b.guide_language WHEN 'pl' THEN 'en' ELSE 'pl' END)
   AND b.run_id IS (
     SELECT h.run_id FROM dreaming_hypothesis_history h
     WHERE h.profile_id = b.profile_id AND h.viewer_id = b.viewer_id

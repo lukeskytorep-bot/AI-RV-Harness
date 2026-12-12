@@ -233,15 +233,15 @@ export class BrowserRepository implements AppRepository {
   commitViewerNoteReflection: AppRepository["commitViewerNoteReflection"] = (input) => withBrowserDreamingWrites(() => this.aiCenterRepository.commitViewerNoteReflection(input));
   restoreViewerNoteVersion: AppRepository["restoreViewerNoteVersion"] = (aiIdentityId, versionId, workspaceId) => withBrowserDreamingWrites(() => this.aiCenterRepository.restoreViewerNoteVersion(aiIdentityId, versionId, workspaceId));
   detachViewerNoteSourceReferences: AppRepository["detachViewerNoteSourceReferences"] = (input) => withBrowserDreamingWrites(() => this.aiCenterRepository.detachViewerNoteSourceReferences(input));
-  getFieldGuideBundle: AppRepository["getFieldGuideBundle"] = (aiIdentityId, language) => withBrowserDreamingWrites(() => this.fieldGuideRepository.getFieldGuideBundle(aiIdentityId, language));
-  getExistingFieldGuideBundle: AppRepository["getExistingFieldGuideBundle"] = (aiIdentityId, language) => this.fieldGuideRepository.getExistingFieldGuideBundle(aiIdentityId, language);
-  listFieldGuideVersions: AppRepository["listFieldGuideVersions"] = (aiIdentityId, language) => this.fieldGuideRepository.listFieldGuideVersions(aiIdentityId, language);
-  listFieldGuideActivationEvents: AppRepository["listFieldGuideActivationEvents"] = (aiIdentityId, language) => this.fieldGuideRepository.listFieldGuideActivationEvents(aiIdentityId, language);
+  getFieldGuideBundle: AppRepository["getFieldGuideBundle"] = (aiIdentityId) => withBrowserDreamingWrites(() => this.fieldGuideRepository.getFieldGuideBundle(aiIdentityId));
+  getExistingFieldGuideBundle: AppRepository["getExistingFieldGuideBundle"] = (aiIdentityId) => this.fieldGuideRepository.getExistingFieldGuideBundle(aiIdentityId);
+  listFieldGuideVersions: AppRepository["listFieldGuideVersions"] = (aiIdentityId) => this.fieldGuideRepository.listFieldGuideVersions(aiIdentityId);
+  listFieldGuideActivationEvents: AppRepository["listFieldGuideActivationEvents"] = (aiIdentityId) => this.fieldGuideRepository.listFieldGuideActivationEvents(aiIdentityId);
   listFieldGuideLegacyBaselines: AppRepository["listFieldGuideLegacyBaselines"] = (profileId) => this.fieldGuideRepository.listFieldGuideLegacyBaselines(profileId);
   createFieldGuideVersion: AppRepository["createFieldGuideVersion"] = (input) => withBrowserDreamingWrites(() => this.fieldGuideRepository.createFieldGuideVersion(input));
   resolveLegacyFieldGuideBaseline: AppRepository["resolveLegacyFieldGuideBaseline"] = (input) => withBrowserDreamingWrites(() => this.fieldGuideRepository.resolveLegacyFieldGuideBaseline(input));
-  setFieldGuideCapacity: AppRepository["setFieldGuideCapacity"] = (aiIdentityId, language, capacityTokens) => withBrowserDreamingWrites(() => this.fieldGuideRepository.setFieldGuideCapacity(aiIdentityId, language, capacityTokens));
-  restoreFieldGuideVersion: AppRepository["restoreFieldGuideVersion"] = (aiIdentityId, language, versionId) => withBrowserDreamingWrites(() => this.fieldGuideRepository.restoreFieldGuideVersion(aiIdentityId, language, versionId));
+  setFieldGuideCapacity: AppRepository["setFieldGuideCapacity"] = (aiIdentityId, capacityTokens) => withBrowserDreamingWrites(() => this.fieldGuideRepository.setFieldGuideCapacity(aiIdentityId, capacityTokens));
+  restoreFieldGuideVersion: AppRepository["restoreFieldGuideVersion"] = (aiIdentityId, versionId) => withBrowserDreamingWrites(() => this.fieldGuideRepository.restoreFieldGuideVersion(aiIdentityId, versionId));
 
   createTrainingRun: AppRepository["createTrainingRun"] = (input) => this.trainingRepository.createTrainingRun(input);
   updateTrainingRun: AppRepository["updateTrainingRun"] = (id, input) => this.trainingRepository.updateTrainingRun(id, input);

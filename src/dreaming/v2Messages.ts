@@ -127,7 +127,7 @@ export function buildDreamingV2Messages(
       : [];
     const examining = operation === "reflection" || operation === "reconsideration";
     const document = operation === "field_guide" ? preparation.memory.fieldGuide : preparation.memory.viewerNotes;
-    const documentLanguage = operation === "field_guide" ? snapshot.fieldGuideLanguage : language;
+    const documentLanguage = language;
     // The accepted plan is the authority for metadata, never the entire source snapshot.
     let approvedMetadata = "";
     if ((operation === "field_guide" || operation === "viewer_notes")

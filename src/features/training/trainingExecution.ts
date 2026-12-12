@@ -215,7 +215,7 @@ async function resolveTrainingFieldGuideAfterUpdate(input: {
   const status = input.explicitResult?.status ?? audit?.status;
 
   if (status === "UPDATE") {
-    const versions = await input.repository.listFieldGuideVersions(frozen.aiIdentityId, frozen.language);
+    const versions = await input.repository.listFieldGuideVersions(frozen.aiIdentityId);
     const exact = (audit?.resultVersionId ? versions.find((version) => version.id === audit.resultVersionId) : undefined)
       ?? versions.find((version) => version.sourceSessionId === input.checkpoint.sessionId && (!audit?.packetSha256 || version.sourceSnapshot.fieldGuideUpdatePacketSha256 === audit.packetSha256));
     if (!exact) throw new Error("Training checkpoint cannot recover the exact Field Guide version created by this training update.");
@@ -231,7 +231,7 @@ async function resolveTrainingFieldGuideAfterUpdate(input: {
 
   // Compatibility for a historical checkpoint created before this contract existed.
   // Recover only from durable session/version provenance; never consult the current active Field Guide.
-  const versions = await input.repository.listFieldGuideVersions(frozen.aiIdentityId, frozen.language);
+  const versions = await input.repository.listFieldGuideVersions(frozen.aiIdentityId);
   const recovered = versions.find((version) => version.sourceSessionId === input.checkpoint.sessionId
     && (!input.checkpoint.fieldGuideUpdatePacketSha256 || version.sourceSnapshot.fieldGuideUpdatePacketSha256 === input.checkpoint.fieldGuideUpdatePacketSha256));
   if (recovered) return { updateStatus: "UPDATE", versionId: recovered.id, versionNumber: recovered.versionNumber, contentSha256: recovered.contentSha256 };

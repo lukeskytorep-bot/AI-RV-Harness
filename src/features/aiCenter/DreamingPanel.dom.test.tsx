@@ -18,28 +18,21 @@ vi.mock("../../dreaming/prepare", () => ({
   startPreparedDreaming: vi.fn(),
 }));
 
-it("requires a fresh PL/EN confirmation after a conflicting Start", async () => {
+it("requires a fresh dry run after a changed guide without asking for a language", async () => {
   const host = document.createElement("div");
   const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const previous = environment.IS_REACT_ACT_ENVIRONMENT;
   environment.IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(host);
-  const oldGuides = {
-    pl: { id: "p1", contentSha256: "pl-hash", content: "Polski przewodnik" },
-    en: { id: "e1", contentSha256: "first-hash", content: "First English guide" },
-  };
-  const newGuides = { ...oldGuides, en: { ...oldGuides.en, contentSha256: "changed-hash", content: "Changed English guide" } };
-  let guides = oldGuides;
+  let guideHash = "original";
   const persist = vi.fn();
-  vi.mocked(prepareDreaming).mockImplementation(async ({ chosenGuide }: Parameters<typeof prepareDreaming>[0]) => ({
-    choice: { language: chosenGuide ?? "en", needsChoice: chosenGuide === undefined },
-    guides,
-    blockers: chosenGuide ? [] : ["guide_choice"],
+  vi.mocked(prepareDreaming).mockImplementation(async () => ({
+    blockers: [],
     selection: { selected: ["source"], excluded: [] },
     snapshot: { modelRoute: "provider/model" },
     preparation: {
       route: { provider: "custom_openai", streamingMode: "non_streaming" },
-      memory: { fieldGuide: { capacityTokens: 2048 }, viewerNotes: { capacityTokens: 1024 } },
+      memory: { fieldGuide: { capacityTokens: 2048, sha256: guideHash }, viewerNotes: { capacityTokens: 1024 } },
       resources: { sourceBatches: [], budgets: [{
         operation: "review", slot: 0, inputTokens: 4096, requiredContext: 16384,
         requestedOutputTokens: 8192, effectiveOutputTokens: 8192,
@@ -52,7 +45,7 @@ it("requires a fresh PL/EN confirmation after a conflicting Start", async () => 
     },
   }) as unknown as Awaited<ReturnType<typeof prepareDreaming>>);
   vi.mocked(startPreparedDreaming).mockImplementation(async (_input, preview) => {
-    if (preview.guides.en?.contentSha256 !== guides.en.contentSha256) throw new Error("Run inputs changed");
+    if (preview.preparation.memory.fieldGuide.sha256 !== guideHash) throw new Error("Run inputs changed");
     persist();
     return { id: "saved" } as Awaited<ReturnType<typeof startPreparedDreaming>>;
   });
@@ -79,23 +72,15 @@ it("requires a fresh PL/EN confirmation after a conflicting Start", async () => 
     expect(host.textContent).toContain("The output limit is unknown and the provider may reject the request.");
     expect(host.textContent).toContain("8,192 / 8,192");
     expect([...host.querySelectorAll("details")].every(item => !item.open)).toBe(true);
-    expect(host.textContent).toContain("First English guide");
-    expect(button("Start").disabled).toBe(true);
-    await click("Use guide PL");
+    expect(host.textContent).not.toContain("Use guide");
     expect(button("Start").disabled).toBe(false);
 
-    guides = newGuides;
+    guideHash = "changed";
     await click("Start");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Run inputs changed");
     await click("Dry run");
-    expect(prepareDreaming).toHaveBeenLastCalledWith(expect.objectContaining({ chosenGuide: undefined }));
-    expect(host.textContent).toContain("Changed English guide");
-    expect(button("Use guide PL")).toBeTruthy();
-    expect(button("Use guide EN")).toBeTruthy();
-    expect(button("Start").disabled).toBe(true);
     expect(persist).not.toHaveBeenCalled();
 
-    await click("Use guide EN");
     await click("Start");
     expect(persist).toHaveBeenCalledOnce();
   } finally {

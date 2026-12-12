@@ -8,7 +8,6 @@ import {
   hypothesisScope, isDreamingHash, makeHypothesisCatalog, readCanonicalDreamingJson,
   type DreamingV2Run, type HypothesisScope, type HypothesisSettlement,
 } from "../dreaming/v2StorageContract";
-import type { DreamingGuideEvidence } from "../dreaming/preparationContract";
 
 export interface DreamingV2SettlementRow {
   runId: string;
@@ -27,7 +26,7 @@ export interface DreamingV2Store {
   authorize(scope: HypothesisScope): Promise<boolean>;
   get(scope: HypothesisScope, id: string): Promise<DreamingV2Run | null>;
   history(scope: HypothesisScope): Promise<DreamingV2SettlementRow[]>;
-  insert(run: DreamingV2Run, evidence?: DreamingGuideEvidence): Promise<boolean>;
+  insert(run: DreamingV2Run): Promise<boolean>;
   replace(run: DreamingV2Run, previous: DreamingV2Run): Promise<boolean>;
   settle(run: DreamingV2Run, row: DreamingV2SettlementRow): Promise<boolean>;
   settleMemory(run: DreamingV2Run, write: DreamingV2MemoryWrite): Promise<DreamingV2MemoryResult>;
@@ -115,7 +114,7 @@ export class DreamingV2Repository {
     return run;
   }
 
-  async create(scope: HypothesisScope, id: string, snapshot: DreamingV2Run["snapshot"], evidence?: DreamingGuideEvidence) {
+  async create(scope: HypothesisScope, id: string, snapshot: DreamingV2Run["snapshot"]) {
     snapshot = structuredClone(snapshot);
     await assertDreamingV2Snapshot(snapshot);
     const { catalog, rows } = await this.history(scope);
@@ -131,7 +130,7 @@ export class DreamingV2Repository {
       createdAt: new Date(this.clock()).toISOString(), revision: 0,
       ownerEpoch: 0, owner: null, expiresAt: 0, phase: "paused", attempts: [],
     };
-    if (!await this.store.insert(run, evidence)) throw new Error("Dreaming V2 run could not be saved.");
+    if (!await this.store.insert(run)) throw new Error("Dreaming V2 run could not be saved.");
     return run;
   }
 

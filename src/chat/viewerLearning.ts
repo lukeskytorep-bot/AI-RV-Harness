@@ -66,7 +66,7 @@ export async function loadExistingConversationViewerLearningSnapshot(input: {
   now?: () => string;
 }): Promise<ConversationViewerLearningSnapshot | null> {
   const [fieldGuide, viewerNotes] = await Promise.all([
-    input.repository.getExistingFieldGuideBundle(input.identity.identity.id, input.language),
+    input.repository.getExistingFieldGuideBundle(input.identity.identity.id),
     input.repository.getExistingViewerNoteBundle(input.identity.identity.id),
   ]);
   const activeFieldGuide = fieldGuide?.activeVersion;

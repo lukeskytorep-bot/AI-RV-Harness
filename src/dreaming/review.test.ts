@@ -49,14 +49,14 @@ async function fixture({ mode = "concepts", batches = [["s1"]], provider = "open
   const guide = { versionId: null, content: "exact field guide", sha256: await sha256Text("exact field guide"), capacityTokens: 2048 } as const;
   const notes = { versionId: null, content: "exact notes", sha256: await sha256Text("exact notes"), capacityTokens: 1024 } as const;
   const snapshot: DreamingSnapshot = {
-    version: 1, language: "en", modelRoute: model.route, fieldGuideLanguage: "en", fieldGuideVersionId: null, viewerNotesVersionId: null,
+    version: 1, language: "en", modelRoute: model.route, fieldGuideVersionId: null, viewerNotesVersionId: null,
     sources: await Promise.all(batches.flat().map(async sessionId => ({ sessionId, eventId: `${sessionId}-event`, text: `review of ${sessionId}`,
       sha256: await sha256Text(`review of ${sessionId}`) }))),
     preparation: {
       version: 1, route: { provider: config.provider, providerConfigId: config.id, modelId: model.modelId, credentialId: config.credentialId,
         credentialFingerprint: "fingerprint", normalizedBaseUrl: null, capabilities: structuredClone(capabilities), streamingMode: streamingTransportMode(config, model.modelId),
         customOutputTokenField: null },
-      memory: { fieldGuide: guide, viewerNotes: notes, guideBases: { pl: null, en: null } },
+      memory: { fieldGuide: guide, viewerNotes: notes },
       lexicon: { ...fieldPerceptionLexicon("en"), mode },
       resources: { reviewProtocol: 1, lexiconIndexVersion: 1, timeoutMs: 120_000, fullSessionRead: false,
         maxReviewTurns: 4, maxDispatches: 12, maxReviewResultTokens: 2048, slotsPerOperation: 2, sourceBatches: batches,

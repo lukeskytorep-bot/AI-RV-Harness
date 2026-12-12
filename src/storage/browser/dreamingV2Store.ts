@@ -3,7 +3,6 @@ import { ownV2MemoryHistory, type DreamingV2MemoryResult, type DreamingV2MemoryW
 import { matchesDreamingEvidenceHistory } from "../../dreaming/v2EvidenceHistory";
 import { sha256Text } from "../../application/sha256";
 import { canonicalDreamingJson, hypothesisScope, isDreamingHash, type DreamingV2Run, type HypothesisScope } from "../../dreaming/v2StorageContract";
-import type { DreamingGuideEvidence } from "../../dreaming/preparationContract";
 import { replayHypothesisHistory, type DreamingV2SettlementRow, type DreamingV2Store } from "../dreamingV2";
 import { BrowserAiCenterRepository } from "./aiCenterRepository";
 import { BrowserFieldGuideRepository } from "./fieldGuideRepository";
@@ -82,8 +81,8 @@ export class BrowserDreamingV2Store implements DreamingV2Store {
     return rows;
   }
 
-  insert(run: DreamingV2Run, evidence?: DreamingGuideEvidence) {
-    return this.runs.insert(run, evidence, async () => {
+  insert(run: DreamingV2Run) {
+    return this.runs.insert(run, async () => {
       const rows = await this.history(hypothesisScope(run));
       const { catalog } = await replayHypothesisHistory(rows);
       return matchesDreamingEvidenceHistory(run.snapshot.hypothesisEvidence, rows)
@@ -114,23 +113,17 @@ export class BrowserDreamingV2Store implements DreamingV2Store {
   private async memoryMatches(run: DreamingV2Run, storage: Storage, afterGuide = false) {
     const scope = hypothesisScope(run);
     const guideRepository = new BrowserFieldGuideRepository({ storage });
-    const [pl, en, notes] = await Promise.all([
-      guideRepository.getExistingFieldGuideBundle(scope.viewerId, "pl"),
-      guideRepository.getExistingFieldGuideBundle(scope.viewerId, "en"),
+    const [guide, notes] = await Promise.all([
+      guideRepository.getExistingFieldGuideBundle(scope.viewerId),
       new BrowserAiCenterRepository({ storage }).getExistingViewerNoteBundle(scope.viewerId),
     ]);
-    const guide = run.snapshot.fieldGuideLanguage === "pl" ? pl : en;
     const { memory } = run.snapshot.preparation;
     const result = afterGuide ? run.memoryV2?.field_guide : undefined;
     const guideId = result ? result.versionId : memory.fieldGuide.versionId;
     const guideHash = result?.documentSha256 ?? memory.fieldGuide.sha256;
-    const languages = [["pl", pl], ["en", en]] as const;
-    return languages.every(([language, bundle]) => language === run.snapshot.fieldGuideLanguage
-      ? (bundle?.settings.activeVersionId ?? null) === guideId
-        && (bundle?.activeVersion?.contentSha256 ?? guideHash) === guideHash
-        && (!guideId || !!bundle?.activeVersion)
-      : (bundle?.settings.activeVersionId ?? null) === memory.guideBases[language]
-        && (!memory.guideHashes || (bundle?.activeVersion?.contentSha256 ?? null) === memory.guideHashes[language]))
+    return (guide?.settings.activeVersionId ?? null) === guideId
+      && (guide?.activeVersion?.id ?? null) === guideId
+      && (!guide?.activeVersion || guide.activeVersion.contentSha256 === guideHash)
       && (guide?.settings.capacityTokens ?? 2048) === memory.fieldGuide.capacityTokens
       && (notes?.settings.capacityTokens ?? 1024) === memory.viewerNotes.capacityTokens
       && (notes?.settings.activeVersionId ?? null) === memory.viewerNotes.versionId

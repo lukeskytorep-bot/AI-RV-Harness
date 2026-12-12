@@ -1,7 +1,7 @@
 import { sha256Text } from "../../application/sha256";
 import type { ViewerNoteActivationEvent, ViewerNoteReflectionRun, ViewerNoteSettings, ViewerNoteSourceSnapshot, ViewerNoteVersion } from "../../aiCenter/types";
 import type { DreamingRun, DreamingScope } from "../../dreaming/run";
-import { dreamingGuideLanguage, type DreamingMemoryBases, type DreamingMemoryStage, type DreamingMemoryStore, type DreamingSettlementPlan, type DreamingSettlementResult } from "../dreamingSettlement";
+import { type DreamingMemoryBases, type DreamingMemoryStage, type DreamingMemoryStore, type DreamingSettlementPlan, type DreamingSettlementResult } from "../dreamingSettlement";
 import { createId, nowIso } from "../repository";
 import { BrowserAiCenterRepository } from "./aiCenterRepository";
 import { BrowserFieldGuideRepository } from "./fieldGuideRepository";
@@ -33,7 +33,7 @@ export class BrowserDreamingMemoryStore implements DreamingMemoryStore {
   }
 
   private async readBases(run: DreamingRun, storage: Storage) {
-    const guide = await new BrowserFieldGuideRepository({ storage }).getExistingFieldGuideBundle(run.scope.viewerId, dreamingGuideLanguage(run));
+    const guide = await new BrowserFieldGuideRepository({ storage }).getExistingFieldGuideBundle(run.scope.viewerId);
     const notes = await new BrowserAiCenterRepository({ storage }).getExistingViewerNoteBundle(run.scope.viewerId);
     return {
       activeGuide: guide?.activeVersion, activeNotes: notes?.activeVersion,
@@ -82,14 +82,14 @@ export class BrowserDreamingMemoryStore implements DreamingMemoryStore {
 
 }
 
-export async function activateBrowserDreamingDocument(storage: Storage, run: Pick<DreamingRun, "scope" | "id" | "snapshotSha256"> & { snapshot: Pick<DreamingRun["snapshot"], "language" | "fieldGuideLanguage" | "modelRoute"> }, plan: Pick<DreamingSettlementPlan, "stage" | "contractSha256" | "responseSha256" | "expectedGuideId" | "expectedNotesId" | "estimatedTokens" | "changeSummary" | "slot" | "capacity">, content: string, contentSha256: string): Promise<string> {
+export async function activateBrowserDreamingDocument(storage: Storage, run: Pick<DreamingRun, "scope" | "id" | "snapshotSha256"> & { snapshot: Pick<DreamingRun["snapshot"], "language" | "modelRoute"> }, plan: Pick<DreamingSettlementPlan, "stage" | "contractSha256" | "responseSha256" | "expectedGuideId" | "expectedNotesId" | "estimatedTokens" | "changeSummary" | "slot" | "capacity">, content: string, contentSha256: string): Promise<string> {
   const dreamingSource = {
     dreamingRunId: run.id, dreamingSnapshotSha256: run.snapshotSha256,
     dreamingRequestSha256: plan.contractSha256, dreamingResponseSha256: plan.responseSha256 ?? undefined,
   };
   if (plan.stage === "field_guide") {
     const version = await new BrowserFieldGuideRepository({ storage }).createFieldGuideVersion({
-      aiIdentityId: run.scope.viewerId, language: run.snapshot.fieldGuideLanguage ?? run.snapshot.language, content, contentSha256,
+      aiIdentityId: run.scope.viewerId, language: run.snapshot.language, content, contentSha256,
       estimatedTokens: plan.estimatedTokens, previousVersionId: plan.expectedGuideId ?? undefined,
       activationSource: "dreaming",
       sourceSnapshot: { schemaVersion: 1, sourceKind: "dreaming", profileId: run.scope.profileId, ...dreamingSource, capturedAt: nowIso(), changeSummary: plan.changeSummary },

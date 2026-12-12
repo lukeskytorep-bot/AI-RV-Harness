@@ -69,9 +69,7 @@ function integrationHarness(options: { language?: "pl" | "en"; documentLanguage?
   const language = options.language ?? "en";
   const documentLanguage = options.documentLanguage ?? language;
   const sessionFrozen: FieldGuideSessionSnapshot = {
-    ...frozen, language: documentLanguage, lexiconId: `ai-field-perception-lexicon.${documentLanguage}`,
-    ...(documentLanguage !== language && !options.unbound
-      ? { sharedGuideBinding: { version: 1, sessionLanguage: language, documentLanguage } as const } : {}),
+    ...frozen, language: options.unbound ? documentLanguage : language, lexiconId: `ai-field-perception-lexicon.${language}`,
     ...(options.cleanStart ? {
       content: "", contentSha256: createHash("sha256").update("").digest("hex"), estimatedTokens: 0,
       sourceKind: "clean-start", baseVocabularyEnabled: false,
@@ -86,8 +84,8 @@ function integrationHarness(options: { language?: "pl" | "en"; documentLanguage?
   };
   let activeVersion = baseVersion;
   const bundle = (): FieldGuideBundle => ({
-    identityId: identity.id, language: documentLanguage,
-    settings: { aiIdentityId: identity.id, language: documentLanguage, capacityTokens: 2048, activeVersionId: activeVersion.id, updatedAt: "now" },
+    identityId: identity.id,
+    settings: { aiIdentityId: identity.id, capacityTokens: 2048, activeVersionId: activeVersion.id, updatedAt: "now" },
     activeVersion, versions: [activeVersion, ...created.filter((v) => v.id !== activeVersion.id)], activationEvents: [],
   });
   const snapshot = {
@@ -201,28 +199,28 @@ describe("Field Guide Update", () => {
     const args = { budgetPolicy: "training_reveal" as const, repository: h.repository, trainingRun: h.run,
       sessionId: "session-1", postRevealReview: "Review", providerConfig: provider, model, chat };
     const result = await runFieldGuideUpdate(args);
-    expect(result?.audit).toMatchObject({ status: decision, language: documentLanguage, lexiconId: `ai-field-perception-lexicon.${language}` });
+    expect(result?.audit).toMatchObject({ status: decision, language, lexiconId: `ai-field-perception-lexicon.${language}` });
     expect(chat.mock.calls.map(([request]) => request.settings.effective.maxOutputTokens))
       .toEqual(decision === "UPDATE" ? [2048 + 32768, 2048 + 49152] : [2048 + 32768]);
     for (const [request] of chat.mock.calls) {
-      expect(request.messages.find(message => message.role === "user")?.content).toContain(instruction);
+      expect(request.messages.find(message => message.role === "user")?.content).not.toContain(instruction);
     }
-    expect(h.repository.listFieldGuideVersions).toHaveBeenCalledWith(identity.id, documentLanguage);
+    expect(h.repository.listFieldGuideVersions).toHaveBeenCalledWith(identity.id);
     expect(h.created).toHaveLength(decision === "UPDATE" ? 1 : 0);
     if (decision === "UPDATE") {
-      expect(h.created[0]).toMatchObject({ language: documentLanguage, content: finalGuide, previousVersionId: "fg-v1" });
+      expect(h.created[0]).toMatchObject({ language, content: finalGuide, previousVersionId: "fg-v1" });
     }
     const calls = chat.mock.calls.length;
     expect((await runFieldGuideUpdate({ ...args, trainingRun: h.run }))?.audit.packetSha256).toBe(result?.audit.packetSha256);
     expect(chat).toHaveBeenCalledTimes(calls);
   });
 
-  it("rejects a historical language mismatch without a frozen shared guide binding", async () => {
+  it("rejects a corrupt session language", async () => {
     const h = integrationHarness({ language: "en", documentLanguage: "pl", unbound: true });
     const chat = vi.fn();
     await expect(runFieldGuideUpdate({ budgetPolicy: "training_reveal", repository: h.repository,
       trainingRun: h.run, sessionId: "session-1", postRevealReview: "Review", providerConfig: provider, model, chat }))
-      .rejects.toThrow("frozen shared guide binding");
+      .rejects.toThrow("session language");
     expect(chat).not.toHaveBeenCalled();
     expect(h.created).toHaveLength(0);
   });

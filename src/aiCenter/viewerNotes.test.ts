@@ -197,7 +197,7 @@ describe("Viewer Notes", () => {
     const effectivePromptSha = await sha256Text(effectivePrompt);
     const guideLanguage = scenario === "shared-guide" ? "pl" as const : "en" as const;
     const frozenGuide = { aiIdentityId: "identity", language: guideLanguage,
-      ...(scenario === "shared-guide" ? { sharedGuideBinding: { version: 1, sessionLanguage: "en", documentLanguage: "pl" } as const } : {}), versionId: "fg-before", versionNumber: 4, content: "guide before", contentSha256: await sha256Text("guide before"), estimatedTokens: 3, estimatorVersion: "conservative-char-v1" as const, capacityTokens: 2048 as const, modelRoute: model.route, capturedAt: "now", sourceKind: "factory-baseline" as const };
+      versionId: "fg-before", versionNumber: 4, content: "guide before", contentSha256: await sha256Text("guide before"), estimatedTokens: 3, estimatorVersion: "conservative-char-v1" as const, capacityTokens: 2048 as const, modelRoute: model.route, capturedAt: "now", sourceKind: "factory-baseline" as const };
     const snapshot = {
       schemaVersion: 3, sessionId: "session_1", sessionCode: "RV-1", profileId: "profile", workspaceId: "workspace", providerConfigId: providerConfig.id, credentialId: "credential", provider: "openrouter", modelId: model.modelId, modelRoute: model.route,
       capabilitySnapshot: {}, capabilityCapturedAt: "now", generationSettings: { requested: {}, effective: {}, omitted: [] }, sessionLanguage: "en",
@@ -314,7 +314,7 @@ describe("Viewer Notes", () => {
     expect(userPrompt).toContain(effectivePrompt);
     expect(userPrompt).toContain("guide after this exact training");
     expect(userPrompt).toContain("Version ID: fg-after");
-    expect(repository.listFieldGuideVersions).toHaveBeenCalledWith("identity", guideLanguage);
+    expect(repository.listFieldGuideVersions).toHaveBeenCalledWith("identity");
     if (scenario === "training-capacity" || scenario === "training-capacity-json") {
       const retryPrompt = chat.mock.calls[1]?.[0].messages.find((message: { role: string; content: string }) => message.role === "user")?.content ?? "";
       expect(retryPrompt).toContain("Aim for no more than 921 estimated tokens for the complete new Viewer Notes text");

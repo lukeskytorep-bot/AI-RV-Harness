@@ -7,7 +7,6 @@ import { useEffect, useRef, useState } from "react";
 import { Activity, AlertTriangle, BookOpen, BrainCircuit, CheckCircle2, Download, History, NotebookPen, Play, ScanLine, ShieldCheck, SlidersHorizontal, Sparkles, Square } from "lucide-react";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import "./DreamingPanel.css";
-import { sameDreamingGuidePair } from "../../dreaming/commonGuide";
 import type { AiIdentity } from "../../aiCenter/types";
 import { prepareDreaming, startPreparedDreaming, type DreamingPreparationInput } from "../../dreaming/prepare";
 import { dreamingReviewProgress, type DreamingReviewProgress } from "../../dreaming/review";
@@ -309,26 +308,25 @@ function DreamingPanelSession({ repository, profile, viewers, initialViewerId, s
     }
   }
 
-  async function prepare(start: boolean, chosenGuide?: "pl" | "en") {
+  async function prepare(start: boolean) {
     if (!selectedViewer || busy || reviewAbort.current || (variant === 2 && v2Error)) return;
     setBusy(true);
     setError("");
     setSaved("");
     const input: DreamingPreparationInput = {
       repository, profile, viewerId: selectedViewer.id, language, requestedSessions: count,
-      lexiconMode: mode, chosenGuide, timeoutMs,
+      lexiconMode: mode, timeoutMs,
     };
     try {
       if (start && previewState) {
-        const startInput = { ...input, chosenGuide: previewState.data.choice.language };
         if (previewState.variant === 2) {
-          const run = await startPreparedDreamingV2(startInput, previewState.data);
+          const run = await startPreparedDreamingV2(input, previewState.data);
           setPreview(undefined);
           setSaved(run.id);
           await runV2(run);
           return;
         }
-        const run = await startPreparedDreaming(startInput, previewState.data);
+        const run = await startPreparedDreaming(input, previewState.data);
         setSaved(run.id);
         setPreview(undefined);
         if (run.snapshot?.preparation?.resources?.reviewProtocol === 1) {
@@ -342,8 +340,7 @@ function DreamingPanelSession({ repository, profile, viewers, initialViewerId, s
           return { variant, data: { ...data, preparation: data.snapshot.preparation } };
         }
         const next = await dryRun(input);
-        setPreview(chosenGuide && (!preview?.choice.needsChoice || !sameDreamingGuidePair(preview.guides, next.data.guides))
-          ? await dryRun({ ...input, chosenGuide: undefined }) : next);
+        setPreview(next);
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -355,8 +352,6 @@ function DreamingPanelSession({ repository, profile, viewers, initialViewerId, s
     transport: pl ? "Żądanie przekracza limit transportu." : "The request exceeds the transport limit.",
     hypothesis_capacity: pl ? "Katalog hipotez przekracza limit kontekstu." : "The hypothesis catalogue exceeds the context limit.",
     sources: pl ? "Brak zgodnych ukończonych sesji." : "No matching completed sessions.",
-    guide_choice: pl ? "Wybierz wspólny Field Guide." : "Choose the shared Field Guide.",
-    legacy_guide: pl ? "Powiąż zachowany prompt w zakładce Nauka Viewera." : "Link the preserved prompt in Viewer Learning.",
     capacity: pl ? "Nie udało się potwierdzić wymaganej pojemności kontekstu lub wyjścia dla tej trasy." : "The required context or output capacity could not be verified for this route.",
     snapshot_size: pl ? "Pakiet przekracza limit zapisu. Zmniejsz liczbę sesji." : "The packet exceeds the storage limit. Select fewer sessions.",
   };
@@ -478,7 +473,7 @@ function DreamingPanelSession({ repository, profile, viewers, initialViewerId, s
         <p>{pl ? "Standard V1 przegląda zapisane doświadczenia i może uaktualnić pamięć Viewera. Refleksja V2 dodaje ocenę hipotez oraz decyzję, które z nich warto zapisać w pamięci. Przebiegi obu wariantów są dostępne w historii."
           : "Standard V1 reviews saved experiences and can update Viewer memory. Reflection V2 also evaluates hypotheses and decides which to consolidate into memory. History shows runs from both variants."}</p>
         <p>{pl ? "Źródła: do 10, 20 lub 30 zakończonych sesji RV i klasycznego Training w wybranym języku. Wykorzystywane są wyłącznie wypowiedzi Viewera po Revealu. Słownik jest dostępny w całości lub poprzez odczyt wybranych pojęć." : "Sources: up to 10, 20 or 30 completed RV and classic Training sessions in the chosen language. Only the Viewer's post-Reveal responses are used. The lexicon is available in full or through selected concept reads."}</p>
-        <p>{pl ? "Próba na sucho nie generuje odpowiedzi AI. Sprawdza źródła, pamięć i pojemność trasy. Gdy przewodniki PL i EN się różnią, wybierz wspólną wersję. Start zamraża przygotowanie. STOP wstrzymuje pracę; Wznów korzysta z zapisanego stanu. Anulowanie zachowuje dotychczasowe zapisy." : "Dry run does not generate an AI response. It checks sources, memory and route capacity. If PL and EN guides differ, select the shared version. Start freezes the preparation. STOP pauses work; Resume uses saved state. Cancellation retains existing records."}</p>
+        <p>{pl ? "Próba na sucho nie generuje odpowiedzi AI. Sprawdza źródła, pamięć i pojemność trasy. Start zamraża przygotowanie. STOP wstrzymuje pracę; Wznów korzysta z zapisanego stanu. Anulowanie zachowuje dotychczasowe zapisy." : "Dry run does not generate an AI response. It checks sources, memory and route capacity. Start freezes the preparation. STOP pauses work; Resume uses saved state. Cancellation retains existing records."}</p>
       </details>
     </header>
 
@@ -524,7 +519,7 @@ function DreamingPanelSession({ repository, profile, viewers, initialViewerId, s
           </div>
           {sourceStatuses.some(Boolean) && <div className="dreaming-source-counts"><span>{pl ? "Źródła:" : "Sources:"}</span>{(["new", "repeated", "changed"] as const).map(status => <span key={status} className={`dreaming-source-${status}`}><strong>{sourceStatuses.filter(value => value === status).length}</strong> {({ new: pl ? "nowe" : "new", repeated: pl ? "powtórzone" : "repeated", changed: pl ? "zmienione" : "changed" })[status]}</span>)}</div>}
           <div className="dreaming-memory-cards">
-            <div className="dreaming-document"><BookOpen size={20} aria-hidden="true" /><div><strong>Field Guide · {preview.choice.language.toUpperCase()}</strong><small>{number(preview.preparation.memory.fieldGuide.capacityTokens)} {pl ? "tokenów pojemności" : "token capacity"}</small></div></div>
+            <div className="dreaming-document"><BookOpen size={20} aria-hidden="true" /><div><strong>Field Guide</strong><small>{number(preview.preparation.memory.fieldGuide.capacityTokens)} {pl ? "tokenów pojemności" : "token capacity"}</small></div></div>
             <div className="dreaming-document"><NotebookPen size={20} aria-hidden="true" /><div><strong>Viewer Notes</strong><small>{number(preview.preparation.memory.viewerNotes.capacityTokens)} {pl ? "tokenów pojemności" : "token capacity"}</small></div></div>
           </div>
           {preview.blockers.length > 0 && <ul className="dreaming-blockers" role="status">{preview.blockers.map(blocker => <li key={blocker}><AlertTriangle size={15} aria-hidden="true" />{blockers[blocker]}</li>)}</ul>}
@@ -541,12 +536,6 @@ function DreamingPanelSession({ repository, profile, viewers, initialViewerId, s
             {pl ? "Provider podał pojemność kontekstu. Limit odpowiedzi pozostaje nieznany i provider może odrzucić żądanie."
               : "The provider reported its context window. The output limit is unknown and the provider may reject the request."}
           </p>}
-          {preview.choice.needsChoice && <div className="dreaming-guide-comparison" aria-label={pl ? "Porównanie przewodników PL i EN" : "Compare PL and EN guides"}>
-            {(["pl", "en"] as const).map(item => <section key={item} className="dreaming-guide-choice">
-              <h4>Field Guide {item.toUpperCase()}</h4><div className="dreaming-guide-content">{preview.guides[item]?.content}</div>
-              <button className="secondary-button" disabled={busy || running} onClick={() => void prepare(false, item)}>{pl ? "Użyj przewodnika" : "Use guide"} {item.toUpperCase()}</button>
-            </section>)}
-          </div>}
           <details className="dreaming-disclosure"><summary>{pl ? "Wybrane sesje" : "Selected sessions"} ({preview.selection.selected.length}/{count})</summary>
             <ol className="dreaming-evidence-list">{preview.selection.selected.map(id => <li key={id}><code>{id}</code>
               {preview.snapshot.sources?.filter(source => source.sessionId === id).map(source => {

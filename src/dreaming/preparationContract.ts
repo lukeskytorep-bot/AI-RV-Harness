@@ -25,7 +25,6 @@ export interface DreamingPathBudget {
   routing?: OpenRouterProviderRouting;
 }
 
-export type DreamingGuideEvidence = Record<"pl" | "en", { id: string; content: string } | null>;
 
 export type DreamingSourceHistory = "new" | "repeated" | "changed";
 
@@ -45,8 +44,6 @@ export interface DreamingPreparation {
   memory: {
     fieldGuide: DreamingDocumentInput<FieldGuideCapacity>;
     viewerNotes: DreamingDocumentInput<ViewerNoteCapacity>;
-    guideBases: Record<"pl" | "en", string | null>;
-    guideHashes?: Record<"pl" | "en", string | null>;
   };
   lexicon: { mode: "full" | "concepts"; id: string; version: string; sha256: string; content: string };
   resources: {

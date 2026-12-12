@@ -1,6 +1,5 @@
 import { DREAMING_V2_UPDATE_SQL } from "../databaseWriteOperations";
 import { canonicalDreamingJson, readCanonicalDreamingJson, type DreamingV2Run } from "../../dreaming/v2StorageContract";
-import type { DreamingGuideEvidence } from "../../dreaming/preparationContract";
 import type { DreamingRun, DreamingScope } from "../../dreaming/run";
 import type { DreamingRunStore } from "../contracts/dreamingRepository";
 import type { DatabaseWriteResult } from "../databaseNative";
@@ -28,14 +27,6 @@ function progressJson(run: DreamingRun | DreamingV2Run): string {
 
 export class SqliteDreamingRunStore implements DreamingRunStore {
   constructor(private readonly io: Dependencies) {}
-
-  async commonGuideLanguage(scope: DreamingScope): Promise<"pl" | "en" | null> {
-    const [row] = await this.io.select<{ language: "pl" | "en" }[]>(
-      "SELECT g.language FROM dreaming_common_guides g JOIN ai_identities a ON a.id = g.viewer_id WHERE g.viewer_id = $1 AND a.profile_id = $2",
-      [scope.viewerId, scope.profileId],
-    );
-    return row?.language ?? null;
-  }
 
   async listIds(scope: DreamingScope): Promise<string[]> {
     const rows = await this.io.select<{ id: string }[]>(
@@ -72,10 +63,10 @@ export class SqliteDreamingRunStore implements DreamingRunStore {
     };
   }
 
-  async insert(run: DreamingRun | DreamingV2Run, evidence?: DreamingGuideEvidence): Promise<boolean> {
+  async insert(run: DreamingRun | DreamingV2Run): Promise<boolean> {
     const result = await this.io.write(
-      "INSERT INTO dreaming_runs (id, profile_id, viewer_id, revision, snapshot_json, snapshot_sha256, created_at, progress_json) SELECT $1,$2,$3,0,$4,$5,$6,$7 WHERE json_type($4, '$.preparation.memory.guideHashes') IS NULL OR (json_type($8) = 'object' AND NOT EXISTS (SELECT 1 FROM json_each($4, '$.preparation.memory.guideHashes') proof LEFT JOIN field_guide_settings settings ON settings.ai_identity_id = $3 AND settings.language = proof.key LEFT JOIN field_guide_versions version ON version.id = settings.active_version_id WHERE settings.active_version_id IS NOT json_extract($8, '$.' || proof.key || '.id') OR version.content_sha256 IS NOT proof.value OR version.content IS NOT json_extract($8, '$.' || proof.key || '.content'))) ON CONFLICT(id) DO NOTHING",
-      [run.id, run.scope.profileId, run.scope.viewerId, run.snapshot.version === 2 ? canonicalDreamingJson(run.snapshot) : JSON.stringify(run.snapshot), run.snapshotSha256, run.createdAt, progressJson(run), JSON.stringify(evidence ?? null)],
+      "INSERT INTO dreaming_runs (id, profile_id, viewer_id, revision, snapshot_json, snapshot_sha256, created_at, progress_json) VALUES ($1,$2,$3,0,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING",
+      [run.id, run.scope.profileId, run.scope.viewerId, run.snapshot.version === 2 ? canonicalDreamingJson(run.snapshot) : JSON.stringify(run.snapshot), run.snapshotSha256, run.createdAt, progressJson(run)],
     );
     return result.rowsAffected === 1;
   }

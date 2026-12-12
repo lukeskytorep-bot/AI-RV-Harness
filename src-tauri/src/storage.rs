@@ -1386,12 +1386,12 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
     }
     if migration_version >= 44 {
         let objects = sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name = 'dreaming_common_guides') OR (type = 'trigger' AND name IN ('dreaming_preparation_check_memory','dreaming_preparation_bind_guide'))",
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'dreaming_preparation_check_memory'",
         )
         .fetch_one(&mut connection)
         .await
         .map_err(|error| format!("backup database migration 044 schema check failed: {error}"))?;
-        if objects != 3 {
+        if objects != 1 {
             return Err("backup database is missing Dreaming preparation objects".to_string());
         }
     }

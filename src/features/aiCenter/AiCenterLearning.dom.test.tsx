@@ -34,9 +34,9 @@ it.each([
     modelRoute: "provider/model", provider: "custom_openai", credentialDisplay: "API", credentialFingerprint: "fingerprint",
   };
   const listAiIdentities = vi.fn(async () => [viewer, { ...viewer, id: "monitor-route", role: "monitor" }]);
-  const getFieldGuideBundle = vi.fn(async (_id: string, documentLanguage: "pl" | "en") => ({
+  const getFieldGuideBundle = vi.fn(async (_id: string) => ({
     identityId: viewer.id, settings: { capacityTokens: 2048 }, versions: [],
-    activeVersion: { content: `Saved guide ${documentLanguage}`, contentSha256: "hash", versionNumber: 1, createdAt: "2026-10-15",
+    activeVersion: { content: "Saved guide", contentSha256: "hash", versionNumber: 1, createdAt: "2026-10-15",
       sourceSnapshot: { sourceKind: "factory-baseline" } },
   }));
   const getViewerNoteBundle = vi.fn(async () => ({
@@ -72,7 +72,7 @@ it.each([
     await act(async () => tab("AI Monitor").click());
     expect(host.textContent).toContain("Monitor content");
     await act(async () => tab(learning).click());
-    expect(host.textContent).toContain(`Saved guide ${language}`);
+    expect(host.textContent).toContain("Saved guide");
     const guideSelectors = host.querySelectorAll<HTMLSelectElement>(".field-guide-current select");
     expect(guideSelectors).toHaveLength(1);
     expect([...guideSelectors[0].options].map(option => option.value)).toEqual(["512", "1024", "2048", "4096", "8192"]);
@@ -83,17 +83,17 @@ it.each([
     const notesSelect = host.querySelector<HTMLSelectElement>(".viewer-notes-current select")!;
     expect([...notesSelect.options].map(option => option.value)).toEqual(["512", "1024", "2048", "4096", "8192"]);
     expect(listAiIdentities).toHaveBeenCalledWith("p");
-    expect(getFieldGuideBundle.mock.calls).toEqual([[viewer.id, "pl"], [viewer.id, "en"]]);
+    expect(getFieldGuideBundle.mock.calls).toEqual([[viewer.id]]);
     expect(getViewerNoteBundle.mock.calls).toEqual([[viewer.id]]);
     // Change the global setting without remounting AI Center. There is no independent language selector.
     const otherLanguage = language === "pl" ? "en" : "pl";
     await renderView("viewer-learning", otherLanguage);
     const guideTab = [...host.querySelectorAll(".module-tabs button")].find(button => button.textContent === (otherLanguage === "pl" ? "Przewodnik Pola" : "Field Guide")) as HTMLButtonElement;
     await act(async () => guideTab.click());
-    expect(host.textContent).toContain(`Saved guide ${otherLanguage}`);
+    expect(host.textContent).toContain("Saved guide");
     const capacity = host.querySelector<HTMLSelectElement>(".field-guide-current select")!;
     await act(async () => { capacity.value = "512"; capacity.dispatchEvent(new Event("change", { bubbles: true })); });
-    expect(setFieldGuideCapacity).toHaveBeenLastCalledWith(viewer.id, otherLanguage, 512);
+    expect(setFieldGuideCapacity).toHaveBeenLastCalledWith(viewer.id, 512);
     await renderView("viewer-learning", language);
 
     await act(async () => tab("Dreaming").click());

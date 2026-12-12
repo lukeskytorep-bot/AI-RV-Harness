@@ -103,7 +103,7 @@ export function buildDreamingMemoryMessages(
   const fieldGuide = stage === "field_guide";
   const pl = run.snapshot.language === "pl";
   const document = fieldGuide ? preparation.memory.fieldGuide : preparation.memory.viewerNotes;
-  const language = fieldGuide ? run.snapshot.fieldGuideLanguage ?? run.snapshot.language : run.snapshot.language;
+  const language = run.snapshot.language;
   const name = fieldGuide ? "Field Guide" : "Viewer Notes";
   const scope = fieldGuide
     ? (pl ? "Utrwal zwięzłe rozróżnienia percepcyjne." : "Retain concise perceptual distinctions.")

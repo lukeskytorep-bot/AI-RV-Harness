@@ -85,7 +85,7 @@ describe("Viewer profile save integration with repository persistence", () => {
     const repo = repository(); const saved = await saveViewerProfile({ repository: repo, values });
     const [identity] = await repo.listAiIdentities(saved.profile.id);
     await prepareFieldGuideForSession({ repository: repo, profile: saved.profile, providerConfig: config, model, language: "en" });
-    const guide = await repo.getExistingFieldGuideBundle(identity.id, "en");
+    const guide = await repo.getExistingFieldGuideBundle(identity.id);
     await repo.beginViewerNoteReflection({ id: "learning", aiIdentityId: identity.id, sourceSessionId: "s", sourceWorkspaceId: saved.created!.rvWorkspace.id,
       sourceSnapshot: { schemaVersion: 1, sessionId: "s", sessionCode: "RV", workspaceId: saved.created!.rvWorkspace.id, profileId: saved.profile.id, protocolId: "rv-lite-core", protocolVersion: "1.0", sessionRunType: "automatic", capturedAt: "now" }, reflectionPacketSha256: "packet", packetJson: "{}" });
     await repo.commitViewerNoteReflection({ runId: "learning", aiIdentityId: identity.id, sourceSessionId: "s", sourceWorkspaceId: saved.created!.rvWorkspace.id, decision: "UPDATE", notes: "Preserve learned sensory procedure", contentSha256: "hash", estimatedTokens: 8, capacityTokens: 1024, protocolId: "rv-lite-core", sessionRunType: "automatic", changeSummary: "learned", reflectionPacketSha256: "packet", modelRouteSnapshot: model.route, generationSettingsSnapshot: { requested: {}, effective: {}, omitted: [] }, rawFinalResponseSha256: "response" });
@@ -95,12 +95,12 @@ describe("Viewer profile save integration with repository persistence", () => {
     await saveViewerProfile({ repository: repo, values: { name: saved.profile.name, targetCodeMode: "without_code" }, existingProfileId: saved.profile.id });
     expect(metadataEnsure).not.toHaveBeenCalled();
     expect(fingerprint).not.toHaveBeenCalled();
-    expect(await repo.getExistingFieldGuideBundle(identity.id, "en")).toEqual(guide);
+    expect(await repo.getExistingFieldGuideBundle(identity.id)).toEqual(guide);
     expect(await repo.getExistingViewerNoteBundle(identity.id)).toEqual(notes);
     metadataEnsure.mockRestore();
     await saveViewerProfile({ repository: repo, values, existingProfileId: saved.profile.id });
     expect((await repo.listAiIdentities(saved.profile.id)).map(i => i.id)).toEqual([identity.id]);
-    expect(await repo.getExistingFieldGuideBundle(identity.id,"en")).toEqual(guide);
+    expect(await repo.getExistingFieldGuideBundle(identity.id)).toEqual(guide);
     const afterNotes = await repo.getExistingViewerNoteBundle(identity.id);
     expect(afterNotes?.identity.id).toBe(identity.id);
     expect(afterNotes?.versions).toEqual(notes?.versions);
@@ -113,7 +113,7 @@ describe("Viewer profile save integration with repository persistence", () => {
     fingerprint.mockResolvedValue("native-two");
     await saveViewerProfile({ repository: repo, values, existingProfileId: saved.profile.id });
     expect(await repo.listAiIdentities(saved.profile.id)).toHaveLength(2);
-    expect(await repo.getExistingFieldGuideBundle(identity.id,"en")).toEqual(guide);
+    expect(await repo.getExistingFieldGuideBundle(identity.id)).toEqual(guide);
   });
   it("metadata edits do not prepare the stored route or touch identity, even when the route is missing", async () => {
     const repo = new BrowserRepository();

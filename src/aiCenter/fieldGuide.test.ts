@@ -5,14 +5,13 @@ vi.mock("../providers/native", () => ({
 }));
 
 import type { ProviderConfig, ProviderModel } from "../providers/types";
-import { factoryViewerEditablePrompt, factoryViewerFieldGuide, lockedViewerBaseVocabulary, lockedViewerIdentity } from "../resources/systemPrompts";
+import { factoryViewerFieldGuide, lockedViewerBaseVocabulary, lockedViewerIdentity } from "../resources/systemPrompts";
 import type { AppRepository } from "../storage/repository";
 import type { Profile } from "../types";
 import type { AiIdentity } from "./types";
 import type { FieldGuideBundle, FieldGuideLegacyBaseline, FieldGuideVersion } from "./fieldGuideTypes";
 import {
   FIELD_GUIDE_DEFAULT_CAPACITY,
-  FieldGuideLinkRequiredError,
   prepareFieldGuideForSession,
   viewerSystemPromptSnapshotFromFieldGuide,
 } from "./fieldGuide";
@@ -44,8 +43,8 @@ function version(content: string, sourceKind: FieldGuideVersion["sourceSnapshot"
 
 function bundle(active?: FieldGuideVersion): FieldGuideBundle {
   return {
-    identityId: identity.id, language: "en",
-    settings: { aiIdentityId: identity.id, language: "en", capacityTokens: FIELD_GUIDE_DEFAULT_CAPACITY, ...(active ? { activeVersionId: active.id } : {}), updatedAt: now },
+    identityId: identity.id,
+    settings: { aiIdentityId: identity.id, capacityTokens: FIELD_GUIDE_DEFAULT_CAPACITY, ...(active ? { activeVersionId: active.id } : {}), updatedAt: now },
     ...(active ? { activeVersion: active } : {}), versions: active ? [active] : [], activationEvents: [],
   };
 }
@@ -90,14 +89,11 @@ describe("Field Guide session foundation", () => {
   it.each([["pl", "en"], ["en", "pl"]] as const)("binds the %s shared guide to a new %s session", async (documentLanguage, sessionLanguage) => {
     const { repo } = repository({ active: { ...version("Shared content"), language: documentLanguage } });
     vi.spyOn(repo, "getFieldGuideBundle");
-    const commonGuideLanguage = vi.fn(async () => documentLanguage);
-    Object.defineProperty(repo, "dreaming", { value: { commonGuideLanguage } });
     const frozen = await prepareFieldGuideForSession({ repository: repo, profile, providerConfig, model, language: sessionLanguage });
-    expect(commonGuideLanguage).toHaveBeenCalledWith({ profileId: profile.id, viewerId: identity.id });
-    expect(repo.getFieldGuideBundle).toHaveBeenCalledWith(identity.id, documentLanguage);
+    expect(repo.getFieldGuideBundle).toHaveBeenCalledOnce();
+    expect(repo.getFieldGuideBundle).toHaveBeenCalledWith(identity.id);
     expect(frozen).toMatchObject({
-      versionId: "version-1", language: documentLanguage,
-      sharedGuideBinding: { version: 1, sessionLanguage, documentLanguage },
+      versionId: "version-1", language: sessionLanguage,
     });
     const snapshot = await viewerSystemPromptSnapshotFromFieldGuide(frozen, sessionLanguage);
     expect(snapshot.content).toContain(lockedViewerIdentity(sessionLanguage));
@@ -117,22 +113,11 @@ describe("Field Guide session foundation", () => {
     expect(snapshot).toMatchObject({ aiIdentityId: identity.id, language: "en", versionId: "version-1", modelRoute: model.route, sourceKind: "factory-baseline" });
   });
 
-  it("converts an exact known legacy factory prompt by removing only the exact Locked Base Vocabulary block", async () => {
-    const baseline: FieldGuideLegacyBaseline = { id: "legacy", profileId: profile.id, originalContent: factoryViewerEditablePrompt("en"), sourceProfileUpdatedAt: now, resolutionStatus: "unresolved", createdAt: now };
-    const { repo, resolveLegacyFieldGuideBaseline } = repository({ baselines: [baseline] });
-    await prepareFieldGuideForSession({ repository: repo, profile, providerConfig, model, language: "en", now: () => now });
-    expect(resolveLegacyFieldGuideBaseline).toHaveBeenCalledOnce();
-    const input = resolveLegacyFieldGuideBaseline.mock.calls[0][0];
-    expect(input.content).toBe(factoryViewerFieldGuide("en"));
-    expect(input.content).not.toContain(lockedViewerBaseVocabulary("en"));
-    expect(input.sourceSnapshot).toMatchObject({ sourceKind: "legacy-profile-baseline", legacyBaselineId: baseline.id });
-  });
-
-  it("preserves a custom legacy prompt unresolved instead of guessing identity or language", async () => {
-    const baseline: FieldGuideLegacyBaseline = { id: "custom", profileId: profile.id, originalContent: "CUSTOM LEGACY PERCEPTUAL MEMORY", sourceProfileUpdatedAt: now, resolutionStatus: "unresolved", createdAt: now };
-    const { repo, createFieldGuideVersion, resolveLegacyFieldGuideBaseline } = repository({ baselines: [baseline] });
-    await expect(prepareFieldGuideForSession({ repository: repo, profile, providerConfig, model, language: "en", now: () => now })).rejects.toBeInstanceOf(FieldGuideLinkRequiredError);
-    expect(createFieldGuideVersion).not.toHaveBeenCalled();
+  it("initializes once without looking up old profile prompts", async () => {
+    const { repo, resolveLegacyFieldGuideBaseline } = repository();
+    const lookup = vi.spyOn(repo, "listFieldGuideLegacyBaselines");
+    await prepareFieldGuideForSession({ repository: repo, profile, providerConfig, model, language: "pl" });
+    expect(lookup).not.toHaveBeenCalled();
     expect(resolveLegacyFieldGuideBaseline).not.toHaveBeenCalled();
   });
 

@@ -34,7 +34,6 @@ export interface FieldGuideUpdatePacket {
     content: string;
     contentSha256: string;
     capturedAt: string;
-    documentLanguage?: InterfaceLanguage;
   };
   sealedBlindEvidence: string;
   targetReveal: string;
@@ -102,19 +101,13 @@ function sourceIdentitySnapshot(identity: AiIdentity) {
 }
 
 export function buildFieldGuideUpdatePrompt(language: InterfaceLanguage, packet: FieldGuideUpdatePacket): string {
-  const documentLanguage = packet.fieldGuide.documentLanguage;
-  const outputLanguageInstruction = documentLanguage && documentLanguage !== language
-    ? language === "pl"
-      ? `\n\nW przypadku UPDATE zapisz całą wartość pola fieldGuide po ${documentLanguage === "en" ? "angielsku" : "polsku"}, zgodnie z językiem zamrożonego Przewodnika Pola.`
-      : `\n\nFor UPDATE, write the entire fieldGuide value in ${documentLanguage === "pl" ? "Polish" : "English"}, the language of the frozen Field Guide.`
-    : "";
   if (language === "pl") return `Zakończyłeś sesję treningową i przygotowałeś już jej ocenę po ujawnieniu celu. Teraz możesz zdecydować, czy doświadczenie z tej sesji uzasadnia zmianę Twojego Przewodnika Pola.
 
 Przewodnik Pola jest Twoją krótką, osobistą pamięcią percepcyjną. Ma pomagać Ci w przyszłych sesjach rozpoznawać i odróżniać elementy pola na podstawie sposobu, w jaki sam je postrzegasz.
 
 Otrzymujesz Przewodnik Pola użyty w zakończonej sesji, zapieczętowany zapis własnych danych blind, ujawniony cel, własną ocenę po Revealu, referencyjny Słownik Percepcyjny Pola oraz maksymalną pojemność Przewodnika.
 
-Sam zdecyduj, czy Przewodnik wymaga zmiany. Możesz wybrać \`NO_CHANGE\`.${outputLanguageInstruction}
+Sam zdecyduj, czy Przewodnik wymaga zmiany. Możesz wybrać \`NO_CHANGE\`.
 
 Jeżeli wybierzesz \`UPDATE\`:
 
@@ -182,7 +175,7 @@ The Field Guide is your concise personal perceptual memory. Its purpose is to he
 
 You receive the Field Guide used in the completed session, the sealed record of your own blind data, the revealed target, your own post-Reveal assessment, the reference AI Field Perception Lexicon, and the maximum Field Guide capacity.
 
-Decide for yourself whether the Field Guide should change. You may choose \`NO_CHANGE\`.${outputLanguageInstruction}
+Decide for yourself whether the Field Guide should change. You may choose \`NO_CHANGE\`.
 
 If you choose \`UPDATE\`:
 
@@ -360,14 +353,7 @@ async function runFieldGuideUpdateOwned(input: {
   await validateTrainingSessionTargetCode(input.trainingRun.executionSnapshot?.targetCodePolicy, snapshot);
   const frozen = snapshot.rvSystemPrompt?.fieldGuide;
   if (!frozen) throw new Error("Training Field Guide Update requires the Field Guide snapshot frozen at session start.");
-  const binding = frozen.sharedGuideBinding;
-  const isCrossLanguage = snapshot.sessionLanguage !== frozen.language;
-  if ((isCrossLanguage || binding !== undefined)
-    && (!binding || binding.version !== 1 || !isCrossLanguage
-      || binding.sessionLanguage !== snapshot.sessionLanguage || binding.documentLanguage !== frozen.language
-      || !["pl", "en"].includes(frozen.language))) {
-    throw new Error("Frozen Field Guide language does not match the Training session language or its frozen shared guide binding.");
-  }
+  if (frozen.language !== snapshot.sessionLanguage) throw new Error("Frozen Field Guide does not match the session language.");
   if (snapshot.providerConfigId !== input.providerConfig.id || snapshot.modelId !== input.model.modelId || snapshot.modelRoute !== input.model.route || frozen.modelRoute !== input.model.route) {
     throw new Error("Field Guide Update requires the exact Viewer route captured in the Training session.");
   }
@@ -392,7 +378,6 @@ async function runFieldGuideUpdateOwned(input: {
     fieldGuide: {
       versionId: frozen.versionId, versionNumber: frozen.versionNumber, content: frozen.content,
       contentSha256: frozen.contentSha256, capturedAt: frozen.capturedAt,
-      ...(isCrossLanguage ? { documentLanguage: frozen.language } : {}),
     },
     sealedBlindEvidence: evidence,
     targetReveal: reveal.text?.trim() || "(image Reveal supplied with allowed artifacts)",
@@ -410,7 +395,7 @@ async function runFieldGuideUpdateOwned(input: {
     await assertAbortOwnership(input.signal);
     if (audit.sourceSessionId !== input.sessionId || audit.packetSha256 !== packetSha256 || audit.aiIdentityId !== frozen.aiIdentityId || audit.language !== frozen.language || audit.baseVersionId !== frozen.versionId || audit.baseContentSha256 !== frozen.contentSha256) throw new Error("Field Guide settlement audit provenance mismatch.");
     const version = audit.status === "UPDATE"
-      ? (await input.repository.listFieldGuideVersions(frozen.aiIdentityId, frozen.language)).find(v => v.id === audit.resultVersionId)
+      ? (await input.repository.listFieldGuideVersions(frozen.aiIdentityId)).find(v => v.id === audit.resultVersionId)
       : { id: frozen.versionId, versionNumber: frozen.versionNumber, contentSha256: frozen.contentSha256 };
     if (!version) throw new Error("Exact Field Guide settlement version unavailable.");
     const settlement = await saveLearningSettlement(input.repository, { kind: "field_guide", sessionId: input.sessionId, packetHash: packetSha256, auditId: audit.id,
@@ -426,7 +411,7 @@ async function runFieldGuideUpdateOwned(input: {
   if (existing && learningAuditHasKnownResult(existing)) return settle(existing);
 
 
-  const alreadyCreated = (await input.repository.listFieldGuideVersions(frozen.aiIdentityId, frozen.language)).find((version) => version.sourceSessionId === input.sessionId && version.sourceSnapshot.fieldGuideUpdatePacketSha256 === packetSha256);
+  const alreadyCreated = (await input.repository.listFieldGuideVersions(frozen.aiIdentityId)).find((version) => version.sourceSessionId === input.sessionId && version.sourceSnapshot.fieldGuideUpdatePacketSha256 === packetSha256);
   if (alreadyCreated) {
     const recovered: FieldGuideUpdateAuditRecord = {
       ...(existing ?? {
@@ -544,7 +529,7 @@ async function runFieldGuideUpdateOwned(input: {
     return settle(audit);
   }
 
-  const currentBundle = await input.repository.getFieldGuideBundle(frozen.aiIdentityId, frozen.language);
+  const currentBundle = await input.repository.getFieldGuideBundle(frozen.aiIdentityId);
   if (!currentBundle?.activeVersion || currentBundle.activeVersion.id !== frozen.versionId || currentBundle.activeVersion.contentSha256 !== frozen.contentSha256) {
     audit = { ...audit, status: "STALE_BASE", providerRequestId: finalResponse.providerRequestId, rawFinalResponseSha256: rawHash, changeSummary: parsed.changeSummary, failureMessage: "The active Field Guide changed after the session snapshot was frozen.", completedAt: new Date().toISOString() };
     await persistAudit(input.repository, input.trainingRun.id, audit);

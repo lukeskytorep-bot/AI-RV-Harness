@@ -40,47 +40,47 @@ export class BrowserFieldGuideRepository implements FieldGuideRepository {
   private now() { return (this.dependencies.now ?? nowIso)(); }
   private nextId(prefix: string) { return (this.dependencies.createId ?? createId)(prefix); }
 
-  private ensureSettings(aiIdentityId: string, language: "pl" | "en", capacityTokens = 2048 as FieldGuideCapacity): FieldGuideSettings {
+  private ensureSettings(aiIdentityId: string, capacityTokens = 2048 as FieldGuideCapacity): FieldGuideSettings {
     const all = this.read<FieldGuideSettings[]>(FIELD_GUIDE_SETTINGS_KEY, []);
-    const existing = all.find((item) => item.aiIdentityId === aiIdentityId && item.language === language);
+    const existing = all.find((item) => item.aiIdentityId === aiIdentityId);
     if (existing) return existing;
-    const created: FieldGuideSettings = { aiIdentityId, language, capacityTokens, updatedAt: this.now() };
+    const created: FieldGuideSettings = { aiIdentityId, capacityTokens, updatedAt: this.now() };
     this.write(FIELD_GUIDE_SETTINGS_KEY, [...all, created]);
     return created;
   }
 
-  async getFieldGuideBundle(aiIdentityId: string, language: "pl" | "en"): Promise<FieldGuideBundle | null> {
+  async getFieldGuideBundle(aiIdentityId: string): Promise<FieldGuideBundle | null> {
     const identity = this.read<AiIdentity[]>(AI_IDENTITIES_KEY, []).find((item) => item.id === aiIdentityId);
     if (!identity || identity.role !== "viewer") return null;
-    const settings = this.ensureSettings(aiIdentityId, language);
+    const settings = this.ensureSettings(aiIdentityId);
     const rawVersions = this.read<FieldGuideVersion[]>(FIELD_GUIDE_VERSIONS_KEY, [])
-      .filter((item) => item.aiIdentityId === aiIdentityId && item.language === language)
+      .filter((item) => item.aiIdentityId === aiIdentityId)
       .sort((a, b) => b.versionNumber - a.versionNumber);
     const versions = rawVersions.map((item) => ({ ...item, activationStatus: item.id === settings.activeVersionId ? "active" as const : "historical" as const }));
-    const activationEvents = await this.listFieldGuideActivationEvents(aiIdentityId, language);
-    return { identityId: aiIdentityId, language, settings, activeVersion: versions.find((item) => item.activationStatus === "active"), versions, activationEvents };
+    const activationEvents = await this.listFieldGuideActivationEvents(aiIdentityId);
+    return { identityId: aiIdentityId, settings, activeVersion: versions.find((item) => item.activationStatus === "active"), versions, activationEvents };
   }
 
-  async getExistingFieldGuideBundle(aiIdentityId: string, language: "pl" | "en"): Promise<FieldGuideBundle | null> {
+  async getExistingFieldGuideBundle(aiIdentityId: string): Promise<FieldGuideBundle | null> {
     const identity = this.read<AiIdentity[]>(AI_IDENTITIES_KEY, []).find((item) => item.id === aiIdentityId);
     if (!identity || identity.role !== "viewer") return null;
-    const settings = this.read<FieldGuideSettings[]>(FIELD_GUIDE_SETTINGS_KEY, []).find((item) => item.aiIdentityId === aiIdentityId && item.language === language);
+    const settings = this.read<FieldGuideSettings[]>(FIELD_GUIDE_SETTINGS_KEY, []).find((item) => item.aiIdentityId === aiIdentityId);
     if (!settings) return null;
     const rawVersions = this.read<FieldGuideVersion[]>(FIELD_GUIDE_VERSIONS_KEY, [])
-      .filter((item) => item.aiIdentityId === aiIdentityId && item.language === language)
+      .filter((item) => item.aiIdentityId === aiIdentityId)
       .sort((a, b) => b.versionNumber - a.versionNumber);
     const versions = rawVersions.map((item) => ({ ...item, activationStatus: item.id === settings.activeVersionId ? "active" as const : "historical" as const }));
-    const activationEvents = await this.listFieldGuideActivationEvents(aiIdentityId, language);
-    return { identityId: aiIdentityId, language, settings, activeVersion: versions.find((item) => item.activationStatus === "active"), versions, activationEvents };
+    const activationEvents = await this.listFieldGuideActivationEvents(aiIdentityId);
+    return { identityId: aiIdentityId, settings, activeVersion: versions.find((item) => item.activationStatus === "active"), versions, activationEvents };
   }
 
-  async listFieldGuideVersions(aiIdentityId: string, language: "pl" | "en") {
-    return (await this.getFieldGuideBundle(aiIdentityId, language))?.versions ?? [];
+  async listFieldGuideVersions(aiIdentityId: string) {
+    return (await this.getFieldGuideBundle(aiIdentityId))?.versions ?? [];
   }
 
-  async listFieldGuideActivationEvents(aiIdentityId: string, language: "pl" | "en") {
+  async listFieldGuideActivationEvents(aiIdentityId: string) {
     return this.read<FieldGuideActivationEvent[]>(FIELD_GUIDE_ACTIVATIONS_KEY, [])
-      .filter((item) => item.aiIdentityId === aiIdentityId && item.language === language)
+      .filter((item) => item.aiIdentityId === aiIdentityId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
@@ -113,19 +113,19 @@ export class BrowserFieldGuideRepository implements FieldGuideRepository {
       if (!baseline || baseline.resolutionStatus !== "unresolved") throw new Error("Legacy Field Guide baseline is missing or already resolved.");
       if (baseline.profileId !== identity.profileId) throw new Error("Legacy Field Guide baseline can only be linked to a Viewer identity from the same Profile.");
     }
-    const settings = this.ensureSettings(input.aiIdentityId, input.language);
+    const settings = this.ensureSettings(input.aiIdentityId);
     if (input.estimatedTokens > settings.capacityTokens) throw new Error("Field Guide content exceeds the configured capacity.");
     const allVersions = this.read<FieldGuideVersion[]>(FIELD_GUIDE_VERSIONS_KEY, []);
     for (const lineageId of [input.previousVersionId, input.restoredFromVersionId].filter((value): value is string => Boolean(value))) {
       const lineage = allVersions.find((item) => item.id === lineageId);
-      if (!lineage || lineage.aiIdentityId !== input.aiIdentityId || lineage.language !== input.language) {
-        throw new Error("Field Guide version lineage cannot cross Viewer identity or language.");
+      if (!lineage || lineage.aiIdentityId !== input.aiIdentityId) {
+        throw new Error("Field Guide version lineage cannot cross Viewer identity.");
       }
     }
     if (input.previousVersionId !== undefined && input.previousVersionId !== settings.activeVersionId) {
       throw new Error("STALE_FIELD_GUIDE_BASE");
     }
-    const currentVersions = allVersions.filter((item) => item.aiIdentityId === input.aiIdentityId && item.language === input.language);
+    const currentVersions = allVersions.filter((item) => item.aiIdentityId === input.aiIdentityId);
     const versionNumber = Math.max(0, ...currentVersions.map((item) => item.versionNumber)) + 1;
     const createdAt = this.now();
     const previousVersionId = input.previousVersionId ?? settings.activeVersionId;
@@ -140,7 +140,7 @@ export class BrowserFieldGuideRepository implements FieldGuideRepository {
       ...(input.restoredFromVersionId ? { restoredFromVersionId: input.restoredFromVersionId } : {}), createdAt,
     };
     this.write(FIELD_GUIDE_VERSIONS_KEY, [version, ...allVersions]);
-    this.write(FIELD_GUIDE_SETTINGS_KEY, this.read<FieldGuideSettings[]>(FIELD_GUIDE_SETTINGS_KEY, []).map((item) => item.aiIdentityId === input.aiIdentityId && item.language === input.language ? { ...item, activeVersionId: version.id, updatedAt: createdAt } : item));
+    this.write(FIELD_GUIDE_SETTINGS_KEY, this.read<FieldGuideSettings[]>(FIELD_GUIDE_SETTINGS_KEY, []).map((item) => item.aiIdentityId === input.aiIdentityId ? { ...item, activeVersionId: version.id, updatedAt: createdAt } : item));
     const event: FieldGuideActivationEvent = { id: this.nextId("field_guide_activation"), aiIdentityId: input.aiIdentityId, language: input.language, ...(settings.activeVersionId ? { fromVersionId: settings.activeVersionId } : {}), toVersionId: version.id, activationSource: input.activationSource, createdAt };
     this.write(FIELD_GUIDE_ACTIVATIONS_KEY, [event, ...this.read<FieldGuideActivationEvent[]>(FIELD_GUIDE_ACTIVATIONS_KEY, [])]);
     if (input.legacyBaselineId) {
@@ -158,22 +158,22 @@ export class BrowserFieldGuideRepository implements FieldGuideRepository {
     return this.createFieldGuideVersion({ ...input, activationSource: "legacy_profile_baseline", legacyBaselineId: input.baselineId });
   }
 
-  async setFieldGuideCapacity(aiIdentityId: string, language: "pl" | "en", capacityTokens: FieldGuideCapacity) {
+  async setFieldGuideCapacity(aiIdentityId: string, capacityTokens: FieldGuideCapacity) {
     if (![512, 1024, 2048, 4096, 8192].includes(capacityTokens)) throw new Error("Unsupported Field Guide capacity.");
-    const bundle = await this.getFieldGuideBundle(aiIdentityId, language);
+    const bundle = await this.getFieldGuideBundle(aiIdentityId);
     if (!bundle) throw new Error("Field Guide identity not found.");
     if (bundle.activeVersion && bundle.activeVersion.estimatedTokens > capacityTokens) throw new Error(`Capacity cannot be reduced below the active Field Guide size (${bundle.activeVersion.estimatedTokens} estimated tokens).`);
     const timestamp = this.now();
-    this.write(FIELD_GUIDE_SETTINGS_KEY, this.read<FieldGuideSettings[]>(FIELD_GUIDE_SETTINGS_KEY, []).map((item) => item.aiIdentityId === aiIdentityId && item.language === language ? { ...item, capacityTokens, updatedAt: timestamp } : item));
+    this.write(FIELD_GUIDE_SETTINGS_KEY, this.read<FieldGuideSettings[]>(FIELD_GUIDE_SETTINGS_KEY, []).map((item) => item.aiIdentityId === aiIdentityId ? { ...item, capacityTokens, updatedAt: timestamp } : item));
   }
 
-  async restoreFieldGuideVersion(aiIdentityId: string, language: "pl" | "en", versionId: string): Promise<FieldGuideVersion> {
-    const bundle = await this.getFieldGuideBundle(aiIdentityId, language);
+  async restoreFieldGuideVersion(aiIdentityId: string, versionId: string): Promise<FieldGuideVersion> {
+    const bundle = await this.getFieldGuideBundle(aiIdentityId);
     const source = bundle?.versions.find((item) => item.id === versionId);
     if (!bundle || !source) throw new Error("Field Guide version not found.");
     if (source.estimatedTokens > bundle.settings.capacityTokens) throw new Error("The selected Field Guide version does not fit the current capacity.");
     return this.createFieldGuideVersion({
-      aiIdentityId, language, content: source.content, contentSha256: source.contentSha256, estimatedTokens: source.estimatedTokens,
+      aiIdentityId, language: source.language, content: source.content, contentSha256: source.contentSha256, estimatedTokens: source.estimatedTokens,
       sourceSnapshot: { schemaVersion: 1, sourceKind: "human-restore", profileId: source.sourceSnapshot.profileId, capturedAt: this.now(), restoredFromVersionId: source.id, ...(source.lexiconId ? { lexiconId: source.lexiconId } : {}), ...(source.lexiconVersion ? { lexiconVersion: source.lexiconVersion } : {}) },
       ...(bundle.settings.activeVersionId ? { previousVersionId: bundle.settings.activeVersionId } : {}), restoredFromVersionId: source.id,
       ...(source.lexiconId ? { lexiconId: source.lexiconId } : {}), ...(source.lexiconVersion ? { lexiconVersion: source.lexiconVersion } : {}), activationSource: "human_restore",

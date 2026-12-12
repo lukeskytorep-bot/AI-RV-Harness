@@ -5,8 +5,6 @@ import {
   buildEffectiveViewerPrompt,
   VIEWER_PROMPT_VERSION,
   factoryViewerFieldGuide,
-  isExactLegacyFactoryViewerEditable,
-  stripKnownLockedBaseVocabulary,
 } from "../resources/systemPrompts";
 import type { AppRepository } from "../storage/repository";
 import type { AiIdentity } from "./types";
@@ -16,7 +14,6 @@ import { ensureViewerIdentityForRoute } from "./viewerIdentityRoute";
 import type {
   FieldGuideBundle,
   FieldGuideCapacity,
-  FieldGuideLegacyBaseline,
   FieldGuideSessionSnapshot,
   FieldGuideVersion,
 } from "./fieldGuideTypes";
@@ -25,13 +22,6 @@ export const FIELD_GUIDE_CAPACITIES = [512, 1024, 2048, 4096, 8192] as const;
 export const FIELD_GUIDE_DEFAULT_CAPACITY: FieldGuideCapacity = 2048;
 export const FIELD_GUIDE_ESTIMATOR_VERSION = "conservative-char-v1" as const;
 
-export class FieldGuideLinkRequiredError extends Error {
-  constructor(public readonly profileId: string, public readonly baselineIds: string[]) {
-    super("A preserved legacy Viewer prompt requires explicit Field Guide identity and language linking in Viewer Learning before this Viewer can start a new session.");
-    this.name = "FieldGuideLinkRequiredError";
-  }
-}
-
 async function ensureViewerIdentity(input: {
   repository: AppRepository;
   profileId: string;
@@ -39,14 +29,6 @@ async function ensureViewerIdentity(input: {
   model: ProviderModel;
 }) {
   return ensureViewerIdentityForRoute(input);
-}
-
-function unresolvedCustomBaselines(baselines: FieldGuideLegacyBaseline[]): FieldGuideLegacyBaseline[] {
-  return baselines.filter((item) => item.resolutionStatus === "unresolved" && !isExactLegacyFactoryViewerEditable(item.originalContent));
-}
-
-function exactFactoryBaselineForLanguage(baselines: FieldGuideLegacyBaseline[], language: InterfaceLanguage): FieldGuideLegacyBaseline | undefined {
-  return baselines.find((item) => item.resolutionStatus === "unresolved" && isExactLegacyFactoryViewerEditable(item.originalContent) === language);
 }
 
 function identitySourceSnapshot(identity: AiIdentity) {
@@ -71,18 +53,6 @@ function initialSourceSnapshot(profile: Profile, identity: AiIdentity, capturedA
   };
 }
 
-function legacySourceSnapshot(profile: Profile, identity: AiIdentity, baseline: FieldGuideLegacyBaseline, capturedAt: string) {
-  return {
-    schemaVersion: 1 as const,
-    sourceKind: "legacy-profile-baseline" as const,
-    profileId: profile.id,
-    capturedAt,
-    identitySnapshot: identitySourceSnapshot(identity),
-    legacyBaselineId: baseline.id,
-    legacyProfileUpdatedAt: baseline.sourceProfileUpdatedAt,
-  };
-}
-
 export async function prepareFieldGuideForSession(input: {
   repository: AppRepository;
   profile: Profile;
@@ -100,75 +70,30 @@ export async function prepareFieldGuideForSession(input: {
       providerConfig: input.providerConfig,
       model: input.model,
     });
-  const language = await input.repository.dreaming?.commonGuideLanguage({ profileId: input.profile.id, viewerId: identity.id })
-    ?? input.language;
-  let bundle = await input.repository.getFieldGuideBundle(identity.id, language);
+  const language = input.language;
+  let bundle = await input.repository.getFieldGuideBundle(identity.id);
   const now = input.now ?? (() => new Date().toISOString());
 
   if (!bundle?.activeVersion) {
-    const baselines = input.profile.cleanStart ? [] : await input.repository.listFieldGuideLegacyBaselines(input.profile.id);
-    const blocking = unresolvedCustomBaselines(baselines);
-    if (blocking.length) throw new FieldGuideLinkRequiredError(input.profile.id, blocking.map((item) => item.id));
-
-    const exactFactory = exactFactoryBaselineForLanguage(baselines, language);
-    if (exactFactory) {
-      const content = stripKnownLockedBaseVocabulary(exactFactory.originalContent, language);
-      await input.repository.resolveLegacyFieldGuideBaseline({
-        baselineId: exactFactory.id,
-        aiIdentityId: identity.id,
-        language,
-        content,
-        contentSha256: await sha256Text(content),
-        estimatedTokens: estimateFieldGuideTokens(content),
-        sourceSnapshot: legacySourceSnapshot(input.profile, identity, exactFactory, now()),
-      });
-    } else {
-      const content = input.profile.cleanStart ? "" : factoryViewerFieldGuide(language);
-      await input.repository.createFieldGuideVersion({
-        aiIdentityId: identity.id,
-        language,
-        content,
-        contentSha256: await sha256Text(content),
-        estimatedTokens: estimateFieldGuideTokens(content),
-        sourceSnapshot: initialSourceSnapshot(input.profile, identity, now()),
-        activationSource: "initial_version",
-      });
-    }
-    bundle = await input.repository.getFieldGuideBundle(identity.id, language);
+    const content = input.profile.cleanStart ? "" : factoryViewerFieldGuide(language);
+    await input.repository.createFieldGuideVersion({
+      aiIdentityId: identity.id,
+      language,
+      content,
+      contentSha256: await sha256Text(content),
+      estimatedTokens: estimateFieldGuideTokens(content),
+      sourceSnapshot: initialSourceSnapshot(input.profile, identity, now()),
+      activationSource: "initial_version",
+    });
+    bundle = await input.repository.getFieldGuideBundle(identity.id);
   }
 
   const active = bundle?.activeVersion;
-  if (!bundle || !active) throw new Error("Field Guide could not be initialized for this Viewer identity and language.");
+  if (!bundle || !active) throw new Error("Field Guide could not be initialized for this Viewer identity.");
   return {
-    ...fieldGuideSessionSnapshot(active, bundle, input.model.route, now()),
-    ...(language !== input.language ? {
-      sharedGuideBinding: { version: 1 as const, sessionLanguage: input.language, documentLanguage: language },
-    } : {}),
+    ...fieldGuideSessionSnapshot(active, bundle, input.model.route, now(), language),
     ...(input.profile.cleanStart ? { baseVocabularyEnabled: false as const } : {}),
   };
-}
-
-export async function resolveLegacyFieldGuideBaselineForViewer(input: {
-  repository: AppRepository;
-  baseline: FieldGuideLegacyBaseline;
-  identityId: string;
-  language: InterfaceLanguage;
-  profile: Profile;
-  now?: () => string;
-}): Promise<FieldGuideVersion> {
-  const now = input.now ?? (() => new Date().toISOString());
-  const content = stripKnownLockedBaseVocabulary(input.baseline.originalContent);
-  const identity = (await input.repository.listAiIdentities(input.profile.id)).find((item) => item.id === input.identityId && item.role === "viewer");
-  if (!identity) throw new Error("Viewer identity is not available for this Profile.");
-  return input.repository.resolveLegacyFieldGuideBaseline({
-    baselineId: input.baseline.id,
-    aiIdentityId: input.identityId,
-    language: input.language,
-    content,
-    contentSha256: await sha256Text(content),
-    estimatedTokens: estimateFieldGuideTokens(content),
-    sourceSnapshot: legacySourceSnapshot(input.profile, identity, input.baseline, now()),
-  });
 }
 
 export function fieldGuideSessionSnapshot(
@@ -176,10 +101,11 @@ export function fieldGuideSessionSnapshot(
   bundle: FieldGuideBundle,
   modelRoute: string,
   capturedAt: string,
+  sessionLanguage: InterfaceLanguage,
 ): FieldGuideSessionSnapshot {
   return {
     aiIdentityId: version.aiIdentityId,
-    language: version.language,
+    language: sessionLanguage,
     versionId: version.id,
     versionNumber: version.versionNumber,
     content: version.content,

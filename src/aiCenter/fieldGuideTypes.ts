@@ -6,7 +6,6 @@ export type FieldGuideLegacyResolutionStatus = "unresolved" | "resolved" | "fact
 
 export interface FieldGuideSettings {
   aiIdentityId: string;
-  language: FieldGuideLanguage;
   capacityTokens: FieldGuideCapacity;
   activeVersionId?: string;
   updatedAt: string;
@@ -78,21 +77,13 @@ export interface FieldGuideActivationEvent {
 
 export interface FieldGuideBundle {
   identityId: string;
-  language: FieldGuideLanguage;
   settings: FieldGuideSettings;
   activeVersion?: FieldGuideVersion;
   versions: FieldGuideVersion[];
   activationEvents: FieldGuideActivationEvent[];
 }
 
-export interface SharedFieldGuideBinding {
-  version: 1;
-  sessionLanguage: FieldGuideLanguage;
-  documentLanguage: FieldGuideLanguage;
-}
-
 export interface FieldGuideSessionSnapshot {
-  sharedGuideBinding?: SharedFieldGuideBinding;
   baseVocabularyEnabled?: false;
   aiIdentityId: string;
   language: FieldGuideLanguage;

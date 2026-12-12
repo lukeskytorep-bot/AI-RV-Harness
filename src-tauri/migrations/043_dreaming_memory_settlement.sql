@@ -19,7 +19,7 @@ FROM field_guide_activation_events_before_043;
 DROP TABLE field_guide_activation_events_before_043;
 
 
-CREATE INDEX idx_field_guide_activation_identity_language ON field_guide_activation_events(ai_identity_id, language, created_at DESC);
+CREATE INDEX idx_field_guide_activation_identity ON field_guide_activation_events(ai_identity_id, created_at DESC);
 
 CREATE TRIGGER field_guide_activation_identity_guard
 BEFORE INSERT ON field_guide_activation_events
@@ -27,18 +27,16 @@ WHEN NOT EXISTS (
   SELECT 1 FROM field_guide_versions v
   WHERE v.id = NEW.to_version_id
     AND v.ai_identity_id = NEW.ai_identity_id
-    AND v.language = NEW.language
 ) OR (
   NEW.from_version_id IS NOT NULL
   AND NOT EXISTS (
     SELECT 1 FROM field_guide_versions v
     WHERE v.id = NEW.from_version_id
       AND v.ai_identity_id = NEW.ai_identity_id
-      AND v.language = NEW.language
   )
 )
 BEGIN
-  SELECT RAISE(ABORT, 'Field Guide activation crosses AI identity or language');
+  SELECT RAISE(ABORT, 'Field Guide activation crosses AI identity');
 END;
 
 CREATE TRIGGER field_guide_activation_events_append_only
@@ -58,7 +56,7 @@ END;
 CREATE TRIGGER field_guide_versions_current_base BEFORE INSERT ON field_guide_versions
 WHEN NEW.previous_version_id IS NOT (
     SELECT active_version_id FROM field_guide_settings
-    WHERE ai_identity_id = NEW.ai_identity_id AND language = NEW.language
+    WHERE ai_identity_id = NEW.ai_identity_id
 )
 BEGIN
     SELECT RAISE(ABORT, 'STALE_FIELD_GUIDE_BASE');
@@ -76,12 +74,11 @@ CREATE TABLE dreaming_memory_settlements (
 
 CREATE VIEW dreaming_memory_bases AS
 SELECT r.id AS run_id, r.profile_id, r.viewer_id, r.revision, r.snapshot_json, r.snapshot_sha256, r.progress_json,
-    COALESCE(json_extract(r.snapshot_json, '$.fieldGuideLanguage'), json_extract(r.snapshot_json, '$.language')) AS guide_language,
+    json_extract(r.snapshot_json, '$.language') AS session_language,
     g.active_version_id AS guide_id, n.active_version_id AS notes_id,
     COALESCE(g.capacity_tokens, 2048) AS guide_capacity, COALESCE(n.capacity_tokens, 1024) AS notes_capacity
 FROM dreaming_runs r
 LEFT JOIN field_guide_settings g ON g.ai_identity_id = r.viewer_id
-  AND g.language = COALESCE(json_extract(r.snapshot_json, '$.fieldGuideLanguage'), json_extract(r.snapshot_json, '$.language'))
 LEFT JOIN ai_note_settings n ON n.ai_identity_id = r.viewer_id;
 
 CREATE TRIGGER dreaming_memory_settlement_guard BEFORE INSERT ON dreaming_memory_settlements
@@ -137,13 +134,13 @@ END;
 CREATE TRIGGER dreaming_field_guide_activate AFTER INSERT ON dreaming_memory_settlements
 WHEN NEW.stage = 'field_guide' AND NEW.status = 'updated'
 BEGIN
-    INSERT INTO field_guide_settings (ai_identity_id, language, updated_at)
-    SELECT viewer_id, guide_language, NEW.created_at FROM dreaming_memory_bases WHERE run_id = NEW.run_id
-    ON CONFLICT (ai_identity_id, language) DO NOTHING;
+    INSERT INTO field_guide_settings (ai_identity_id, updated_at)
+    SELECT viewer_id, NEW.created_at FROM dreaming_memory_bases WHERE run_id = NEW.run_id
+    ON CONFLICT (ai_identity_id) DO NOTHING;
     INSERT INTO field_guide_versions (id, ai_identity_id, language, version_number, content, content_sha256,
         estimated_tokens, estimator_version, capacity_tokens_at_creation, source_snapshot_json, previous_version_id, created_at)
-    SELECT NEW.version_id, b.viewer_id, b.guide_language,
-        (SELECT COALESCE(MAX(v.version_number), 0) + 1 FROM field_guide_versions v WHERE v.ai_identity_id = b.viewer_id AND v.language = b.guide_language),
+    SELECT NEW.version_id, b.viewer_id, b.session_language,
+        (SELECT COALESCE(MAX(v.version_number), 0) + 1 FROM field_guide_versions v WHERE v.ai_identity_id = b.viewer_id),
         json_extract(NEW.plan_json, '$.content'), json_extract(NEW.plan_json, '$.contentSha256'),
         json_extract(NEW.plan_json, '$.estimatedTokens'), 'conservative-char-v1', b.guide_capacity,
         json_object('schemaVersion', 1, 'sourceKind', 'dreaming', 'profileId', b.profile_id, 'dreamingRunId', NEW.run_id,
@@ -153,10 +150,10 @@ BEGIN
         b.guide_id, NEW.created_at
     FROM dreaming_memory_bases b WHERE b.run_id = NEW.run_id;
     INSERT INTO field_guide_activation_events (id, ai_identity_id, language, from_version_id, to_version_id, activation_source, created_at)
-    SELECT NEW.version_id, viewer_id, guide_language, guide_id, NEW.version_id, 'dreaming', NEW.created_at
+    SELECT NEW.version_id, viewer_id, session_language, guide_id, NEW.version_id, 'dreaming', NEW.created_at
     FROM dreaming_memory_bases WHERE run_id = NEW.run_id;
     UPDATE field_guide_settings SET active_version_id = NEW.version_id, updated_at = NEW.created_at
-    WHERE (ai_identity_id, language) = (SELECT viewer_id, guide_language FROM dreaming_memory_bases WHERE run_id = NEW.run_id);
+    WHERE ai_identity_id = (SELECT viewer_id FROM dreaming_memory_bases WHERE run_id = NEW.run_id);
 END;
 
 CREATE TRIGGER dreaming_viewer_notes_activate AFTER INSERT ON dreaming_memory_settlements

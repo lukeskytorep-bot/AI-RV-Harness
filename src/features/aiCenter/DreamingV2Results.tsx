@@ -52,7 +52,7 @@ export function DreamingV2Results({
     let active = true;
     const viewer = saved.scope.viewerId;
     void Promise.allSettled([
-      repository.getExistingFieldGuideBundle(viewer, saved.snapshot.fieldGuideLanguage ?? saved.snapshot.language),
+      repository.getExistingFieldGuideBundle(viewer),
       repository.getExistingViewerNoteBundle(viewer),
     ]).then(([guide, notes]) => {
       if (!active) return;

@@ -70,11 +70,11 @@ export async function captureCurrentResearchFieldGuide(input: {
   capturedAt?: string;
 }): Promise<ResearchFieldGuideSnapshot> {
   const identity = await findExactResearchViewerIdentity(input.repository, input.profileId, input.providerConfig, input.model);
-  const bundle = await input.repository.getExistingFieldGuideBundle(identity.id, input.language);
+  const bundle = await input.repository.getExistingFieldGuideBundle(identity.id);
   if (!bundle?.activeVersion) {
     throw new Error("The selected Viewer identity has no active Field Guide. Open Viewer Learning or run a normal Viewer/Training session first; Research never creates Field Guide versions.");
   }
-  return researchFieldGuideSnapshot(identity, bundle, bundle.activeVersion, input.model.route, input.capturedAt ?? new Date().toISOString());
+  return researchFieldGuideSnapshot(identity, bundle, bundle.activeVersion, input.language, input.model.route, input.capturedAt ?? new Date().toISOString());
 }
 
 export async function listResearchFieldGuideHistory(input: {
@@ -86,14 +86,14 @@ export async function listResearchFieldGuideHistory(input: {
   limit?: number;
 }): Promise<ResearchFieldGuideSnapshot[]> {
   const identity = await findExactResearchViewerIdentity(input.repository, input.profileId, input.providerConfig, input.model);
-  const bundle = await input.repository.getExistingFieldGuideBundle(identity.id, input.language);
+  const bundle = await input.repository.getExistingFieldGuideBundle(identity.id);
   if (!bundle) return [];
   const limit = Math.max(1, Math.min(input.limit ?? RESEARCH_FIELD_GUIDE_HISTORY_LIMIT, RESEARCH_FIELD_GUIDE_HISTORY_LIMIT));
   const capturedAt = new Date().toISOString();
   return bundle.versions
-    .filter((version) => version.aiIdentityId === identity.id && version.language === input.language)
+    .filter((version) => version.aiIdentityId === identity.id)
     .slice(0, limit)
-    .map((version) => researchFieldGuideSnapshot(identity, bundle, version, input.model.route, capturedAt));
+    .map((version) => researchFieldGuideSnapshot(identity, bundle, version, input.language, input.model.route, capturedAt));
 }
 
 export function validateResearchFieldGuideSelection(
@@ -142,12 +142,13 @@ function researchFieldGuideSnapshot(
   identity: AiIdentity,
   bundle: FieldGuideBundle,
   version: FieldGuideVersion,
+  sessionLanguage: InterfaceLanguage,
   modelRoute: string,
   capturedAt: string,
 ): ResearchFieldGuideSnapshot {
   return {
     aiIdentityId: version.aiIdentityId,
-    language: version.language,
+    language: sessionLanguage,
     versionId: version.id,
     versionNumber: version.versionNumber,
     versionCreatedAt: version.createdAt,

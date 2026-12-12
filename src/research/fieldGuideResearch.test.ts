@@ -38,8 +38,8 @@ function version(n: number, language: "pl" | "en" = "en", aiIdentityId = identit
 function bundle(): FieldGuideBundle {
   const versions = Array.from({ length: 8 }, (_, index) => version(8 - index));
   return {
-    identityId: identity.id, language: "en",
-    settings: { aiIdentityId: identity.id, language: "en", capacityTokens: 4096, activeVersionId: "fg-8", updatedAt: "now" },
+    identityId: identity.id,
+    settings: { aiIdentityId: identity.id, capacityTokens: 4096, activeVersionId: "fg-8", updatedAt: "now" },
     activeVersion: versions[0], versions, activationEvents: [],
   };
 }

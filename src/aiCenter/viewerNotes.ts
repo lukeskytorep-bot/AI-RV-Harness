@@ -362,7 +362,7 @@ async function resolveFieldGuideAfterTrainingUpdate(
     if (await sha256Text(frozen.content) !== frozen.contentSha256) throw new Error("Frozen Field Guide hash mismatch.");
     return { ...checkpoint, content: frozen.content };
   }
-  const exact = (await repository.listFieldGuideVersions(frozen.aiIdentityId, frozen.language)).find((version) => version.id === checkpoint.versionId);
+  const exact = (await repository.listFieldGuideVersions(frozen.aiIdentityId)).find((version) => version.id === checkpoint.versionId);
   if (!exact) throw new Error("Viewer Notes Reflection cannot recover the exact Field Guide version recorded by the Training checkpoint.");
   if (exact.versionNumber !== checkpoint.versionNumber || exact.contentSha256 !== checkpoint.contentSha256) {
     throw new Error("Viewer Notes Reflection Field Guide version/hash does not match the Training checkpoint.");

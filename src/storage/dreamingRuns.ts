@@ -1,5 +1,4 @@
 import { parseProviderResponseEvidence } from "../providers/responseEvidence";
-import type { DreamingGuideEvidence } from "../dreaming/preparationContract";
 import { dreamingReviewProgress } from "../dreaming/review";
 import { planDreamingSettlement, type DreamingMemoryStage, type DreamingMemoryStore, type DreamingSettlementMode } from "./dreamingSettlement";
 import { sha256Text } from "../application/sha256";
@@ -15,10 +14,6 @@ const LEASE_MS = 30_000;
 
 export class DreamingRuns {
   constructor(private readonly store: DreamingRunStore, private readonly clock = Date.now, private readonly memory?: DreamingMemoryStore) {}
-
-  commonGuideLanguage(scope: DreamingScope): Promise<"pl" | "en" | null> {
-    return this.store.commonGuideLanguage?.(scope) ?? Promise.resolve(null);
-  }
 
   async list(scope: DreamingScope): Promise<DreamingRun[]> {
     const runs: DreamingRun[] = [];
@@ -70,7 +65,7 @@ export class DreamingRuns {
     return run;
   }
 
-  async create(scope: DreamingScope, id: string, snapshot: DreamingSnapshot, guideEvidence?: DreamingGuideEvidence): Promise<DreamingRun> {
+  async create(scope: DreamingScope, id: string, snapshot: DreamingSnapshot): Promise<DreamingRun> {
     if (!id || !scope.profileId || !scope.viewerId) throw new Error("Dreaming run and Viewer IDs are required.");
     scope = { profileId: scope.profileId, viewerId: scope.viewerId };
     // Project fields explicitly so runtime extras cannot become part of the frozen input.
@@ -80,7 +75,6 @@ export class DreamingRuns {
       modelRoute: snapshot.modelRoute,
       sources: snapshot.sources.map(({ sessionId, eventId, text, sha256 }) =>
         ({ sessionId, eventId, text, ...(sha256 ? { sha256 } : {}) })),
-      ...(snapshot.fieldGuideLanguage ? { fieldGuideLanguage: snapshot.fieldGuideLanguage } : {}),
       fieldGuideVersionId: snapshot.fieldGuideVersionId,
       viewerNotesVersionId: snapshot.viewerNotesVersionId,
       ...(snapshot.preparation ? { preparation: structuredClone(snapshot.preparation) } : {}),
@@ -90,19 +84,9 @@ export class DreamingRuns {
       const frozen = snapshot.preparation;
       const documents = [frozen.memory.fieldGuide, frozen.memory.viewerNotes, frozen.lexicon];
       const hashed = [...documents.map(document => ({ text: document.content, sha256: document.sha256 })), ...snapshot.sources];
-      if (frozen.memory.guideHashes) {
-        for (const language of ["pl", "en"] as const) {
-          const proof = guideEvidence?.[language];
-          if (!guideEvidence || (proof?.id ?? null) !== frozen.memory.guideBases[language]
-            || (proof ? await sha256Text(proof.content) : null) !== frozen.memory.guideHashes[language]) {
-            throw new Error("Dreaming Field Guide pair failed its integrity check.");
-          }
-        }
-      }
       if (frozen.route.credentialFingerprint.length === 0
         || frozen.memory.fieldGuide.versionId !== snapshot.fieldGuideVersionId
         || frozen.memory.viewerNotes.versionId !== snapshot.viewerNotesVersionId
-        || frozen.memory.guideBases[snapshot.fieldGuideLanguage!] !== snapshot.fieldGuideVersionId
         || !(await Promise.all(hashed.map(async item => await sha256Text(item.text) === item.sha256))).every(Boolean)) {
         throw new Error("Dreaming prepared input failed its integrity check.");
       }
@@ -112,7 +96,7 @@ export class DreamingRuns {
       createdAt: new Date(this.clock()).toISOString(), revision: 0, ownerEpoch: 0,
       owner: null, expiresAt: 0, phase: "paused", attempts: [],
     };
-    if (!await this.store.insert(run, guideEvidence)) throw new Error("Dreaming run already exists or its sources are unavailable.");
+    if (!await this.store.insert(run)) throw new Error("Dreaming run already exists or its sources are unavailable.");
     return run;
   }
 

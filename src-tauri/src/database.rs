@@ -310,12 +310,12 @@ impl DatabaseWriteOperation {
             Self::AiCenterUpdateAiNoteReflectionRuns06 => "UPDATE ai_note_reflection_runs SET source_session_id = NULL WHERE source_session_id = $1",
             Self::AiCenterUpdateAiNoteReflectionRuns07 => "UPDATE ai_note_reflection_runs SET source_snapshot_json = $1, base_version_id = $2, base_content_sha256 = $3, reflection_packet_sha256 = $4, packet_json = $5, status = 'PENDING', failure_message = NULL, provider_request_id = NULL, raw_final_response_sha256 = NULL, change_summary = NULL, completed_at = NULL WHERE id = $6 AND status NOT IN ('UPDATE','NO_CHANGE','STALE_BASE')",
             Self::AiCenterUpdateAiNoteActivationEvents02 => "UPDATE ai_note_activation_events SET source_session_id = NULL WHERE source_session_id = $1",
-            Self::FieldGuideInsertSettings01 => "INSERT INTO field_guide_settings (ai_identity_id, language, capacity_tokens, updated_at) VALUES ($1,$2,$3,$4)",
+            Self::FieldGuideInsertSettings01 => "INSERT INTO field_guide_settings (ai_identity_id, capacity_tokens, updated_at) VALUES ($1,$2,$3)",
             Self::FieldGuideInsertVersions01 => "INSERT INTO field_guide_versions (id, ai_identity_id, language, version_number, content, content_sha256, estimated_tokens, estimator_version, capacity_tokens_at_creation, source_training_run_id, source_session_id, source_snapshot_json, lexicon_id, lexicon_version, previous_version_id, restored_from_version_id, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,'conservative-char-v1',$8,$9,$10,$11,$12,$13,$14,$15,$16)",
             Self::FieldGuideInsertActivationEvents01 => "INSERT INTO field_guide_activation_events (id, ai_identity_id, language, from_version_id, to_version_id, activation_source, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-            Self::FieldGuideUpdateSettings01 => "UPDATE field_guide_settings SET active_version_id = $1, updated_at = $2 WHERE ai_identity_id = $3 AND language = $4",
+            Self::FieldGuideUpdateSettings01 => "UPDATE field_guide_settings SET active_version_id = $1, updated_at = $2 WHERE ai_identity_id = $3",
             Self::FieldGuideUpdateLegacyBaselines01 => "UPDATE field_guide_legacy_baselines SET resolution_status = 'resolved', resolved_ai_identity_id = $1, resolved_language = $2, resolved_version_id = $3, resolved_at = $4 WHERE id = $5 AND resolution_status = 'unresolved'",
-            Self::FieldGuideUpdateSettings02 => "UPDATE field_guide_settings SET capacity_tokens = $1, updated_at = $2 WHERE ai_identity_id = $3 AND language = $4",
+            Self::FieldGuideUpdateSettings02 => "UPDATE field_guide_settings SET capacity_tokens = $1, updated_at = $2 WHERE ai_identity_id = $3",
             Self::ExportInsertExports01 => "INSERT INTO exports (id, workspace_id, research_project_id, export_type, artifact_path, manifest_hash, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
             Self::JudgeInsertJudgeRuns01 => "INSERT INTO judge_runs (id, session_id, judge_index, model_route, rubric_version, anonymous_session_id, packet_hash, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             Self::JudgeInsertJudgeScores01 => "INSERT INTO judge_scores (id, judge_run_id, gestalt, verifiable_features, activity_function_event, confabulation_control, total, rationale_json, frozen_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)",
@@ -403,7 +403,7 @@ impl DatabaseWriteOperation {
             Self::WorkspacesConversationsUpdateChatThreads06 => "UPDATE chat_threads SET updated_at = $1 WHERE id = $2",
             Self::ContinuationInsertChatMessageProviderState01 => "INSERT INTO chat_message_provider_state (message_id, format, format_version, transport, replay_fingerprint_json, payload_json, payload_sha256, payload_size_bytes, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             Self::ContinuationDeleteChatMessageProviderState01 => "DELETE FROM chat_message_provider_state WHERE message_id IN (SELECT id FROM chat_messages WHERE thread_id = $1)",
-            Self::DreamingInsertRun => "INSERT INTO dreaming_runs (id, profile_id, viewer_id, revision, snapshot_json, snapshot_sha256, created_at, progress_json) SELECT $1,$2,$3,0,$4,$5,$6,$7 WHERE json_type($4, '$.preparation.memory.guideHashes') IS NULL OR (json_type($8) = 'object' AND NOT EXISTS (SELECT 1 FROM json_each($4, '$.preparation.memory.guideHashes') proof LEFT JOIN field_guide_settings settings ON settings.ai_identity_id = $3 AND settings.language = proof.key LEFT JOIN field_guide_versions version ON version.id = settings.active_version_id WHERE settings.active_version_id IS NOT json_extract($8, '$.' || proof.key || '.id') OR version.content_sha256 IS NOT proof.value OR version.content IS NOT json_extract($8, '$.' || proof.key || '.content'))) ON CONFLICT(id) DO NOTHING",
+            Self::DreamingInsertRun => "INSERT INTO dreaming_runs (id, profile_id, viewer_id, revision, snapshot_json, snapshot_sha256, created_at, progress_json) VALUES ($1,$2,$3,0,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING",
             Self::DreamingSettleMemory => r#"INSERT INTO dreaming_memory_settlements (run_id, stage, status, version_id, plan_json, created_at)
                 SELECT b.run_id, $1,
                   CASE
@@ -451,17 +451,10 @@ WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5
       AND json_extract($1, '$.attempts[#-1].operation') IN ('field_guide', 'viewer_notes'))
     OR EXISTS (
       SELECT 1 FROM dreaming_memory_bases b
-      LEFT JOIN field_guide_settings pl ON pl.ai_identity_id = b.viewer_id AND pl.language = 'pl'
-      LEFT JOIN field_guide_settings en ON en.ai_identity_id = b.viewer_id AND en.language = 'en'
-      LEFT JOIN field_guide_versions pl_version ON pl_version.id = pl.active_version_id
-      LEFT JOIN field_guide_versions en_version ON en_version.id = en.active_version_id
       LEFT JOIN field_guide_versions guide ON guide.id = b.guide_id
       LEFT JOIN ai_note_versions notes ON notes.id = b.notes_id
       WHERE b.run_id = $2
-        AND pl.active_version_id IS json_extract(b.snapshot_json, '$.preparation.memory.guideBases.pl')
-        AND en.active_version_id IS json_extract(b.snapshot_json, '$.preparation.memory.guideBases.en')
-        AND pl_version.content_sha256 IS json_extract(b.snapshot_json, '$.preparation.memory.guideHashes.pl')
-        AND en_version.content_sha256 IS json_extract(b.snapshot_json, '$.preparation.memory.guideHashes.en')
+        AND b.guide_id IS json_extract(b.snapshot_json, '$.fieldGuideVersionId')
         AND b.notes_id IS json_extract(b.snapshot_json, '$.viewerNotesVersionId')
         AND b.guide_capacity = json_extract(b.snapshot_json, '$.preparation.memory.fieldGuide.capacityTokens')
         AND b.notes_capacity = json_extract(b.snapshot_json, '$.preparation.memory.viewerNotes.capacityTokens')
@@ -545,12 +538,12 @@ FROM (
             Self::AiCenterUpdateAiNoteReflectionRuns06 => 1,
             Self::AiCenterUpdateAiNoteReflectionRuns07 => 6,
             Self::AiCenterUpdateAiNoteActivationEvents02 => 1,
-            Self::FieldGuideInsertSettings01 => 4,
+            Self::FieldGuideInsertSettings01 => 3,
             Self::FieldGuideInsertVersions01 => 16,
             Self::FieldGuideInsertActivationEvents01 => 7,
-            Self::FieldGuideUpdateSettings01 => 4,
+            Self::FieldGuideUpdateSettings01 => 3,
             Self::FieldGuideUpdateLegacyBaselines01 => 5,
-            Self::FieldGuideUpdateSettings02 => 4,
+            Self::FieldGuideUpdateSettings02 => 3,
             Self::ExportInsertExports01 => 7,
             Self::JudgeInsertJudgeRuns01 => 8,
             Self::JudgeInsertJudgeScores01 => 9,
@@ -638,7 +631,7 @@ FROM (
             Self::WorkspacesConversationsUpdateChatThreads06 => 2,
             Self::ContinuationInsertChatMessageProviderState01 => 9,
             Self::ContinuationDeleteChatMessageProviderState01 => 1,
-            Self::DreamingInsertRun => 8,
+            Self::DreamingInsertRun => 7,
             Self::DreamingSettleMemory => 7,
             Self::DreamingUpdateRun | Self::DreamingV2UpdateRun => 5,
             Self::DreamingV2Settle => 15,

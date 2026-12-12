@@ -21,11 +21,11 @@ function seedMemory(db:DatabaseSync){
   db.prepare("INSERT INTO ai_note_activation_events(id,ai_identity_id,from_version_id,to_version_id,activation_source,workspace_id,source_session_id,created_at) VALUES(?,'old-ai',?,?,'model_update','w','s','t')").run(`activation-${n}`,previous,`note-${n}`);
   db.prepare("UPDATE ai_note_settings SET active_version_id=? WHERE ai_identity_id='old-ai'").run(`note-${n}`);
  }
- db.exec("INSERT INTO field_guide_settings(ai_identity_id,language,updated_at) VALUES('old-ai','en','t');");
+ db.exec("INSERT INTO field_guide_settings(ai_identity_id,updated_at) VALUES('old-ai','t');");
  for(let n=1;n<=2;n++){
   db.prepare("INSERT INTO field_guide_versions(id,ai_identity_id,language,version_number,content,content_sha256,estimated_tokens,estimator_version,capacity_tokens_at_creation,source_session_id,source_snapshot_json,previous_version_id,created_at) VALUES(?,'old-ai','en',?,?,?,1,'conservative-char-v1',2048,'s','{\"source\":true}',?,'t')").run(`fg-${n}`,n,`Guide ${n}`,`fg-hash-${n}`,n===1?null:`fg-${n-1}`);
   db.prepare("INSERT INTO field_guide_activation_events(id,ai_identity_id,language,from_version_id,to_version_id,activation_source,created_at) VALUES(?,'old-ai','en',?,?,'training_reflection','t')").run(`fg-activation-${n}`,n===1?null:`fg-${n-1}`,`fg-${n}`);
-  db.prepare("UPDATE field_guide_settings SET active_version_id=? WHERE ai_identity_id='old-ai' AND language='en'").run(`fg-${n}`);
+  db.prepare("UPDATE field_guide_settings SET active_version_id=? WHERE ai_identity_id='old-ai'").run(`fg-${n}`);
  }
  db.exec("INSERT INTO field_guide_legacy_baselines(id,profile_id,original_content,source_profile_updated_at,resolution_status,created_at) VALUES('baseline','p','legacy content','t','unresolved','t');");
 }

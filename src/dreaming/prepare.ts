@@ -11,10 +11,10 @@ import { getOperationResourceProfile, learningObjectOutputAllowance } from "../p
 import { ANALYTICAL_OUTPUT_INITIAL_TOKENS, ANALYTICAL_OUTPUT_RECOVERY_TOKENS } from "../providers/outputRecovery";
 import { resolveProviderTimeoutPolicy } from "../providers/streamingPolicy";
 import type { ProviderMessage } from "../providers/types";
-import { factoryViewerFieldGuide, isExactLegacyFactoryViewerEditable } from "../resources/systemPrompts";
+import { factoryViewerFieldGuide } from "../resources/systemPrompts";
 import { createId, type AppRepository } from "../storage/repository";
 import type { Profile } from "../types";
-import { commonGuideChoice, sameDreamingGuidePair } from "./commonGuide";
+import { verifyDreamingGuide } from "./commonGuide";
 import type { DreamingDocumentInput, DreamingPathBudget, DreamingPreparation } from "./preparationContract";
 import { assertDreamingSnapshot, DREAMING_MAX_REVIEW_TURNS, type DreamingOperation, type DreamingSnapshot } from "./run";
 import { DREAMING_LEXICON_INDEX_VERSION } from "./lexicon";
@@ -38,7 +38,6 @@ export interface DreamingPreparationInput {
   language: "pl" | "en";
   requestedSessions: DreamingSourceCount;
   lexiconMode: "full" | "concepts";
-  chosenGuide?: "pl" | "en";
   timeoutMs: number;
 }
 
@@ -95,40 +94,27 @@ export async function readDreamingPreparationInputs(input: DreamingPreparationIn
   const model = models.find(model => model.providerConfigId === config?.id && model.modelId === candidate?.modelId && model.route === candidate?.modelRoute);
   if (profile.archivedAt || !config || !model) throw new Error("The selected Dreaming Viewer is unavailable.");
   const viewer = await requireExistingViewerIdentity({ repository, profileId: profile.id, identityId: viewerId, providerConfig: config, model });
-  const [selection, pl, en, notes, pinned, baselines] = await Promise.all([
+  const [selection, guide, notes] = await Promise.all([
     selectDreamingSources(repository, viewer, language, input.requestedSessions, strictSources),
-    repository.getExistingFieldGuideBundle(viewerId, "pl"),
-    repository.getExistingFieldGuideBundle(viewerId, "en"),
+    repository.getExistingFieldGuideBundle(viewerId),
     repository.getExistingViewerNoteBundle(viewerId),
-    repository.dreaming.commonGuideLanguage(scope),
-    repository.listFieldGuideLegacyBaselines(profile.id),
   ]);
-  for (const version of [pl?.activeVersion, en?.activeVersion]) {
-    if (version && await sha256Text(version.content) !== version.contentSha256) {
-      throw new Error("Dreaming Field Guide content hash mismatch.");
-    }
-  }
-  const choice = commonGuideChoice({ pl, en }, language, pinned, input.chosenGuide);
-  const guide = choice.language === "pl" ? pl : en;
+  await verifyDreamingGuide(guide);
   const [fieldGuide, viewerNotes] = await Promise.all([
-    document(guide?.activeVersion, guide?.settings.capacityTokens ?? 2048, profile.cleanStart ? "" : factoryViewerFieldGuide(choice.language)),
+    document(guide?.activeVersion, guide?.settings.capacityTokens ?? 2048, profile.cleanStart ? "" : factoryViewerFieldGuide(language)),
     document(notes?.activeVersion, notes?.settings.capacityTokens ?? 1024),
   ]);
   const lexicon = fieldPerceptionLexicon(language);
   const memory = {
     fieldGuide, viewerNotes,
-    guideBases: { pl: pl?.settings.activeVersionId ?? null, en: en?.settings.activeVersionId ?? null },
-    guideHashes: { pl: pl?.activeVersion?.contentSha256 ?? null, en: en?.activeVersion?.contentSha256 ?? null },
   };
-  const unresolvedLegacyGuide = !guide?.activeVersion && !profile.cleanStart
-    && baselines.some(item => item.resolutionStatus === "unresolved" && !isExactLegacyFactoryViewerEditable(item.originalContent));
-  return { scope, viewer, config, model, selection, choice, guides: { pl: pl?.activeVersion, en: en?.activeVersion },
-    memory, lexicon, unresolvedLegacyGuide };
+  return { scope, viewer, config, model, selection,
+    memory, lexicon };
 }
 
 export async function prepareDreaming(input: DreamingPreparationInput) {
   const { repository, profile, language } = input;
-  const { scope, viewer, config, model, selection, choice, guides, memory, lexicon, unresolvedLegacyGuide }
+  const { scope, viewer, config, model, selection, memory, lexicon }
     = await readDreamingPreparationInputs(input);
   const { fieldGuide, viewerNotes } = memory;
   const sourceHistory = await classifyDreamingSourceHistory(selection.sources, await repository.dreaming.list(scope));
@@ -180,7 +166,7 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
   const renderedContract = [
     controllerInstruction,
     JSON.stringify({
-      fieldGuide: { language: choice.language, version: fieldGuide.versionId, sha256: fieldGuide.sha256, capacity: fieldGuide.capacityTokens },
+      fieldGuide: { version: fieldGuide.versionId, sha256: fieldGuide.sha256, capacity: fieldGuide.capacityTokens },
       viewerNotes: { version: viewerNotes.versionId, sha256: viewerNotes.sha256, capacity: viewerNotes.capacityTokens },
       estimator: "conservative-char-v1", lexicon: { id: lexicon.id, version: lexicon.version, sha256: lexicon.sha256, mode: input.lexiconMode },
       reviewResultMaxTokens: MAX_REVIEW_RESULT_TOKENS, batches, synthesisTurn: batches.length > 1, fullSessionRead: false,
@@ -208,30 +194,24 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
     },
   };
   const snapshot: DreamingSnapshot = {
-    version: 1, language, modelRoute: model.route, sources: selection.sources, fieldGuideLanguage: choice.language,
+    version: 1, language, modelRoute: model.route, sources: selection.sources,
     fieldGuideVersionId: fieldGuide.versionId, viewerNotesVersionId: viewerNotes.versionId, preparation,
   };
-  const blockers: ("sources" | "guide_choice" | "legacy_guide" | "capacity" | "snapshot_size")[] = [];
+  const blockers: ("sources" | "capacity" | "snapshot_size")[] = [];
   if (!selection.selected.length) blockers.push("sources");
-  if (choice.needsChoice) blockers.push("guide_choice");
-  if (unresolvedLegacyGuide) blockers.push("legacy_guide");
   if (!budgets.every(fits)) blockers.push("capacity");
   if (selection.selected.length) {
     try { assertDreamingSnapshot(snapshot); } catch { blockers.push("snapshot_size"); }
   }
-  return { scope, selection, choice, guides, snapshot, preparation, blockers };
+  return { scope, selection, snapshot, preparation, blockers };
 }
 
 export async function startPreparedDreaming(input: DreamingPreparationInput, preview: Awaited<ReturnType<typeof prepareDreaming>>) {
   const fresh = await prepareDreaming(input);
-  if (preview.blockers.length || fresh.blockers.length || !sameDreamingGuidePair(preview.guides, fresh.guides)
+  if (preview.blockers.length || fresh.blockers.length
     || preview.scope.profileId !== fresh.scope.profileId || preview.scope.viewerId !== fresh.scope.viewerId
     || JSON.stringify(preview.snapshot) !== JSON.stringify(fresh.snapshot)) {
     throw new Error(input.language === "pl" ? "Dane przebiegu zmieniły się. Wykonaj ponownie próbę na sucho." : "Run inputs changed. Run a new dry run.");
   }
-  const { pl, en } = fresh.guides;
-  return input.repository.dreaming.create(fresh.scope, createId("dreaming"), fresh.snapshot, {
-    pl: pl ? { id: pl.id, content: pl.content } : null,
-    en: en ? { id: en.id, content: en.content } : null,
-  });
+  return input.repository.dreaming.create(fresh.scope, createId("dreaming"), fresh.snapshot);
 }

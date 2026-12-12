@@ -33,12 +33,12 @@ describe("Field Guide repository foundation", () => {
   it("provides a truly read-only existing-bundle lookup for Research", async () => {
     const { repo, storage } = repository();
     const before = storage.getItem("rvh.dev.field_guide_settings");
-    expect(await repo.getExistingFieldGuideBundle("ai-a", "en")).toBeNull();
+    expect(await repo.getExistingFieldGuideBundle("ai-a")).toBeNull();
     expect(storage.getItem("rvh.dev.field_guide_settings")).toBe(before);
 
     await repo.createFieldGuideVersion({ aiIdentityId: "ai-a", language: "en", content: "existing", contentSha256: "r".repeat(64), estimatedTokens: 3, sourceSnapshot: source(), activationSource: "initial_version" });
     const frozen = storage.getItem("rvh.dev.field_guide_settings");
-    expect((await repo.getExistingFieldGuideBundle("ai-a", "en"))?.activeVersion?.content).toBe("existing");
+    expect((await repo.getExistingFieldGuideBundle("ai-a"))?.activeVersion?.content).toBe("existing");
     expect(storage.getItem("rvh.dev.field_guide_settings")).toBe(frozen);
   });
 
@@ -53,31 +53,33 @@ describe("Field Guide repository foundation", () => {
       executeWrite: async (query, values) => { executeWrite(query, values); return { rowsAffected: 1 }; },
       executeTransaction: async () => ({}),
     });
-    expect(await repository.getExistingFieldGuideBundle("ai-a", "en")).toBeNull();
+    expect(await repository.getExistingFieldGuideBundle("ai-a")).toBeNull();
     expect(executeWrite).not.toHaveBeenCalled();
   });
 
-  it("separates exact AI identities and Polish/English state with 2048-token defaults", async () => {
+  it("shares PL/EN history within each Viewer with 2048-token defaults", async () => {
     const { repo } = repository();
-    const en = await repo.getFieldGuideBundle("ai-a", "en");
-    const pl = await repo.getFieldGuideBundle("ai-a", "pl");
-    const other = await repo.getFieldGuideBundle("ai-b", "en");
+    const en = await repo.getFieldGuideBundle("ai-a");
+    const pl = await repo.getFieldGuideBundle("ai-a");
+    const other = await repo.getFieldGuideBundle("ai-b");
     expect(en?.settings.capacityTokens).toBe(2048);
     expect(pl?.settings.capacityTokens).toBe(2048);
     expect(other?.settings.capacityTokens).toBe(2048);
 
     await repo.createFieldGuideVersion({ aiIdentityId: "ai-a", language: "en", content: "EN signal", contentSha256: "e".repeat(64), estimatedTokens: 10, sourceSnapshot: source(), activationSource: "initial_version" });
-    expect((await repo.getFieldGuideBundle("ai-a", "en"))?.activeVersion?.content).toBe("EN signal");
-    expect((await repo.getFieldGuideBundle("ai-a", "pl"))?.activeVersion).toBeUndefined();
-    expect((await repo.getFieldGuideBundle("ai-b", "en"))?.activeVersion).toBeUndefined();
+    expect((await repo.getFieldGuideBundle("ai-a"))?.activeVersion?.content).toBe("EN signal");
+    const next = await repo.createFieldGuideVersion({ aiIdentityId: "ai-a", language: "pl", content: "PL", contentSha256: "a".repeat(64), estimatedTokens: 1, sourceSnapshot: source(), activationSource: "training_reflection" });
+    expect(next.versionNumber).toBe(2);
+    expect((await repo.listFieldGuideVersions("ai-a")).map(v => v.content)).toEqual(["PL", "EN signal"]);
+    expect((await repo.getFieldGuideBundle("ai-b"))?.activeVersion).toBeUndefined();
   });
 
   it("keeps versions immutable and restore creates a new active version without overwriting history", async () => {
     const { repo } = repository();
     const v1 = await repo.createFieldGuideVersion({ aiIdentityId: "ai-a", language: "en", content: "first", contentSha256: "1".repeat(64), estimatedTokens: 5, sourceSnapshot: source(), activationSource: "initial_version" });
     const v2 = await repo.createFieldGuideVersion({ aiIdentityId: "ai-a", language: "en", content: "second", contentSha256: "2".repeat(64), estimatedTokens: 6, sourceSnapshot: source(), activationSource: "training_reflection" });
-    const restored = await repo.restoreFieldGuideVersion("ai-a", "en", v1.id);
-    const bundle = await repo.getFieldGuideBundle("ai-a", "en");
+    const restored = await repo.restoreFieldGuideVersion("ai-a", v1.id);
+    const bundle = await repo.getFieldGuideBundle("ai-a");
     expect(restored.versionNumber).toBe(3);
     expect(restored.id).not.toBe(v1.id);
     expect(restored.restoredFromVersionId).toBe(v1.id);
@@ -90,29 +92,29 @@ describe("Field Guide repository foundation", () => {
     const { repo } = repository();
     const v1 = await repo.createFieldGuideVersion({ aiIdentityId: "ai-a", language: "pl", content: "sygnał", contentSha256: "a".repeat(64), estimatedTokens: 8, sourceSnapshot: source(), activationSource: "initial_version" });
     for (const capacity of [4096, 8192, 2048, 1024, 512] as const) {
-      await repo.setFieldGuideCapacity("ai-a", "pl", capacity);
-      expect((await repo.getFieldGuideBundle("ai-a", "pl"))?.settings.capacityTokens).toBe(capacity);
+      await repo.setFieldGuideCapacity("ai-a", capacity);
+      expect((await repo.getFieldGuideBundle("ai-a"))?.settings.capacityTokens).toBe(capacity);
     }
-    await expect(repo.setFieldGuideCapacity("ai-a", "pl", 3000 as 2048)).rejects.toThrow("Unsupported Field Guide capacity");
-    expect((await repo.listFieldGuideVersions("ai-a", "pl")).find((item) => item.id === v1.id)?.capacityTokensAtCreation).toBe(2048);
+    await expect(repo.setFieldGuideCapacity("ai-a", 3000 as 2048)).rejects.toThrow("Unsupported Field Guide capacity");
+    expect((await repo.listFieldGuideVersions("ai-a")).find((item) => item.id === v1.id)?.capacityTokensAtCreation).toBe(2048);
   });
 
   it("starts an empty Field Guide at 512, preserves history and refuses an undersized limit or restore", async () => {
     const { repo, storage } = repository();
-    await repo.setFieldGuideCapacity("ai-a", "en", 512);
+    await repo.setFieldGuideCapacity("ai-a", 512);
     const first = await repo.createFieldGuideVersion({ aiIdentityId: "ai-a", language: "en", content: "", contentSha256: "1".repeat(64), estimatedTokens: 0, sourceSnapshot: { ...source(), sourceKind: "clean-start" }, activationSource: "initial_version" });
     expect(first.capacityTokensAtCreation).toBe(512);
     await expect(repo.createFieldGuideVersion({ aiIdentityId: "ai-a", language: "en", content: "large", contentSha256: "2".repeat(64), estimatedTokens: 513, sourceSnapshot: source(), activationSource: "training_reflection" })).rejects.toThrow("exceeds the configured capacity");
-    await repo.setFieldGuideCapacity("ai-a", "en", 1024);
+    await repo.setFieldGuideCapacity("ai-a", 1024);
     const large = await repo.createFieldGuideVersion({ aiIdentityId: "ai-a", language: "en", content: "larger", contentSha256: "3".repeat(64), estimatedTokens: 513, sourceSnapshot: source(), activationSource: "training_reflection" });
-    await expect(repo.setFieldGuideCapacity("ai-a", "en", 512)).rejects.toThrow("Capacity cannot be reduced");
-    await repo.restoreFieldGuideVersion("ai-a", "en", first.id);
-    await repo.setFieldGuideCapacity("ai-a", "en", 512);
-    await expect(repo.restoreFieldGuideVersion("ai-a", "en", large.id)).rejects.toThrow(/capacity/i);
+    await expect(repo.setFieldGuideCapacity("ai-a", 512)).rejects.toThrow("Capacity cannot be reduced");
+    await repo.restoreFieldGuideVersion("ai-a", first.id);
+    await repo.setFieldGuideCapacity("ai-a", 512);
+    await expect(repo.restoreFieldGuideVersion("ai-a", large.id)).rejects.toThrow(/capacity/i);
     const reopened = new BrowserFieldGuideRepository({ storage });
-    expect((await reopened.getFieldGuideBundle("ai-a", "en"))?.settings.capacityTokens).toBe(512);
-    expect((await reopened.getFieldGuideBundle("ai-a", "en"))?.versions).toHaveLength(3);
-    expect((await reopened.getFieldGuideBundle("ai-a", "pl"))?.settings.capacityTokens).toBe(2048);
+    expect((await reopened.getFieldGuideBundle("ai-a"))?.settings.capacityTokens).toBe(512);
+    expect((await reopened.getFieldGuideBundle("ai-a"))?.versions).toHaveLength(3);
+    expect((await reopened.getFieldGuideBundle("ai-b"))?.settings.capacityTokens).toBe(2048);
   });
 
   it("preserves a custom legacy Profile prompt unresolved until the user explicitly links identity and language", async () => {
@@ -131,11 +133,11 @@ describe("Field Guide repository foundation", () => {
   it("rejects cross-identity lineage and non-Viewer identities", async () => {
     const { repo, storage } = repository();
     const v1 = await repo.createFieldGuideVersion({ aiIdentityId: "ai-a", language: "en", content: "first", contentSha256: "1".repeat(64), estimatedTokens: 5, sourceSnapshot: source(), activationSource: "initial_version" });
-    await expect(repo.createFieldGuideVersion({ aiIdentityId: "ai-b", language: "en", content: "cross", contentSha256: "2".repeat(64), estimatedTokens: 5, sourceSnapshot: source(), previousVersionId: v1.id, activationSource: "initial_version" })).rejects.toThrow("lineage cannot cross Viewer identity or language");
+    await expect(repo.createFieldGuideVersion({ aiIdentityId: "ai-b", language: "en", content: "cross", contentSha256: "2".repeat(64), estimatedTokens: 5, sourceSnapshot: source(), previousVersionId: v1.id, activationSource: "initial_version" })).rejects.toThrow("lineage cannot cross Viewer identity");
 
     const identities = JSON.parse(storage.getItem("rvh.dev.ai_identities") ?? "[]") as AiIdentity[];
     storage.setItem("rvh.dev.ai_identities", JSON.stringify([...identities, { ...identity("ai-monitor", "monitor-model"), role: "monitor" }]));
-    expect(await repo.getFieldGuideBundle("ai-monitor", "en")).toBeNull();
+    expect(await repo.getFieldGuideBundle("ai-monitor")).toBeNull();
     await expect(repo.createFieldGuideVersion({ aiIdentityId: "ai-monitor", language: "en", content: "no", contentSha256: "3".repeat(64), estimatedTokens: 1, sourceSnapshot: source(), activationSource: "initial_version" })).rejects.toThrow("exact Viewer identity");
   });
 

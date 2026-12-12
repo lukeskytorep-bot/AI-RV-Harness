@@ -6,8 +6,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { BookOpen, BrainCircuit, Check, Clock3, Database, History, ShieldCheck, Sparkles, Users } from "lucide-react";
 import type { AiIdentity, ViewerNoteBundle, ViewerNoteCapacity, ViewerNoteSourceSnapshot } from "../../aiCenter/types";
 import { VIEWER_NOTES_CAPACITIES, currentViewerNotesLabel } from "../../aiCenter/viewerNotes";
-import { FIELD_GUIDE_CAPACITIES, resolveLegacyFieldGuideBaselineForViewer } from "../../aiCenter/fieldGuide";
-import type { FieldGuideBundle, FieldGuideCapacity, FieldGuideLanguage, FieldGuideLegacyBaseline } from "../../aiCenter/fieldGuideTypes";
+import { FIELD_GUIDE_CAPACITIES } from "../../aiCenter/fieldGuide";
+import type { FieldGuideBundle, FieldGuideCapacity } from "../../aiCenter/fieldGuideTypes";
 import { ModuleHelpButton, ModuleHelpPanel } from "../../components/ModuleHelp";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import { ProfileSelector } from "../../components/ProfileSelector";
@@ -44,9 +44,7 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
   const [identities, setIdentities] = useState<AiIdentity[]>([]);
   const [bundles, setBundles] = useState<Record<string, ViewerNoteBundle>>({});
   const [fieldGuideBundles, setFieldGuideBundles] = useState<Record<string, FieldGuideBundle>>({});
-  const [legacyBaselines, setLegacyBaselines] = useState<FieldGuideLegacyBaseline[]>([]);
   const [learningTab, setLearningTab] = useState<"field-guide" | "viewer-notes">("field-guide");
-  const fieldLanguage: FieldGuideLanguage = settings.interfaceLanguage === "pl" ? "pl" : "en";
   const [selectedIdentityId, setSelectedIdentityId] = useState<string | null>(null);
   const [monitorRunCount, setMonitorRunCount] = useState(0);
   const [learningSettlements, setLearningSettlements] = useState<LearningSettlement[]>([]);
@@ -57,25 +55,23 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
   const ownedWorkspaces = workspaces.filter((item) => item.profileId === activeProfile?.id);
 
   const refresh = async (isCurrent = () => true) => {
-    if (!activeProfile) { setIdentities([]); setBundles({}); setFieldGuideBundles({}); setLegacyBaselines([]); setLearningSettlements([]); return; }
+    if (!activeProfile) { setIdentities([]); setBundles({}); setFieldGuideBundles({}); setLearningSettlements([]); return; }
     const nextIdentities = await repository.listAiIdentities(activeProfile.id);
     const monitorWorkspaces = workspaceFilterId ? ownedWorkspaces.filter((item) => item.id === workspaceFilterId) : ownedWorkspaces;
     const runs = (await Promise.all(monitorWorkspaces.map((workspace) => repository.listMonitorRuns(workspace.id)))).flat();
     const viewers = nextIdentities.filter((item) => item.role === "viewer");
     const nextBundles = Object.fromEntries((await Promise.all(viewers.map(async (item) => [item.id, await repository.getViewerNoteBundle(item.id)] as const))).filter((entry): entry is readonly [string, ViewerNoteBundle] => Boolean(entry[1])));
-    const fieldEntries = await Promise.all(viewers.flatMap((item) => (["pl", "en"] as const).map(async (language) => [`${item.id}:${language}`, await repository.getFieldGuideBundle(item.id, language)] as const)));
+    const fieldEntries = await Promise.all(viewers.map(async item => [item.id, await repository.getFieldGuideBundle(item.id)] as const));
     const nextFieldGuideBundles: Record<string, FieldGuideBundle> = {};
     for (const [key, bundle] of fieldEntries) {
       if (bundle) nextFieldGuideBundles[key] = bundle;
     }
-    const nextLegacyBaselines = await repository.listFieldGuideLegacyBaselines(activeProfile.id);
     const trainingRuns = [...await repository.listTrainingRuns(), ...await repository.listArchivedTrainingRuns()];
     if (!isCurrent()) return;
     setLearningSettlements(trainingRuns.filter(r => r.profileId === activeProfile.id).flatMap(r => r.learningSettlements ?? []));
     setIdentities(nextIdentities);
     setBundles(nextBundles);
     setFieldGuideBundles(nextFieldGuideBundles);
-    setLegacyBaselines(nextLegacyBaselines);
     setMonitorRunCount(runs.length);
     setSelectedIdentityId((current) => viewers.some((item) => item.id === current) ? current : viewers[0]?.id ?? null);
   };
@@ -94,7 +90,7 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
   }, [activeProfile?.id, repository, workspaceFilterId, workspaces, view === "dreaming"]);
 
   const selectedBundle = selectedIdentityId ? bundles[selectedIdentityId] : undefined;
-  const selectedFieldGuide = selectedIdentityId ? fieldGuideBundles[`${selectedIdentityId}:${fieldLanguage}`] : undefined;
+  const selectedFieldGuide = selectedIdentityId ? fieldGuideBundles[selectedIdentityId] : undefined;
   const selectedIdentity = selectedIdentityId ? identities.find((item) => item.id === selectedIdentityId) : undefined;
 
   const changeCapacity = async (value: ViewerNoteCapacity) => {
@@ -132,7 +128,7 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
     if (!selectedFieldGuide) return;
     setError(null);
     try {
-      await repository.setFieldGuideCapacity(selectedFieldGuide.identityId, fieldLanguage, value);
+      await repository.setFieldGuideCapacity(selectedFieldGuide.identityId, value);
       await refresh();
       setNotice(pl ? "Pojemność Przewodnika Pola zaktualizowana." : "Field Guide capacity updated.");
     } catch (cause) { setError(errorText(cause)); }
@@ -150,29 +146,9 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
     if (!confirmed) return;
     setError(null);
     try {
-      await repository.restoreFieldGuideVersion(selectedFieldGuide.identityId, fieldLanguage, versionId);
+      await repository.restoreFieldGuideVersion(selectedFieldGuide.identityId, versionId);
       await refresh();
       setNotice(pl ? "Utworzono nową aktywną wersję z wersji historycznej." : "A new active version was created from the historical version.");
-    } catch (cause) { setError(errorText(cause)); }
-  };
-
-  const linkLegacyBaseline = async (baseline: FieldGuideLegacyBaseline) => {
-    if (!selectedIdentity || !activeProfile) return;
-    const confirmed = await dialogs.confirm({
-      title: pl ? "Powiązać zachowany prompt?" : "Link preserved prompt?",
-      description: pl
-        ? `Ta operacja jawnie przypisze zachowaną treść Profilu do tożsamości ${selectedIdentity.modelDisplayName}. Treść źródłowa pozostanie zachowana.`
-        : `This explicitly links the preserved Profile content to ${selectedIdentity.modelDisplayName}. The source content remains preserved.`,
-      confirmLabel: copy.dialogContinue,
-      cancelLabel: copy.cancel,
-      severity: "warning",
-    });
-    if (!confirmed) return;
-    setError(null);
-    try {
-      await resolveLegacyFieldGuideBaselineForViewer({ repository, baseline, identityId: selectedIdentity.id, language: fieldLanguage, profile: activeProfile });
-      await refresh();
-      setNotice(pl ? "Legacy baseline został jawnie powiązany." : "Legacy baseline was explicitly linked.");
     } catch (cause) { setError(errorText(cause)); }
   };
 
@@ -206,15 +182,14 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
     </section> : <section className="viewer-learning-section">
       <div className="panel viewer-learning-header"><div><span className="eyebrow"><BookOpen size={14} /> {pl ? "Nauka Viewera" : "Viewer Learning"}</span><h2>{pl ? "Nauka Viewera" : "Viewer Learning"}</h2><p>{pl ? "Przewodnik Pola przechowuje pamięć percepcyjną. Viewer Notes pozostają oddzielną, opcjonalną pamięcią proceduralną." : "Field Guide stores perceptual memory. Viewer Notes remain a separate optional procedural memory."}</p></div><nav className="module-tabs"><button className={learningTab === "field-guide" ? "module-tab active" : "module-tab"} onClick={() => setLearningTab("field-guide")}><BookOpen size={16} />{pl ? "Przewodnik Pola" : "Field Guide"}</button><button className={learningTab === "viewer-notes" ? "module-tab active" : "module-tab"} onClick={() => setLearningTab("viewer-notes")}><Database size={16} />{pl ? "Notatki Viewera" : "Viewer Notes"}</button></nav></div>
       <div className="viewer-notes-layout">
-        <aside className="panel viewer-notes-identities"><div className="panel-header"><span><Users size={18} /></span><h2>{pl ? "Viewerzy" : "Viewers"}</h2></div>{identities.filter((item) => item.role === "viewer").map((identity) => <button key={identity.id} className={selectedIdentityId === identity.id ? "active" : ""} onClick={() => setSelectedIdentityId(identity.id)}><strong>{identity.modelDisplayName}</strong><small>{identity.provider} · {identity.credentialDisplay}</small><span>{learningTab === "viewer-notes" ? (bundles[identity.id] ? currentViewerNotesLabel(bundles[identity.id]) : "—") : (fieldGuideBundles[`${identity.id}:${fieldLanguage}`]?.activeVersion ? `v${fieldGuideBundles[`${identity.id}:${fieldLanguage}`].activeVersion!.versionNumber}` : "—")}</span></button>)}{!identities.some((item) => item.role === "viewer") && <EmptyIdentity pl={pl} />}</aside>
+        <aside className="panel viewer-notes-identities"><div className="panel-header"><span><Users size={18} /></span><h2>{pl ? "Viewerzy" : "Viewers"}</h2></div>{identities.filter((item) => item.role === "viewer").map((identity) => <button key={identity.id} className={selectedIdentityId === identity.id ? "active" : ""} onClick={() => setSelectedIdentityId(identity.id)}><strong>{identity.modelDisplayName}</strong><small>{identity.provider} · {identity.credentialDisplay}</small><span>{learningTab === "viewer-notes" ? (bundles[identity.id] ? currentViewerNotesLabel(bundles[identity.id]) : "—") : (fieldGuideBundles[identity.id]?.activeVersion ? `v${fieldGuideBundles[identity.id].activeVersion!.versionNumber}` : "—")}</span></button>)}{!identities.some((item) => item.role === "viewer") && <EmptyIdentity pl={pl} />}</aside>
         <div className="viewer-notes-main">{learningTab === "field-guide" ? (selectedIdentity && selectedFieldGuide ? <>
           <LearningWarnings settlements={learningSettlements.filter(s => s.kind === "field_guide" && selectedFieldGuide.versions.some(v => v.id === s.version?.id))} pl={pl} />
           <section className="panel viewer-notes-current field-guide-current"><div className="viewer-notes-title"><div><span className="status-chip ready">FIELD GUIDE</span><h2>{selectedIdentity.modelDisplayName}</h2><p>{selectedIdentity.provider} · {selectedIdentity.modelRoute} · API {selectedIdentity.credentialDisplay}</p><small>{selectedIdentity.normalizedBaseUrl ?? (pl ? "domyślny endpoint providera" : "provider default endpoint")} · credential {selectedIdentity.credentialFingerprint.slice(0, 12)}…</small></div><div className="field-guide-controls"><label><span>{pl ? "Pojemność" : "Capacity"}</span><select value={selectedFieldGuide.settings.capacityTokens} onChange={(event) => void changeFieldGuideCapacity(Number(event.target.value) as FieldGuideCapacity)}>{FIELD_GUIDE_CAPACITIES.map((capacity) => <option key={capacity} value={capacity}>{capacity} tokens</option>)}</select></label></div></div>
             <div className="viewer-notes-metrics"><span><small>{pl ? "Aktywna wersja" : "Active version"}</small><strong>{selectedFieldGuide.activeVersion ? `v${selectedFieldGuide.activeVersion.versionNumber}` : "—"}</strong></span><span><small>{pl ? "Wykorzystanie" : "Usage"}</small><strong>~{selectedFieldGuide.activeVersion?.estimatedTokens ?? 0} / {selectedFieldGuide.settings.capacityTokens}</strong></span><span><small>SHA-256</small><strong className="mono-small">{selectedFieldGuide.activeVersion?.contentSha256.slice(0, 16) ?? "—"}</strong></span></div>
-            <div className="viewer-notes-document field-guide-readonly" aria-readonly="true">{selectedFieldGuide.activeVersion ? <SafeMarkdown content={selectedFieldGuide.activeVersion.content} /> : <p>{pl ? "Ta tożsamość nie ma jeszcze aktywnej wersji Przewodnika Pola. Pierwsza wersja zostanie utworzona z bezpiecznego bootstrapu przy rozpoczęciu obsługiwanej sesji lub po jawnym powiązaniu zachowanego legacy promptu." : "This identity has no active Field Guide version yet. The first version is created by safe bootstrap when a supported session starts or after an explicit link of a preserved legacy prompt."}</p>}</div>
+            <div className="viewer-notes-document field-guide-readonly" aria-readonly="true">{selectedFieldGuide.activeVersion ? <SafeMarkdown content={selectedFieldGuide.activeVersion.content} /> : <p>{pl ? "Ta tożsamość nie ma jeszcze aktywnej wersji Przewodnika Pola. Pierwsza wersja zostanie utworzona z bezpiecznego bootstrapu przy rozpoczęciu obsługiwanej sesji." : "This identity has no active Field Guide version yet. The first version is created by safe bootstrap when a supported session starts."}</p>}</div>
             {selectedFieldGuide.activeVersion && <div className="field-guide-provenance"><small>{pl ? "Utworzono" : "Created"}: {formatDate(selectedFieldGuide.activeVersion.createdAt, pl)}</small><small>{pl ? "Źródło" : "Source"}: {selectedFieldGuide.activeVersion.sourceSnapshot.sourceKind}</small>{selectedFieldGuide.activeVersion.sourceTrainingRunId && <small>Training: {selectedFieldGuide.activeVersion.sourceTrainingRunId}</small>}{selectedFieldGuide.activeVersion.sourceSessionId && <small>Session: {selectedFieldGuide.activeVersion.sourceSessionId}</small>}{selectedFieldGuide.activeVersion.lexiconId && <small>Lexicon: {selectedFieldGuide.activeVersion.lexiconId} · {selectedFieldGuide.activeVersion.lexiconVersion ?? "—"}</small>}</div>}
           </section>
-          {legacyBaselines.some((item) => item.resolutionStatus === "unresolved") && <section className="panel"><div className="panel-header"><span><ShieldCheck size={18} /></span><h2>{pl ? "Zachowane legacy baseline" : "Preserved legacy baseline"}</h2></div><p className="muted">{pl ? "Treść została zachowana bez zmian. Powiąż ją jawnie tylko wtedy, gdy należy do wybranego Viewera." : "Content was preserved unchanged. Link it explicitly only if it belongs to the selected Viewer."}</p><div className="viewer-note-history">{legacyBaselines.filter((item) => item.resolutionStatus === "unresolved").map((baseline) => <article key={baseline.id}><div><strong>legacy-profile-baseline</strong><small>{formatDate(baseline.createdAt, pl)}</small><details><summary>{pl ? "Pokaż zachowaną treść" : "Show preserved content"}</summary><pre>{baseline.originalContent}</pre></details></div><button className="secondary-button" onClick={() => void linkLegacyBaseline(baseline)}>{pl ? "Powiąż" : "Link"}</button></article>)}</div></section>}
           <section className="panel"><div className="panel-header"><span><History size={18} /></span><h2>{pl ? "Historia Przewodnika Pola" : "Field Guide history"}</h2></div>{selectedFieldGuide.versions.length ? <div className="viewer-note-history">{selectedFieldGuide.versions.map((version) => <article key={version.id}><div><strong>v{version.versionNumber} · {version.activationStatus}</strong><small>{formatDate(version.createdAt, pl)} · ~{version.estimatedTokens} tokens · {version.contentSha256}</small><small>{version.sourceSnapshot.sourceKind}{version.restoredFromVersionId ? ` · restored from ${version.restoredFromVersionId}` : ""}</small></div><button className="secondary-button" disabled={version.id === selectedFieldGuide.settings.activeVersionId} onClick={() => void restoreFieldGuide(version.id)}>{version.id === selectedFieldGuide.settings.activeVersionId ? (pl ? "Aktywna" : "Active") : (pl ? "Przywróć jako nową wersję" : "Restore as new version")}</button></article>)}</div> : <p className="muted">{pl ? "Brak wersji." : "No versions yet."}</p>}</section>
         </> : <EmptyIdentity pl={pl} />) : (selectedBundle ? <>
           <section className="panel viewer-notes-current"><div className="viewer-notes-title"><div><h2>{selectedBundle.identity.modelDisplayName}</h2><p>{selectedBundle.identity.provider} · {selectedBundle.identity.modelRoute} · API {selectedBundle.identity.credentialDisplay}</p></div><label><span>{pl ? "Pojemność" : "Capacity"}</span><select value={selectedBundle.settings.capacityTokens} onChange={(event) => void changeCapacity(Number(event.target.value) as ViewerNoteCapacity)}>{VIEWER_NOTES_CAPACITIES.map((capacity) => <option key={capacity} value={capacity}>{capacity} tokens</option>)}</select></label></div><div className="viewer-notes-metrics"><span><small>{pl ? "Aktywna wersja" : "Active version"}</small><strong>{currentViewerNotesLabel(selectedBundle)}</strong></span><span><small>{pl ? "Szacowane tokeny" : "Estimated tokens"}</small><strong>~{selectedBundle.activeVersion?.estimatedTokens ?? 0} / {selectedBundle.settings.capacityTokens}</strong></span><span><small>{pl ? "Domyślnie w sesji" : "Session default"}</small><strong>{selectedBundle.settings.defaultEnabled ? "ON" : "OFF"}</strong></span></div><div className="viewer-notes-document">{selectedBundle.activeVersion ? <SafeMarkdown content={selectedBundle.activeVersion.content} /> : <p>{pl ? "Ten Viewer nie utworzył jeszcze pierwszej wersji notatek. Po kwalifikującej się sesji może wybrać UPDATE albo NO_CHANGE." : "This Viewer has not created its first notes version yet. After an eligible session it may choose UPDATE or NO_CHANGE."}</p>}</div></section>

@@ -1,6 +1,5 @@
 import type { DreamingV2MemoryWrite } from "../dreamingV2Memory";
 import type { DreamingV2Run, HypothesisScope } from "../../dreaming/v2StorageContract";
-import type { DreamingGuideEvidence } from "../../dreaming/preparationContract";
 import type { DreamingV2SettlementRow, DreamingV2Store } from "../dreamingV2";
 import type { DatabaseWriteResult } from "../databaseNative";
 import { DREAMING_V2_MEMORY_SQL, DREAMING_V2_SETTLE_SQL } from "../databaseWriteOperations";
@@ -62,8 +61,8 @@ export class SqliteDreamingV2Store implements DreamingV2Store {
     return JSON.parse(result.rowsJson) as DreamingV2SettlementRow[];
   }
 
-  insert(run: DreamingV2Run, evidence?: DreamingGuideEvidence) {
-    return this.runs.insert(run, evidence);
+  insert(run: DreamingV2Run) {
+    return this.runs.insert(run);
   }
 
   replace(run: DreamingV2Run, previous: DreamingV2Run) {

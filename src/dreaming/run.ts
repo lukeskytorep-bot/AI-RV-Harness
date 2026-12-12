@@ -13,7 +13,6 @@ export interface DreamingSnapshot {
   language: "pl" | "en";
   modelRoute: string;
   sources: DreamingSource[];
-  fieldGuideLanguage?: "pl" | "en";
   fieldGuideVersionId: string | null;
   viewerNotesVersionId: string | null;
   preparation?: DreamingPreparation;
@@ -120,7 +119,6 @@ export function assertDreamingText(value: string) {
 
 export function assertDreamingSnapshot(snapshot: DreamingSnapshot) {
   if (snapshot.version !== 1 || !["pl", "en"].includes(snapshot.language) || !snapshot.modelRoute
-    || (snapshot.fieldGuideLanguage !== undefined && !["pl", "en"].includes(snapshot.fieldGuideLanguage))
     || !Array.isArray(snapshot.sources) || snapshot.sources.length === 0 || !snapshot.sources.every(source => source.sessionId && source.eventId)
     || new Set(snapshot.sources.map(source => source.sessionId)).size > 30
     || new Set(snapshot.sources.map(source => source.eventId)).size !== snapshot.sources.length) {

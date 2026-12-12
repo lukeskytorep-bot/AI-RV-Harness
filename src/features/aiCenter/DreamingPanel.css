@@ -107,10 +107,6 @@
 .dreaming-blockers li { display: flex; align-items: flex-start; gap: 8px; }
 .dreaming-blockers li + li { margin-top: 6px; }
 .dreaming-blockers svg { flex: 0 0 auto; color: var(--dream-amber); }
-.dreaming-guide-choice { display: grid; gap: 8px; padding: 12px; min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); }
-.dreaming-guide-choice h4 { font-size: 13px; }
-.dreaming-guide-choice .dreaming-guide-content { font-size: 12px; line-height: 1.5; max-height: 20rem; overflow: auto; white-space: pre-wrap; }
-.dreaming-guide-choice button { justify-self: start; }
 .dreaming-attention { display: grid; gap: 9px; padding: 12px; border: 1px solid color-mix(in srgb, var(--dream-amber) 52%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--dream-amber) 8%, var(--surface)); font-size: 12px; }
 .dreaming-attention > strong { display: flex; align-items: center; gap: 7px; }
 .dreaming-attention > button { justify-self: start; max-width: 100%; white-space: normal; }

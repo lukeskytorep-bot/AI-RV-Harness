@@ -76,14 +76,14 @@ describe("VIEWER-LEARNING-1 Field Guide boundaries", () => {
     const legacyBrowserPurge = browserControlledPurge
       .replace('import { dreamingHypothesisKey } from "./dreamingHypothesisKeys";\n', "")
       .replace('import { hypothesisScope, type DreamingV2Run } from "../../dreaming/v2StorageContract";\n', "")
-      .replace('import { DREAMING_GUIDE_PREFIX, DREAMING_RUN_PREFIX } from "./dreamingRunStore";\nimport type { DreamingRun } from "../../dreaming/run";\n', "")
+      .replace('import { DREAMING_RUN_PREFIX } from "./dreamingRunStore";\nimport type { DreamingRun } from "../../dreaming/run";\n', "")
       .replace(' & Partial<Pick<Storage, "length" | "key">>', "")
       .replace("  if(project.executionTermination)return true;\n", "")
       .replace('type DreamingPurgeStorage = StorageLike & { removeDreamingKeys?: (keys: readonly string[]) => void };\n', "")
       .replace(", after?: () => void): void {", "): void {")
       .replace("    after?.();\n", "")
       .replace("purgeBrowserPermanentDelete(storage: DreamingPurgeStorage", "purgeBrowserPermanentDelete(storage: StorageLike")
-      .replace(/  const evaluationKeys=.*\n  const dreamingKeys = \[\.\.\.scope\.aiIdentityIds\]\.map\(id => DREAMING_GUIDE_PREFIX \+ id\);\n[\s\S]*?  atomicWrite\(storage, changes, \[\.\.\.providerStateResetArtifacts, \.\.\.evaluationKeys, \.\.\.dreamingKeys\]\);\n  \}/, "  atomicWrite(storage, changes, providerStateResetArtifacts);");
+      .replace(/  const evaluationKeys=.*\n  const dreamingKeys: string\[\] = \[\];\n[\s\S]*?  atomicWrite\(storage, changes, \[\.\.\.providerStateResetArtifacts, \.\.\.evaluationKeys, \.\.\.dreamingKeys\]\);\n  \}/, "  atomicWrite(storage, changes, providerStateResetArtifacts);");
     expect(sha256(normalizeTelepathicPurgeWiring(legacyBrowserPurge, "browser"))).toBe("8f61ac511dd3226833ff1cca14190b162d6ecb32712ccaad558c59caf8410a98");
     expect(sha256(normalizeTelepathicPurgeWiring(sqliteControlledPurge,"sqlite"))).toBe("5ed7115da8cc2bc36ddc06170c766783f19186bf4cd8672396c291ae26cfcfc4");
     expect(sha256(migration023)).toBe("1a9d300daa180a4507c01497b52deaf84722bd710ed4617f84058932dc7838a4");
@@ -157,14 +157,14 @@ describe("VIEWER-LEARNING-1 Field Guide boundaries", () => {
     const resolveInputStart = fieldGuideTypes.indexOf("export interface ResolveLegacyFieldGuideBaselineInput");
     const createInput = fieldGuideTypes.slice(createInputStart, resolveInputStart);
     expect(createInput).not.toContain("capacityTokens");
-    expect(browserFieldGuideRepository).toContain("const settings = this.ensureSettings(input.aiIdentityId, input.language)");
-    expect(sqliteFieldGuideRepository).toContain("const settings = await this.ensureSettings(input.aiIdentityId, input.language)");
+    expect(browserFieldGuideRepository).toContain("const settings = this.ensureSettings(input.aiIdentityId)");
+    expect(sqliteFieldGuideRepository).toContain("const settings = await this.ensureSettings(input.aiIdentityId)");
     expect(browserFieldGuideRepository).not.toContain("input.capacityTokens");
     expect(sqliteFieldGuideRepository).not.toContain("input.capacityTokens");
     expect(aiCenter).toContain("setFieldGuideCapacity");
   });
 
-  it("keeps migration 024 immutable inside the current epoch while later migrations extend the exact-green chain", () => {
+  it("checks single-memory schema 024 while later migrations extend the exact-green chain", () => {
     expect(migration024).toContain("CREATE TABLE field_guide_versions");
     expect(migration024).toContain("field_guide_versions_append_only_delete");
     expect(migration024).toContain("controlled_purge_context");

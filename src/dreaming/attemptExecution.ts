@@ -220,22 +220,17 @@ export class DreamingV2MemoryConflict extends Error {}
 async function assertCurrentV2Documents(repository: AppRepository, run: DreamingV2Run) {
   const { viewerId } = run.scope;
   const { memory } = run.snapshot.preparation;
-  const [pl, en, notes] = await Promise.all([
-    repository.getExistingFieldGuideBundle(viewerId, "pl"),
-    repository.getExistingFieldGuideBundle(viewerId, "en"),
+  const [guide, notes] = await Promise.all([
+    repository.getExistingFieldGuideBundle(viewerId),
     repository.getExistingViewerNoteBundle(viewerId),
   ]);
-  const guide = run.snapshot.fieldGuideLanguage === "pl" ? pl : en;
-  for (const [language, bundle] of [["pl", pl], ["en", en]] as const) {
-    const active = bundle?.activeVersion;
-    const settled = language === run.snapshot.fieldGuideLanguage ? run.memoryV2?.field_guide : undefined;
-    const id = settled ? settled.versionId : memory.guideBases[language];
-    const hash = settled ? (id ? settled.documentSha256 : null) : memory.guideHashes?.[language];
-    if ((bundle?.settings.activeVersionId ?? null) !== id || (active?.id ?? null) !== id
-      || (active && (await sha256Text(active.content) !== hash || active.contentSha256 !== hash))
-      || (!active && hash !== null)) {
-      throw new DreamingV2MemoryConflict("Dreaming V2 Field Guide changed after preparation.");
-    }
+  const settled = run.memoryV2?.field_guide;
+  const id = settled ? settled.versionId : memory.fieldGuide.versionId;
+  const hash = settled ? settled.documentSha256 : memory.fieldGuide.sha256;
+  const active = guide?.activeVersion;
+  if ((guide?.settings.activeVersionId ?? null) !== id || (active?.id ?? null) !== id
+    || (active && (await sha256Text(active.content) !== hash || active.contentSha256 !== hash))) {
+    throw new DreamingV2MemoryConflict("Dreaming V2 Field Guide changed after preparation.");
   }
   if ((guide?.settings.capacityTokens ?? 2048) !== memory.fieldGuide.capacityTokens
     || (notes?.settings.capacityTokens ?? 1024) !== memory.viewerNotes.capacityTokens

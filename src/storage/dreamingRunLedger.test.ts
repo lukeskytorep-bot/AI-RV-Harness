@@ -376,7 +376,7 @@ it.each([
 
 const guideAttempt = { operation: "field_guide", turn: 0, slot: 0 } as const;
 const notesAttempt = { operation: "viewer_notes", turn: 0, slot: 0 } as const;
-const settlementSnapshot = { ...snapshot, fieldGuideLanguage: "en" as const, fieldGuideVersionId: null };
+const settlementSnapshot = { ...snapshot, fieldGuideVersionId: null };
 const updateGuide = JSON.stringify({ decision: "UPDATE", fieldGuide: "New guide", changeSummary: "learned" });
 const keepGuide = JSON.stringify({ decision: "NO_CHANGE", changeSummary: "keep guide" });
 const updateNotes = JSON.stringify({ decision: "UPDATE", notes: "New notes", changeSummary: "learned" });
@@ -396,15 +396,15 @@ function sqliteMemory() {
     const io = sqliteIo(db);
     return new DreamingRuns(new SqliteDreamingRunStore(io), Date.now, new SqliteDreamingMemoryStore(io));
   };
-  return { source, open, insertUnselectedGuide: async (content: string, hash: string, language = "pl") => {
+  return { source, open, insertGuide: async (content: string, hash: string, language = "pl") => {
     const id = `${language}-training-guide`;
-    source.prepare("INSERT OR IGNORE INTO field_guide_settings (ai_identity_id, language, updated_at) VALUES ('v', ?, 't')").run(language);
+    source.prepare("INSERT OR IGNORE INTO field_guide_settings (ai_identity_id, updated_at) VALUES ('v', 't')").run();
     source.prepare(`INSERT INTO field_guide_versions (id, ai_identity_id, language, version_number, content, content_sha256,
       estimated_tokens, estimator_version, capacity_tokens_at_creation, source_snapshot_json, created_at, previous_version_id)
-      VALUES (?, 'v', ?, (SELECT COALESCE(MAX(version_number), 0) + 1 FROM field_guide_versions WHERE ai_identity_id = 'v' AND language = ?),
+      VALUES (?, 'v', ?, (SELECT COALESCE(MAX(version_number), 0) + 1 FROM field_guide_versions WHERE ai_identity_id = 'v'),
         ?, ?, 1, 'conservative-char-v1', 2048, '{}', 't',
-        (SELECT active_version_id FROM field_guide_settings WHERE ai_identity_id = 'v' AND language = ?))`).run(id, language, language, content, hash, language);
-    source.prepare("UPDATE field_guide_settings SET active_version_id = ? WHERE language = ?").run(id, language);
+        (SELECT active_version_id FROM field_guide_settings WHERE ai_identity_id = 'v'))`).run(id, language, content, hash);
+    source.prepare("UPDATE field_guide_settings SET active_version_id = ? WHERE ai_identity_id = 'v'").run(id);
     return id;
   }, increaseNotesCapacity: async () => {
     source.exec("INSERT INTO ai_note_settings (ai_identity_id, capacity_tokens, updated_at) VALUES ('v', 2048, 't') ON CONFLICT(ai_identity_id) DO UPDATE SET capacity_tokens = 2048");
@@ -422,7 +422,7 @@ function browserMemory() {
   };
   return {
     ...fixture, open,
-    insertUnselectedGuide: async (content: string, hash: string, language: "pl" | "en" = "pl") => (await new BrowserFieldGuideRepository({ storage: atomic.storage })
+    insertGuide: async (content: string, hash: string, language: "pl" | "en" = "pl") => (await new BrowserFieldGuideRepository({ storage: atomic.storage })
       .createFieldGuideVersion({ aiIdentityId: "v", language, content, contentSha256: hash, estimatedTokens: 1,
         activationSource: "initial_version", sourceSnapshot: { schemaVersion: 1, sourceKind: "factory-baseline", profileId: "p", capturedAt: "t" } })).id,
     increaseNotesCapacity: async () => {
@@ -446,7 +446,6 @@ async function preparedSnapshot(): Promise<DreamingSnapshot> {
       memory: {
         fieldGuide: { versionId: null, content: "", sha256, capacityTokens: 2048 },
         viewerNotes: { versionId: null, content: "", sha256, capacityTokens: 1024 },
-        guideBases: { pl: null, en: null },
       },
       lexicon: { content: "", sha256 },
     } as DreamingPreparation,
@@ -482,10 +481,10 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
       },
       listProviderModels: async () => [model],
       listAiIdentities: async () => [identity],
-      listFieldGuideVersions: async (id: string, language: "pl" | "en") => {
-        if ("fieldGuide" in fixture) return fixture.fieldGuide.listFieldGuideVersions(id, language);
+      listFieldGuideVersions: async (id: string) => {
+        if ("fieldGuide" in fixture) return fixture.fieldGuide.listFieldGuideVersions(id);
         return fixture.source.prepare(`SELECT id, content, content_sha256, source_snapshot_json
-          FROM field_guide_versions WHERE ai_identity_id = ? AND language = ?`).all(id, language).map(row => ({
+          FROM field_guide_versions WHERE ai_identity_id = ?`).all(id).map(row => ({
           id: row.id, content: row.content, contentSha256: row.content_sha256,
           sourceSnapshot: JSON.parse(String(row.source_snapshot_json)),
         }));
@@ -554,7 +553,7 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     };
     if (scenario === "guide conflict") {
       const text = "Guide changed by Training.";
-      const observed = await fixture.insertUnselectedGuide(text, await sha256Text(text), "en");
+      const observed = await fixture.insertGuide(text, await sha256Text(text), "en");
       const result = await checkConflict("field_guide", [{ field: "guideId", expected: null, observed }], 1);
       expect(result.results).toEqual({});
       expect(await store.getMemorySettlement(scope, runId, "field_guide")).toBeNull();
@@ -570,7 +569,7 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     const settledGuide = await store.getMemorySettlement(scope, runId, "field_guide");
     if (scenario === "notes conflict") {
       const text = "Guide replaced after settlement.";
-      const observed = await fixture.insertUnselectedGuide(text, await sha256Text(text), "en");
+      const observed = await fixture.insertGuide(text, await sha256Text(text), "en");
       const result = await checkConflict("viewer_notes", [{ field: "guideId", expected: settledGuide!.versionId, observed }], 3);
       expect(result.results.field_guide).toEqual(settledGuide);
       expect(await store.getMemorySettlement(scope, runId, "viewer_notes")).toBeNull();
@@ -601,40 +600,34 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     expect(noDispatch).not.toHaveBeenCalled();
   }, persistedExecutionTimeoutMs);
 
-  it("atomically persists the selected common guide and rejects stale memory or a competing choice", async () => {
+  it("rejects stale memory and reopens the exact saved snapshot", async () => {
     const { open } = setup();
     const runs = open();
     const snapshot = await preparedSnapshot();
     const stale = structuredClone(snapshot);
     stale.preparation!.memory.fieldGuide.capacityTokens = 4096;
     await expect(runs.create(scope, "stale", stale)).rejects.toThrow();
-    expect(await open().commonGuideLanguage(scope)).toBeNull();
     expect(await open().get(scope, "stale")).toBeNull();
     await runs.create(scope, "prepared", snapshot);
-    expect(await open().commonGuideLanguage(scope)).toBe("en");
     expect(await open().get(scope, "prepared")).toMatchObject({ phase: "paused", attempts: [], snapshot });
-    expect(await open().commonGuideLanguage({ ...scope, profileId: "other" })).toBeNull();
-    await expect(open().create(scope, "competing", { ...snapshot, fieldGuideLanguage: "pl" })).rejects.toThrow();
-    expect(await open().get(scope, "competing")).toBeNull();
   });
 
-  it.each([false, true])("checks actual unselected Guide text at insert (different hash: %s)", async differentHash => {
-    const { open, insertUnselectedGuide } = setup();
+  it.each([false, true])("checks actual Guide text at insert (different hash: %s)", async differentHash => {
+    const { open, insertGuide } = setup();
     const actualText = "text at commit";
     const preflightText = "text inspected by operator";
     const preflightHash = await sha256Text(preflightText);
     const actualHash = await sha256Text(actualText);
-    const versionId = await insertUnselectedGuide(actualText, differentHash ? actualHash : preflightHash);
+    const versionId = await insertGuide(actualText, differentHash ? actualHash : preflightHash, "en");
     const snapshot = await preparedSnapshot();
-    snapshot.preparation!.memory.guideBases.pl = versionId;
-    snapshot.preparation!.memory.guideHashes = { pl: preflightHash, en: null };
-    await expect(open().create(scope, "stale", snapshot, { pl: { id: versionId, content: preflightText }, en: null }))
+    snapshot.fieldGuideVersionId = versionId;
+    Object.assign(snapshot.preparation!.memory.fieldGuide, { versionId, content: preflightText, sha256: preflightHash });
+    await expect(open().create(scope, "stale", snapshot))
       .rejects.toThrow();
     expect(await open().get(scope, "stale")).toBeNull();
-    expect(await open().commonGuideLanguage(scope)).toBeNull();
     if (differentHash) {
-      snapshot.preparation!.memory.guideHashes.pl = actualHash;
-      expect((await open().create(scope, "fresh", snapshot, { pl: { id: versionId, content: actualText }, en: null })).id).toBe("fresh");
+      Object.assign(snapshot.preparation!.memory.fieldGuide, { content: actualText, sha256: actualHash });
+      expect((await open().create(scope, "fresh", snapshot)).id).toBe("fresh");
     }
   });
 
@@ -739,7 +732,6 @@ it("backs up both settled documents with their Dreaming provenance and deletes s
   cleanup.push(() => restored.close());
   const restoredIo = sqliteIo(restored);
   const reopened = new DreamingRuns(new SqliteDreamingRunStore(restoredIo), Date.now, new SqliteDreamingMemoryStore(restoredIo));
-  expect(await reopened.commonGuideLanguage(scope)).toBe("en");
   for (const [stage, table, result] of [
     ["field_guide", "field_guide_versions", guide],
     ["viewer_notes", "ai_note_versions", notes],
@@ -775,7 +767,7 @@ it("rolls back SQLite version, activation and checkpoint on write failure", asyn
   source.exec("DROP TRIGGER test_activation_failure");
   const result = await runs.settleMemory(scope, "memory", lease, "field_guide");
   expect(source.prepare("SELECT id, language, content FROM field_guide_versions").all())
-    .toEqual([{ id: result.versionId, language: "en", content: "New guide" }]);
+    .toEqual([{ id: result.versionId, language: "pl", content: "New guide" }]);
   source.exec("DELETE FROM session_events WHERE id='e'");
   expect(await open().getMemorySettlement(scope, "memory", "field_guide")).toBeNull();
   expect(source.prepare("SELECT id FROM field_guide_versions").all()).toHaveLength(1);
@@ -804,7 +796,7 @@ it.each([
   if (integrity === undefined) expect(await open().get(scope, "memory")).not.toBeNull();
   await expect(open().settleMemory(scope, "memory", lease, stage)).rejects.toThrow();
   expect(storage.getItem(key)).toBe(before);
-  expect((await fieldGuide.getExistingFieldGuideBundle("v", "en"))?.versions.length ?? 0)
+  expect((await fieldGuide.getExistingFieldGuideBundle("v"))?.versions.length ?? 0)
     .toBe(stage === "viewer_notes" ? 1 : 0);
   expect(await notes.listViewerNoteVersions("v")).toEqual([]);
 });
@@ -818,11 +810,11 @@ it("keeps Browser memory unchanged on failed commit and recovers after lost ackn
   failWrite(true);
   await expect(runs.settleMemory(scope, "memory", lease, "field_guide")).rejects.toThrow("Quota exceeded");
   expect(await open().getMemorySettlement(scope, "memory", "field_guide")).toBeNull();
-  expect(await fieldGuide.getExistingFieldGuideBundle("v", "en")).toBeNull();
+  expect(await fieldGuide.getExistingFieldGuideBundle("v")).toBeNull();
   failWrite(false);
   loseAcknowledgement();
   const result = await runs.settleMemory(scope, "memory", lease, "field_guide");
-  const bundle = await fieldGuide.getExistingFieldGuideBundle("v", "en");
+  const bundle = await fieldGuide.getExistingFieldGuideBundle("v");
   expect(bundle?.settings.activeVersionId).toBe(result.versionId);
   expect(bundle?.versions).toHaveLength(1);
   expect(bundle?.activationEvents).toHaveLength(1);
@@ -835,7 +827,7 @@ it("records SQLite conflict for stale NO_CHANGE and does not permit Notes", asyn
   const lease = await runs.claim(scope, "memory", "owner");
   await accepted(runs, "memory", lease, guideAttempt, keepGuide);
   source.exec(`
-    INSERT INTO field_guide_settings (ai_identity_id, language, updated_at) VALUES ('v', 'en', 't');
+    INSERT INTO field_guide_settings (ai_identity_id, updated_at) VALUES ('v', 't');
     INSERT INTO field_guide_versions (id, ai_identity_id, language, version_number, content, content_sha256,
       estimated_tokens, estimator_version, capacity_tokens_at_creation, source_snapshot_json, created_at)
       VALUES ('training', 'v', 'en', 1, 'Training guide', 'hash', 20, 'conservative-char-v1', 2048, '{}', 't');
@@ -854,16 +846,16 @@ it("records Browser Notes conflict when the exact settled Guide has been superse
   await accepted(runs, "memory", lease, guideAttempt, updateGuide);
   const original = await runs.settleMemory(scope, "memory", lease, "field_guide");
   await accepted(runs, "memory", lease, notesAttempt, updateNotes);
-  const restored = await fieldGuide.restoreFieldGuideVersion("v", "en", original.versionId!);
+  const restored = await fieldGuide.restoreFieldGuideVersion("v", original.versionId!);
   expect(await runs.settleMemory(scope, "memory", lease, "viewer_notes")).toEqual({ status: "conflict", versionId: null });
   expect(await notes.listViewerNoteVersions("v")).toEqual([]);
-  expect((await fieldGuide.getExistingFieldGuideBundle("v", "en"))?.settings.activeVersionId).toBe(restored.id);
+  expect((await fieldGuide.getExistingFieldGuideBundle("v"))?.settings.activeVersionId).toBe(restored.id);
   expect(await runs.getMemorySettlement(scope, "memory", "field_guide")).toEqual(original);
 });
 
 it("migrates existing Field Guide activations without changing their IDs, lineage or delete guard", () => {
   const { source } = sqlite(db => db.exec(`
-    INSERT INTO field_guide_settings (ai_identity_id, language, updated_at) VALUES ('v', 'en', 't');
+    INSERT INTO field_guide_settings (ai_identity_id, updated_at) VALUES ('v', 't');
     INSERT INTO field_guide_versions (id, ai_identity_id, language, version_number, content, content_sha256,
       estimated_tokens, estimator_version, capacity_tokens_at_creation, source_snapshot_json, created_at)
       VALUES ('old-guide', 'v', 'en', 1, 'Old guide', 'hash', 20, 'conservative-char-v1', 2048, '{}', 't');
@@ -1210,22 +1202,21 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
     const repository = (store: DreamingV2Repository) => ({
       dreamingV2: store, listProfiles: async () => [{ id: "p" }], listProviderConfigs: async () => [config],
       listProviderModels: async () => [model], listAiIdentities: async () => [identity],
-      getExistingFieldGuideBundle: async (_viewer: string, language: "pl" | "en") => {
+      getExistingFieldGuideBundle: async () => {
         if (analysisOnly) return null;
         if ("source" in fixture) {
           const activeVersion = fixture.source.prepare(
-            "SELECT v.id, v.content, v.content_sha256 AS contentSha256 FROM field_guide_settings s JOIN field_guide_versions v ON v.id = s.active_version_id WHERE s.ai_identity_id = 'v' AND s.language = ?",
-          ).get(language);
+            "SELECT v.id, v.content, v.content_sha256 AS contentSha256 FROM field_guide_settings s JOIN field_guide_versions v ON v.id = s.active_version_id WHERE s.ai_identity_id = 'v'",
+          ).get();
           return activeVersion ? { settings: { activeVersionId: activeVersion.id, capacityTokens: 2048 }, activeVersion } : null;
         }
         const atomic = new AtomicDreamingMemoryStorage(fixture.storage);
-        return new BrowserFieldGuideRepository({ storage: atomic.storage }).getExistingFieldGuideBundle("v", language);
+        return new BrowserFieldGuideRepository({ storage: atomic.storage }).getExistingFieldGuideBundle("v");
       },
       getExistingViewerNoteBundle: async () => null,
     } as unknown as AppRepository);
     Object.assign(frozen.preparation.route, { credentialId: config.credentialId, normalizedBaseUrl: null,
       capabilities, streamingMode: "non_streaming", customOutputTokenField: null });
-    frozen.preparation.memory.guideHashes = { pl: null, en: null };
     frozen.preparation.lexicon = { ...fieldPerceptionLexicon("pl"), mode: "full" };
     Object.assign(frozen.preparation.resources, { preparationProtocol: 1, executionProtocol: 1, lexiconIndexVersion: 1, timeoutMs: 120_000 });
     if (!analysisOnly) frozen.preparation.resources.consolidationProtocol = 1;
@@ -1258,7 +1249,7 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
       };
     }));
     const runId = "v2-execution";
-    await store.create(v2Scope, runId, frozen, { pl: null, en: null });
+    await store.create(v2Scope, runId, frozen);
     const check = await store.claim(v2Scope, runId, "check");
     await store.updateLease(v2Scope, runId, check, "renew");
     await store.updateLease(v2Scope, runId, check, "stop");

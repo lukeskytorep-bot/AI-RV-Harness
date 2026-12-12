@@ -2,11 +2,10 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE field_guide_settings (
   ai_identity_id TEXT NOT NULL REFERENCES ai_identities(id) ON DELETE CASCADE,
-  language TEXT NOT NULL CHECK(language IN ('pl','en')),
   capacity_tokens INTEGER NOT NULL DEFAULT 2048 CHECK(capacity_tokens IN (2048,4096,8192)),
   active_version_id TEXT,
   updated_at TEXT NOT NULL,
-  PRIMARY KEY(ai_identity_id, language)
+  PRIMARY KEY(ai_identity_id)
 );
 
 CREATE TABLE field_guide_versions (
@@ -27,7 +26,7 @@ CREATE TABLE field_guide_versions (
   previous_version_id TEXT REFERENCES field_guide_versions(id) ON DELETE CASCADE,
   restored_from_version_id TEXT REFERENCES field_guide_versions(id) ON DELETE CASCADE,
   created_at TEXT NOT NULL,
-  UNIQUE(ai_identity_id, language, version_number)
+  UNIQUE(ai_identity_id, version_number)
 );
 
 CREATE TABLE field_guide_activation_events (
@@ -67,8 +66,8 @@ SELECT
 FROM profiles
 WHERE default_viewer_system_prompt IS NOT NULL AND trim(default_viewer_system_prompt) <> '';
 
-CREATE INDEX idx_field_guide_versions_identity_language ON field_guide_versions(ai_identity_id, language, version_number DESC);
-CREATE INDEX idx_field_guide_activation_identity_language ON field_guide_activation_events(ai_identity_id, language, created_at DESC);
+CREATE INDEX idx_field_guide_versions_identity ON field_guide_versions(ai_identity_id, version_number DESC);
+CREATE INDEX idx_field_guide_activation_identity ON field_guide_activation_events(ai_identity_id, created_at DESC);
 CREATE INDEX idx_field_guide_legacy_profile ON field_guide_legacy_baselines(profile_id, resolution_status);
 
 CREATE TRIGGER field_guide_settings_viewer_identity_guard
@@ -98,10 +97,9 @@ WHEN NEW.active_version_id IS NOT NULL
    SELECT 1 FROM field_guide_versions v
    WHERE v.id = NEW.active_version_id
      AND v.ai_identity_id = NEW.ai_identity_id
-     AND v.language = NEW.language
  )
 BEGIN
-  SELECT RAISE(ABORT, 'active Field Guide version belongs to another AI identity or language');
+  SELECT RAISE(ABORT, 'active Field Guide version belongs to another AI identity');
 END;
 
 CREATE TRIGGER field_guide_settings_active_identity_guard
@@ -111,10 +109,9 @@ WHEN NEW.active_version_id IS NOT NULL
    SELECT 1 FROM field_guide_versions v
    WHERE v.id = NEW.active_version_id
      AND v.ai_identity_id = NEW.ai_identity_id
-     AND v.language = NEW.language
  )
 BEGIN
-  SELECT RAISE(ABORT, 'active Field Guide version belongs to another AI identity or language');
+  SELECT RAISE(ABORT, 'active Field Guide version belongs to another AI identity');
 END;
 
 CREATE TRIGGER field_guide_versions_lineage_identity_guard
@@ -125,7 +122,6 @@ WHEN (
     SELECT 1 FROM field_guide_versions v
     WHERE v.id = NEW.previous_version_id
       AND v.ai_identity_id = NEW.ai_identity_id
-      AND v.language = NEW.language
   )
 ) OR (
   NEW.restored_from_version_id IS NOT NULL
@@ -133,11 +129,10 @@ WHEN (
     SELECT 1 FROM field_guide_versions v
     WHERE v.id = NEW.restored_from_version_id
       AND v.ai_identity_id = NEW.ai_identity_id
-      AND v.language = NEW.language
   )
 )
 BEGIN
-  SELECT RAISE(ABORT, 'Field Guide version lineage crosses AI identity or language');
+  SELECT RAISE(ABORT, 'Field Guide version lineage crosses AI identity');
 END;
 
 CREATE TRIGGER field_guide_activation_identity_guard
@@ -146,18 +141,16 @@ WHEN NOT EXISTS (
   SELECT 1 FROM field_guide_versions v
   WHERE v.id = NEW.to_version_id
     AND v.ai_identity_id = NEW.ai_identity_id
-    AND v.language = NEW.language
 ) OR (
   NEW.from_version_id IS NOT NULL
   AND NOT EXISTS (
     SELECT 1 FROM field_guide_versions v
     WHERE v.id = NEW.from_version_id
       AND v.ai_identity_id = NEW.ai_identity_id
-      AND v.language = NEW.language
   )
 )
 BEGIN
-  SELECT RAISE(ABORT, 'Field Guide activation crosses AI identity or language');
+  SELECT RAISE(ABORT, 'Field Guide activation crosses AI identity');
 END;
 
 CREATE TRIGGER field_guide_versions_append_only_update

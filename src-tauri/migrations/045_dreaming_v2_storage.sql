@@ -201,10 +201,6 @@ BEGIN
         SELECT 1 FROM dreaming_memory_bases b
         JOIN profiles p ON p.id = b.profile_id AND p.archived_at IS NULL
         JOIN ai_identities a ON a.id = b.viewer_id AND a.profile_id = b.profile_id AND a.role = 'viewer'
-        LEFT JOIN field_guide_settings pl ON pl.ai_identity_id = a.id AND pl.language = 'pl'
-        LEFT JOIN field_guide_settings en ON en.ai_identity_id = a.id AND en.language = 'en'
-        LEFT JOIN field_guide_versions pl_version ON pl_version.id = pl.active_version_id
-        LEFT JOIN field_guide_versions en_version ON en_version.id = en.active_version_id
         LEFT JOIN field_guide_versions guide ON guide.id = b.guide_id
         LEFT JOIN ai_note_versions notes ON notes.id = b.notes_id
         WHERE b.run_id = NEW.run_id AND b.revision = NEW.run_revision
@@ -223,11 +219,6 @@ BEGIN
           AND json_extract(b.progress_json, '$.attempts[#-1].outcome.validation.kind') = 'accepted'
           AND json_extract(b.progress_json, '$.attempts[#-1].outcome.receipt.rawSha256') = json_extract(NEW.payload, '$.receiptSha256')
           AND json_extract(b.progress_json, '$.attempts[#-1].outcome.validation.acceptedSha256') = json_extract(NEW.payload, '$.planSha256')
-          AND pl.active_version_id IS json_extract(b.snapshot_json, '$.preparation.memory.guideBases.pl')
-          AND en.active_version_id IS json_extract(b.snapshot_json, '$.preparation.memory.guideBases.en')
-          AND (json_type(b.snapshot_json, '$.preparation.memory.guideHashes') IS NULL OR (
-            pl_version.content_sha256 IS json_extract(b.snapshot_json, '$.preparation.memory.guideHashes.pl')
-            AND en_version.content_sha256 IS json_extract(b.snapshot_json, '$.preparation.memory.guideHashes.en')))
           AND b.guide_id IS json_extract(b.snapshot_json, '$.fieldGuideVersionId')
           AND b.notes_id IS json_extract(b.snapshot_json, '$.viewerNotesVersionId')
           AND b.guide_capacity = json_extract(b.snapshot_json, '$.preparation.memory.fieldGuide.capacityTokens')

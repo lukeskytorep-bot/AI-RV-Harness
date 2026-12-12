@@ -1,6 +1,6 @@
 import { LEARNING_PROPOSAL_SLOTS } from "../aiCenter/learningExecution";
 import { sha256Text } from "../application/sha256";
-import { dreamingGuideLanguage, type DreamingMemoryStage } from "../storage/dreamingSettlement";
+import { type DreamingMemoryStage } from "../storage/dreamingSettlement";
 import { dispatchDreamingAttempt, loadDreamingRun, withDreamingLease, type DreamingExecutionInput } from "./attemptExecution";
 import { buildDreamingMemoryMessages, validateDreamingMemoryReply, type SettledGuideInput } from "./memoryProposals";
 import { assertDreamingReviewPlan, dreamingReviewProgress } from "./review";
@@ -53,7 +53,7 @@ async function exactSettledGuide(input: DreamingExecutionInput, result: Dreaming
     }
     return { ...result, content: fieldGuide.content, sha256: fieldGuide.sha256 };
   }
-  const history = await input.repository.listFieldGuideVersions(run.scope.viewerId, dreamingGuideLanguage(run));
+  const history = await input.repository.listFieldGuideVersions(run.scope.viewerId);
   const exact = history.find(version => version.id === result.versionId);
   if (!exact || exact.sourceSnapshot.sourceKind !== "dreaming" || exact.sourceSnapshot.dreamingRunId !== run.id
     || exact.sourceSnapshot.dreamingSnapshotSha256 !== run.snapshotSha256

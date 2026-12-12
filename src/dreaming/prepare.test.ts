@@ -48,7 +48,7 @@ function fixtures(provider: ProviderConfig["provider"] = "openai") {
     id: "viewer", role: "viewer", profileId: profile.id, providerConfigId: config.id,
     credentialFingerprint: config.credentialFingerprint, provider, modelId: model.modelId, modelRoute: model.route, routeStatus: "available",
   } as AiIdentity;
-  const guides: Partial<Record<"pl" | "en", FieldGuideBundle>> = {};
+  const guides: { current?: FieldGuideBundle } = {};
   const sessions: RvSession[] = [];
   const snapshots = new Map<string, SessionSnapshot>();
   const events = new Map<string, SessionEventRecord[]>();
@@ -82,10 +82,10 @@ function fixtures(provider: ProviderConfig["provider"] = "openai") {
     getSessionSnapshot: async (id: string) => snapshots.get(id),
     getReveal: async () => ({ source: "automatic_target" }),
     listSessionEvents: async (id: string) => events.get(id) ?? [],
-    getExistingFieldGuideBundle: async (_id: string, language: "pl" | "en") => guides[language] ?? null,
+    getExistingFieldGuideBundle: async () => guides.current ?? null,
     getExistingViewerNoteBundle: async (): Promise<ViewerNoteBundle | null> => null,
     listFieldGuideLegacyBaselines: async () => [],
-    dreaming: { commonGuideLanguage: async () => null, list: async () => [], create },
+    dreaming: { list: async () => [], create },
   };
   const input = {
     repository: store as unknown as AppRepository, profile, viewerId: identity.id,
@@ -93,7 +93,7 @@ function fixtures(provider: ProviderConfig["provider"] = "openai") {
   } as const;
   const setGuide = async (language: "pl" | "en", content: string) => {
     const id = language + "-guide";
-    guides[language] = {
+    guides.current = {
       settings: { activeVersionId: id, capacityTokens: 2048 }, activeVersion: {
         id, language, content, contentSha256: await sha256Text(content),
       },
@@ -127,7 +127,7 @@ describe("Dreaming preparation", () => {
     expect(preview.preparation.resources).toMatchObject({ maxReviewTurns: 4, maxDispatches: 12, fullSessionRead: false });
     expect(create).not.toHaveBeenCalled();
     await startPreparedDreaming(input, preview);
-    expect(create).toHaveBeenCalledExactlyOnceWith(preview.scope, expect.any(String), preview.snapshot, { en: null, pl: null });
+    expect(create).toHaveBeenCalledExactlyOnceWith(preview.scope, expect.any(String), preview.snapshot);
     addSession("newer", "2026-12-01");
     await expect(startPreparedDreaming(input, preview)).rejects.toThrow("Run inputs changed");
     expect(create).toHaveBeenCalledTimes(1);
@@ -175,42 +175,35 @@ describe("Dreaming preparation", () => {
     expect(preview.preparation.resources.sourceBatches.flat()).toEqual(preview.selection.selected);
   });
 
-  it("requires a choice for two distinct guides and retains separate session and guide languages", async () => {
+  it("uses the current Polish version for English Dreaming without a choice", async () => {
     const { input, addSession, setGuide, create } = fixtures();
     addSession("first", "2026-11-25");
     await setGuide("pl", "Rozwinięty przewodnik");
-    await setGuide("en", "Different developed guide");
-    const ambiguous = await prepareDreaming(input);
-    expect(ambiguous.blockers).toEqual(["guide_choice"]);
-    expect(create).not.toHaveBeenCalled();
-    const chosen = { ...input, chosenGuide: "pl" } as const;
-    const preview = await prepareDreaming(chosen);
+    const preview = await prepareDreaming(input);
     expect(preview.blockers).toEqual([]);
-    expect(preview.snapshot).toMatchObject({ fieldGuideLanguage: "pl", language: "en", fieldGuideVersionId: "pl-guide" });
+    expect(preview.snapshot).toMatchObject({ language: "en", fieldGuideVersionId: "pl-guide" });
     expect(preview.preparation.memory.fieldGuide.content).toBe("Rozwinięty przewodnik");
   });
 
-  it("rejects a changed nonselected guide hash at Start even when its ID stays the same", async () => {
+  it("rejects a changed active guide hash at Start even when its ID stays the same", async () => {
     const { input, addSession, setGuide, create } = fixtures();
     addSession("first", "2026-11-25");
     await setGuide("pl", "Rozwinięty przewodnik");
     await setGuide("en", "Different developed guide");
-    const chosen = { ...input, chosenGuide: "pl" } as const;
-    const preview = await prepareDreaming(chosen);
+    const preview = await prepareDreaming(input);
     await setGuide("en", "Changed English guide");
-    await expect(startPreparedDreaming(chosen, preview)).rejects.toThrow("Run inputs changed");
+    await expect(startPreparedDreaming(input, preview)).rejects.toThrow("Run inputs changed");
     expect(create).not.toHaveBeenCalled();
   });
 
-  it("rejects text corruption of the nonselected guide with the old hash", async () => {
+  it("rejects text corruption of the active guide with the old hash", async () => {
     const { input, addSession, setGuide, create, guides } = fixtures();
     addSession("first", "2026-11-25");
     await setGuide("pl", "Rozwinięty przewodnik");
     await setGuide("en", "Different developed guide");
-    const chosen = { ...input, chosenGuide: "pl" } as const;
-    const preview = await prepareDreaming(chosen);
-    guides.en!.activeVersion!.content = "Corrupt English guide";
-    await expect(startPreparedDreaming(chosen, preview)).rejects.toThrow("Field Guide content hash mismatch");
+    const preview = await prepareDreaming(input);
+    guides.current!.activeVersion!.content = "Corrupt English guide";
+    await expect(startPreparedDreaming(input, preview)).rejects.toThrow("Field Guide content hash mismatch");
     expect(create).not.toHaveBeenCalled();
   });
 
@@ -362,7 +355,7 @@ describe("DREAM-6 transport acceptance matrix", () => {
     if (guideReceipt?.kind !== "response_received" || notesReceipt?.kind !== "response_received") {
       throw new Error("Missing Dreaming update receipts.");
     }
-    const guideVersion = (await repository.listFieldGuideVersions(identity.id, "en")).find(version => version.id === memory.results.field_guide?.versionId);
+    const guideVersion = (await repository.listFieldGuideVersions(identity.id)).find(version => version.id === memory.results.field_guide?.versionId);
     const notesVersion = (await repository.listViewerNoteVersions(identity.id)).find(version => version.id === memory.results.viewer_notes?.versionId);
     expect(guideVersion?.sourceSnapshot.dreamingResponseSha256).toBe(await sha256Text(guideReceipt.receipt.text));
     expect(notesVersion?.sourceSnapshot.dreamingResponseSha256).toBe(await sha256Text(notesReceipt.receipt.text));
@@ -392,6 +385,24 @@ describe("D2-2 Dreaming V2 preparation", () => {
     return { ...fixture, input, history, createV2: create, get, saveAttempts };
   }
 
+  it.each([["en", "pl"], ["pl", "en"]] as const)(
+    "Dreaming V1 and V2 in %s read one %s guide and refuse a stale preview",
+    async (language, previous) => {
+      const { input, setGuide, createV2 } = v2Fixture(language, 10, "full");
+      await setGuide(previous, "Shared content — łuk");
+      const read = vi.spyOn(input.repository, "getExistingFieldGuideBundle");
+      const v1 = await prepareDreaming(input);
+      const v2 = await prepareDreamingV2(input);
+      expect(read.mock.calls).toEqual([[input.viewerId], [input.viewerId]]);
+      expect(v2.snapshot.preparation.memory.fieldGuide).toEqual(v1.preparation.memory.fieldGuide);
+      expect(v2.snapshot.fieldGuideVersionId).toBe(previous + "-guide");
+      expect(v2.blockers).toEqual([]);
+      await setGuide(previous, "Changed before start");
+      await expect(startPreparedDreamingV2(input, v2)).rejects.toThrow();
+      expect(createV2).not.toHaveBeenCalled();
+    },
+  );
+
   it.each((["pl", "en"] as const).flatMap(language =>
     ([10, 20, 30] as const).flatMap(requestedSessions =>
       (["full", "concepts"] as const).map(lexiconMode => ({ language, requestedSessions, lexiconMode }))),
@@ -410,7 +421,7 @@ describe("D2-2 Dreaming V2 preparation", () => {
     expect(budgets.filter(row => row.slot === 1).every(row => row.replayUnits! >= 32768 * 8)).toBe(true);
     expect(createV2).not.toHaveBeenCalled();
     await startPreparedDreamingV2(input, preview);
-    expect(createV2).toHaveBeenCalledExactlyOnceWith(preview.scope, expect.any(String), preview.snapshot, { en: null, pl: null });
+    expect(createV2).toHaveBeenCalledExactlyOnceWith(preview.scope, expect.any(String), preview.snapshot);
     expect(providerChatAttempt).not.toHaveBeenCalled();
   });
 

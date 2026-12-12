@@ -78,17 +78,17 @@ beforeEach(async()=>{
 });
 afterEach(()=>{vi.useRealTimers();db.close();rmSync(directory,{recursive:true,force:true});bridge.invoke.mockReset();});
 const finished = (content: string) => ({content, usage:{}, responseEvidence:{version:1 as const,transportOutcome:"response_finished" as const,boundary:"body_read" as const}});
-async function setup(corruptGuide = false, modelId = "m") {
+async function setup(corruptGuide = false, modelId = "m", language: "pl" | "en" = "en") {
  const repository = await SqliteRepository.connect();
  const provider = await repository.createProviderConfig({id:"pc",provider:"custom_openai",label:"Fixture",credentialId:"key"});
  await repository.updateProviderConnectionStatus(provider.id,"ok");provider.lastStatus="ok";
  db.exec("UPDATE profiles SET credential_id='key'");
  const profile = (await repository.listProfiles())[0];
  const model: ProviderModel = {providerConfigId:provider.id,provider:"custom_openai",modelId,displayName:modelId,route:`custom_openai:${modelId}`,capabilities:{inputModalities:["text"],outputModalities:["text"],supportsVision:false,supportsStreaming:true,reasoning:{supported:false,efforts:[],confidence:"unknown"},temperature:{supported:false,confidence:"unknown"},supportedParameters:[],contextTokens:262144,maxOutputTokens:65536,source:"provider",capturedAt:"t"},pricing:{},recommended:false,rawMetadata:{},refreshedAt:"t"};
- const fieldGuide = await prepareFieldGuideForSession({repository,profile,providerConfig:provider,model,language:"en"});
+ const fieldGuide = await prepareFieldGuideForSession({repository,profile,providerConfig:provider,model,language});
  const prompt = await viewerSystemPromptSnapshotFromFieldGuide(fieldGuide);
  const notes = await prepareViewerNotesForSession({repository,profileId:profile.id,providerConfig:provider,model,enabled:true});
- const snapshot = (sessionId:string, revealHash?:string):SessionSnapshot => ({schemaVersion:3,sessionId,sessionCode:sessionId,workspaceId:"w",profileId:profile.id,providerConfigId:provider.id,credentialId:"key",provider:provider.provider,modelId:model.modelId,modelRoute:model.route,capabilitySnapshot:{},capabilityCapturedAt:"t",generationSettings:{requested:{},effective:{},omitted:[]},sessionLanguage:"en",protocol:{id:"rv-lite",version:"1",language:"en",fullContent:"protocol",contentSha256:"p"},controllerPrompt:{id:"c",version:"1",language:"en"},rvSystemPrompt:{...prompt,fieldGuide:corruptGuide?{...fieldGuide,content:"tampered"}:fieldGuide,language:"en",fullContent:prompt.content},viewerNotes:notes,revealSource:"automatic",automaticRevealHash:revealHash,applicationVersion:"0.7.13",createdAt:"t"});
+ const snapshot = (sessionId:string, revealHash?:string):SessionSnapshot => ({schemaVersion:3,sessionId,sessionCode:sessionId,workspaceId:"w",profileId:profile.id,providerConfigId:provider.id,credentialId:"key",provider:provider.provider,modelId:model.modelId,modelRoute:model.route,capabilitySnapshot:{},capabilityCapturedAt:"t",generationSettings:{requested:{},effective:{},omitted:[]},sessionLanguage:language,protocol:{id:"rv-lite",version:"1",language,fullContent:"protocol",contentSha256:"p"},controllerPrompt:{id:"c",version:"1",language},rvSystemPrompt:{...prompt,fieldGuide:corruptGuide?{...fieldGuide,content:"tampered"}:fieldGuide,language,fullContent:prompt.content},viewerNotes:notes,revealSource:"automatic",automaticRevealHash:revealHash,applicationVersion:"0.7.13",createdAt:"t"});
  const run = await repository.createTrainingRun({name:"T1",status:"Interrupted",mode:"partial",profileId:profile.id,workspaceId:"w",modelRoute:model.route,protocolVariant:"extended",targetIds:["t1","t2"],categories:["mixed_targets"],judgeModelRoutes:[],pauseAfterBlock:false,viewerNotesEnabled:true});
  await repository.saveSessionSnapshot("s",snapshot("s"),await sha256Text(JSON.stringify(snapshot("s"))));
  await repository.sealPreReveal("s","blind",await sha256Text("blind"));
@@ -116,7 +116,7 @@ it.each(["oversize-json", "native-reasoning"] as const)("T1 real SQLite: full Tr
  const vnChat=vi.fn(async()=>{if(scenario==="native-reasoning")throw nativeReasoningFailure();return finished("bad JSON");});const judge=vi.fn(async()=>({scores:[],aggregate:null}));
  const outcome=await executeTrainingRun({repository:h.repository,initial:run,profile:h.profile,providerConfig:h.provider,model:h.model,judges:[{providerConfig:h.provider,model:h.model}],targets,language:"en",settings:{maxRetries:9,requestTimeoutMs:30000,sessionCodePrefix:"T"},dependencies:{runAutomaticRvLiteSession:blind,runAutomaticPostRevealReview:review,runFieldGuideUpdate:(request:Parameters<typeof runFieldGuideUpdate>[0])=>runFieldGuideUpdate({...request,chat:fgChat}),runViewerNoteReflection:(request:Parameters<typeof runViewerNoteReflection>[0])=>runViewerNoteReflection({...request,chat:vnChat}),runBlindJudging:judge} as any});
  expect(outcome.error).toBeUndefined();expect(outcome.run.status).toBe("Completed");expect(blind).toHaveBeenCalledTimes(2);expect(judge).toHaveBeenCalledTimes(2);expect(fgChat).toHaveBeenCalledTimes(4);expect(vnChat).toHaveBeenCalledTimes(4);
- const persisted=(await h.repository.listTrainingRuns()).find(r=>r.id===run.id)!;expect(persisted.learningSettlements?.filter(s=>s.settlement==="failed_preserved")).toHaveLength(4);expect((await h.repository.getViewerNoteBundle(h.notes.aiIdentityId))?.versions).toHaveLength(0);expect((await h.repository.getFieldGuideBundle(h.notes.aiIdentityId,"en"))?.activeVersion?.id).toBe(h.fieldGuide.versionId);
+ const persisted=(await h.repository.listTrainingRuns()).find(r=>r.id===run.id)!;expect(persisted.learningSettlements?.filter(s=>s.settlement==="failed_preserved")).toHaveLength(4);expect((await h.repository.getViewerNoteBundle(h.notes.aiIdentityId))?.versions).toHaveLength(0);expect((await h.repository.getFieldGuideBundle(h.notes.aiIdentityId))?.activeVersion?.id).toBe(h.fieldGuide.versionId);
 });
 it.each(["unknown-learning", "review-provider-failure", "review-empty", "review-uncertain-history", "successful-learning"] as const)("Automatic restore: full Training (%s) preserves failed memories, invokes Judge, completes target and starts the next", async scenario=>{
  const h=await setup();
@@ -140,7 +140,7 @@ it.each(["unknown-learning", "review-provider-failure", "review-empty", "review-
  expect(reviewChat.mock.calls.length, JSON.stringify(outcome.run.learningSettlements)).toBe(scenario==="review-uncertain-history"?0:2);
  expect(outcome.run.learningSettlements?.every(s=>s.attempts===((scenario==="unknown-learning" || scenario==="successful-learning")?1:0))).toBe(true);
  for(const id of outcome.run.sessionIds)expect((await h.repository.listSessionEvents(id)).some(e=>e.metadata?.state==="resolved")).toBe(false);
- const persisted=(await h.repository.listTrainingRuns()).find(r=>r.id===run.id)!;expect(persisted.learningSettlements?.filter(s=>s.settlement==="failed_preserved")).toHaveLength(scenario==="successful-learning"?0:4);expect((await h.repository.getViewerNoteBundle(h.notes.aiIdentityId))?.versions).toHaveLength(0);expect((await h.repository.getFieldGuideBundle(h.notes.aiIdentityId,"en"))?.activeVersion?.id).toBe(h.fieldGuide.versionId);
+ const persisted=(await h.repository.listTrainingRuns()).find(r=>r.id===run.id)!;expect(persisted.learningSettlements?.filter(s=>s.settlement==="failed_preserved")).toHaveLength(scenario==="successful-learning"?0:4);expect((await h.repository.getViewerNoteBundle(h.notes.aiIdentityId))?.versions).toHaveLength(0);expect((await h.repository.getFieldGuideBundle(h.notes.aiIdentityId))?.activeVersion?.id).toBe(h.fieldGuide.versionId);
 });
 function reflectionInput(h:Awaited<ReturnType<typeof setup>>,chat:NonNullable<Parameters<typeof runViewerNoteReflection>[0]["chat"]>) {
  return {repository:h.repository,sessionId:"s",viewerReview:"review",providerConfig:h.provider,model:h.model,fieldGuideAfterTrainingUpdate:{updateStatus:"NO_CHANGE" as const,versionId:h.fieldGuide.versionId,versionNumber:h.fieldGuide.versionNumber,contentSha256:h.fieldGuide.contentSha256},budgetPolicy:"training_reveal" as const,maxRetries:9,chat};
@@ -166,8 +166,8 @@ for(const stopAt of [1,2])it(`T1 real SQLite: Stop at dispatch ${stopAt} never s
 });
 it("T1 real SQLite: successful Field Guide is retained when notes fail",async()=>{
  const h=await setup();const fg=await runFieldGuideUpdate({repository:h.repository,trainingRun:h.run,sessionId:"s",postRevealReview:"review",providerConfig:h.provider,model:h.model,budgetPolicy:"training_reveal",chat:async()=>finished(JSON.stringify({decision:"UPDATE",fieldGuide:"Preserve sensory rhythm.",changeSummary:"refined"}))});expect(fg?.status).toBe("UPDATE");
- const version=(await h.repository.listFieldGuideVersions(h.notes.aiIdentityId,"en")).find(v=>v.id===fg?.audit.resultVersionId)!;
- const result=await runViewerNoteReflection({...reflectionInput(h,async()=>finished("bad JSON")),fieldGuideAfterTrainingUpdate:{updateStatus:"UPDATE",versionId:version.id,versionNumber:version.versionNumber,contentSha256:version.contentSha256}});expect(result?.settlement?.settlement).toBe("failed_preserved");expect((await h.repository.getFieldGuideBundle(h.notes.aiIdentityId,"en"))?.activeVersion?.id).toBe(version.id);
+ const version=(await h.repository.listFieldGuideVersions(h.notes.aiIdentityId)).find(v=>v.id===fg?.audit.resultVersionId)!;
+ const result=await runViewerNoteReflection({...reflectionInput(h,async()=>finished("bad JSON")),fieldGuideAfterTrainingUpdate:{updateStatus:"UPDATE",versionId:version.id,versionNumber:version.versionNumber,contentSha256:version.contentSha256}});expect(result?.settlement?.settlement).toBe("failed_preserved");expect((await h.repository.getFieldGuideBundle(h.notes.aiIdentityId))?.activeVersion?.id).toBe(version.id);
 });
 it("T1 real SQLite: completed API errors consume at most two requests even with maxRetries 9",async()=>{
  const h=await setup();const {ProviderCallError}=await import("../providers/providerError");
@@ -382,7 +382,7 @@ for (const modelId of ["fixture-viewer-a", "fixture-viewer-b"]) it(`T5 integrate
  expect(first.run.status).toBe("Interrupted"); expect(first.error).toBe("Stopped by user");
  expect(blind).toHaveBeenCalledTimes(2); expect(review).toHaveBeenCalledTimes(2); expect(judge).toHaveBeenCalledTimes(2);
  expect(guide).toHaveBeenCalledTimes(3); expect(notes).toHaveBeenCalledTimes(3);
- const beforeRestart = { guides: await h.repository.getFieldGuideBundle(h.notes.aiIdentityId, "en"), notes: await h.repository.getViewerNoteBundle(h.notes.aiIdentityId) };
+ const beforeRestart = { guides: await h.repository.getFieldGuideBundle(h.notes.aiIdentityId), notes: await h.repository.getViewerNoteBundle(h.notes.aiIdentityId) };
  const restarted = await SqliteRepository.connect();
  const saved = (await restarted.listTrainingRuns()).find(value => value.id === run.id)!;
  expect(saved.completedTargetIds).toEqual(targets.slice(0, 2).map(target => target.id));
@@ -393,7 +393,7 @@ for (const modelId of ["fixture-viewer-a", "fixture-viewer-b"]) it(`T5 integrate
  const persisted = (await restarted.listTrainingRuns()).find(value => value.id === run.id)!;
  expect(persisted.learningSettlements?.map(value => value.settlement)).toEqual(["updated", "updated", "failed_preserved", "failed_preserved", "model_no_change", "model_no_change"]);
  expect(persisted.sessionIds.slice(0, 2)).toEqual(saved.sessionIds);
- expect((await restarted.getFieldGuideBundle(h.notes.aiIdentityId, "en"))?.activeVersion?.id).toBe(beforeRestart.guides?.activeVersion?.id);
+ expect((await restarted.getFieldGuideBundle(h.notes.aiIdentityId))?.activeVersion?.id).toBe(beforeRestart.guides?.activeVersion?.id);
  expect((await restarted.getViewerNoteBundle(h.notes.aiIdentityId))?.versions).toEqual(beforeRestart.notes?.versions);
 });
 
@@ -441,3 +441,43 @@ it("Training stores the shortened step 4 sketch through the real RV Lite control
  expect((await h.repository.getRvSession(sessionId!))?.preRevealTranscript).toContain("[SKETCH TRUNCATED");
  expect(await h.repository.getReveal(sessionId!)).toBeTruthy();
 });
+
+it("continues Polish Training in English with one SQLite guide after reopening", async () => {
+  const h = await setup(false, "m", "pl");
+  const route = { profile: h.profile, model: h.model, providerConfig: h.provider };
+  const update = (repository: typeof h.repository, sessionId: string, fieldGuide: string) =>
+    runFieldGuideUpdate({
+      repository, trainingRun: h.run, sessionId, postRevealReview: "Review",
+      providerConfig: h.provider, model: h.model, budgetPolicy: "training_reveal",
+      chat: async () => finished(JSON.stringify({ decision: "UPDATE", fieldGuide, changeSummary: "Learning" })),
+    });
+  const first = await update(h.repository, "s", "Zachowaj proporcje.");
+  expect(first?.status).toBe("UPDATE");
+  db.close();
+  db = new DatabaseSync(join(directory, "source.sqlite"));
+  db.exec("PRAGMA foreign_keys=ON");
+  const repository = await SqliteRepository.connect();
+  const guide = await prepareFieldGuideForSession({ ...route, repository, language: "en" });
+  expect(guide).toMatchObject({ versionId: first?.audit.resultVersionId, content: "Zachowaj proporcje.", versionNumber: 2 });
+  const prompt = await viewerSystemPromptSnapshotFromFieldGuide(guide);
+  const session: SessionSnapshot = {
+    ...h.snapshot("english"), sessionLanguage: "en",
+    protocol: { ...h.snapshot("english").protocol, language: "en" },
+    controllerPrompt: { ...h.snapshot("english").controllerPrompt, language: "en" },
+    rvSystemPrompt: { ...prompt, fieldGuide: guide, language: "en", fullContent: prompt.content },
+  };
+  await repository.createRvSession({ id: "english", sessionCode: "english", workspaceId: "w", profileId: "p", runType: "automatic" });
+  await repository.saveSessionSnapshot("english", session, await sha256Text(JSON.stringify(session)));
+  await repository.sealPreReveal("english", "blind", await sha256Text("blind"));
+  await repository.acceptReveal("english", { source: "automatic_target", text: "Reveal", hash: "reveal", artifactManifest: [] });
+  await repository.updateRvSessionState("english", "Revealed");
+  const second = await update(repository, "english", "Keep proportions and rhythm.");
+  expect(second?.status).toBe("UPDATE");
+  const latest = await prepareFieldGuideForSession({ ...route, repository, language: "pl" });
+  expect(latest).toMatchObject({ versionNumber: 3, content: "Keep proportions and rhythm." });
+  const versions = await repository.listFieldGuideVersions(guide.aiIdentityId);
+  expect(versions.map(v => v.versionNumber)).toEqual([3, 2, 1]);
+  expect(versions[0].previousVersionId).toBe(guide.versionId);
+  expect(db.prepare("SELECT count(*) AS n FROM field_guide_settings").get()).toEqual({ n: 1 });
+  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+}, 30000);

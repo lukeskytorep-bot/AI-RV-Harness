@@ -16,7 +16,7 @@ const approvedPlan = JSON.stringify({ decisions: promotions, maintenance: [] });
 const memory = { fieldGuide: { content: "Old guide", capacityTokens: 2048 },
   viewerNotes: { content: "Old notes", capacityTokens: 1024 } };
 const snapshot = {
-  language: "pl", fieldGuideLanguage: "pl", sources, hypotheses: { active: [] },
+  language: "pl", sources, hypotheses: { active: [] },
   preparation: { memory, lexicon: { mode: "full", content: "" }, resources: {
     controllerInstruction: "Dreaming V2", consolidationProtocol: 1, promptContractVersion: 2,
   }, route: { provider: "openrouter", capabilities: {} } },

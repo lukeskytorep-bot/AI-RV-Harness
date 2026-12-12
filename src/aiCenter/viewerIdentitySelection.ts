@@ -66,13 +66,11 @@ export async function inspectViewerIdentities(input: {
     if (!currentCredentialFingerprint) continue;
     if (!exactBindingMatches(identity, providerConfig, model, currentCredentialFingerprint)) { issues.push({ providerConfigId: providerConfig.id, code: "binding_mismatch" }); continue; }
 
-    const otherLanguage: FieldGuideLanguage = input.language === "en" ? "pl" : "en";
-    const [fieldGuide, otherLanguageFieldGuide, viewerNotes] = await Promise.all([
-      input.repository.getExistingFieldGuideBundle(identity.id, input.language),
-      input.repository.getExistingFieldGuideBundle(identity.id, otherLanguage),
+    const [fieldGuide, viewerNotes] = await Promise.all([
+      input.repository.getExistingFieldGuideBundle(identity.id),
       input.repository.getExistingViewerNoteBundle(identity.id),
     ]);
-    const trainedByFieldGuide = Boolean([...(fieldGuide?.versions ?? []), ...(otherLanguageFieldGuide?.versions ?? [])].some((version) => version.sourceSnapshot.sourceKind === "training-reflection" || version.sourceTrainingRunId));
+    const trainedByFieldGuide = Boolean((fieldGuide?.versions ?? []).some((version) => version.sourceSnapshot.sourceKind === "training-reflection" || version.sourceTrainingRunId));
     const trainedByCompletedTarget = allTrainingRuns.some((run) => run.completedTargetIds.length > 0 && run.executionSnapshot?.rvSystemPrompt?.fieldGuide?.aiIdentityId === identity.id);
 
     eligible.push({

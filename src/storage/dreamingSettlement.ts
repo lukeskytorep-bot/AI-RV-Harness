@@ -38,9 +38,6 @@ export interface DreamingMemoryStore {
   settle(run: DreamingRun, plan: DreamingSettlementPlan): Promise<DreamingSettlementResult>;
 }
 
-export function dreamingGuideLanguage(run: DreamingRun): "pl" | "en" {
-  return run.snapshot.fieldGuideLanguage ?? run.snapshot.language;
-}
 
 export async function planDreamingSettlement(
   store: DreamingMemoryStore, run: DreamingRun, stage: DreamingMemoryStage, mode: DreamingSettlementMode,

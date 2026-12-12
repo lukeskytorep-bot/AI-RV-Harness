@@ -223,7 +223,7 @@ export async function assertDreamingV2Snapshot(snapshot: DreamingV2Snapshot) {
   if (snapshot?.version !== 2 || snapshot.preparation?.version !== 2
     || snapshot.preparation.resources?.reviewProtocol !== 1 || snapshot.preparation.reflectionProtocol !== 2
     || snapshot.preparation.reconsiderationProtocol !== 2 || snapshot.preparation.resources.maxDispatches !== DREAMING_V2_LIMITS.slots
-    || snapshot.preparation.resources.slotsPerOperation !== 2 || !snapshot.fieldGuideLanguage
+    || snapshot.preparation.resources.slotsPerOperation !== 2
     || (snapshot.preparation.resources.consolidationProtocol !== undefined
       && (snapshot.preparation.resources.consolidationProtocol !== 1 || snapshot.preparation.resources.executionProtocol !== 1))
     || (snapshot.preparation.resources.executionProtocol !== undefined
@@ -260,8 +260,7 @@ export async function assertDreamingV2Snapshot(snapshot: DreamingV2Snapshot) {
     }
   }
   if (preparation.memory.fieldGuide.versionId !== snapshot.fieldGuideVersionId
-    || preparation.memory.viewerNotes.versionId !== snapshot.viewerNotesVersionId
-    || preparation.memory.guideBases[snapshot.fieldGuideLanguage] !== snapshot.fieldGuideVersionId) {
+    || preparation.memory.viewerNotes.versionId !== snapshot.viewerNotesVersionId) {
     throw new Error("Invalid Dreaming V2 document binding.");
   }
   const documents = [preparation.memory.fieldGuide, preparation.memory.viewerNotes, preparation.lexicon];
