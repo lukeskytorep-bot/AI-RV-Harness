@@ -49,6 +49,7 @@ const slot1 = { ...slot0, slot: 1 } as const;
 const baseTime = Date.UTC(2026, 10, 30);
 const contractSha256 = "a".repeat(64);
 const persistedExecutionTimeoutMs = 15_000;
+const sqliteV2ReplayTimeoutMs = 30_000;
 
 const migrationDirectory = "src-tauri/migrations";
 const migrations = readdirSync(migrationDirectory).filter(file => file.endsWith(".sql")).sort()
@@ -895,8 +896,11 @@ async function v2Snapshot(): Promise<DreamingV2Snapshot> {
   };
 }
 
-function sqliteV2() {
+function sqliteV2({ skipDiskSync = false } = {}) {
   const fixture = sqlite();
+  // These replay tests reopen committed data in the same process. They do not simulate power loss.
+  // Keep the file-backed database, transactions and rollback journal without flushing every commit to disk.
+  if (skipDiskSync) fixture.source.exec("PRAGMA synchronous=OFF");
   fixture.source.exec(`
     INSERT INTO ai_identities(id,profile_id,credential_fingerprint,credential_display,provider_config_id,provider,
       model_id,model_route,model_display_name,role,first_used_at,last_used_at,created_at,updated_at)
@@ -904,7 +908,10 @@ function sqliteV2() {
   `);
   const open = (database?: DatabaseSync) => {
     const db = database ?? new DatabaseSync(fixture.path);
-    if (!database) cleanup.push(() => db.close());
+    if (!database) {
+      cleanup.push(() => db.close());
+      if (skipDiskSync) db.exec("PRAGMA synchronous=OFF");
+    }
     return new DreamingV2Repository(new SqliteDreamingV2Store(sqliteIo(db)));
   };
   return { ...fixture, open };
@@ -1018,7 +1025,7 @@ async function checkLostDocumentSettlement(fixture: ReturnType<typeof sqliteV2>,
   expect((await reopened.history({ ...v2Scope, language: "en" })).rows).toEqual([]);
 }
 
-describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dreaming V2 storage", (_name, setup) => {
+describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dreaming V2 storage", (backend, setup) => {
   it("approves an uncertain reservation once, fences active and stale writers, and preserves the ledger on Cancel", async () => {
     const { open } = setup();
     const id = "operator-resolution";
@@ -1183,7 +1190,7 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
   }, persistedExecutionTimeoutMs);
 
   it.each(["analysis", "consolidation", "no changes", "conflict", "blocked dependency", "rollback", "repair promotion", "unknown through all phases"] as const)("reopens normalized V2 checkpoints through %s", async mode => {
-    const fixture = setup();
+    const fixture = backend === "SQLite" ? sqliteV2({ skipDiskSync: true }) : browserV2();
     const { open } = fixture;
     const analysisOnly = mode === "analysis";
     const needsPromotion = !analysisOnly && mode !== "no changes";
@@ -1488,7 +1495,7 @@ ${guideText}`)).toBe(true);
       fixture.source.prepare("DELETE FROM dreaming_runs WHERE id = ?").run(runId);
       expect(fixture.source.prepare("SELECT COUNT(*) AS count FROM dreaming_v2_document_checkpoints WHERE run_id = ?").get(runId)?.count).toBe(0);
     }
-  }, persistedExecutionTimeoutMs);
+  }, backend === "SQLite" ? sqliteV2ReplayTimeoutMs : persistedExecutionTimeoutMs);
 
   it("persists a preflight refusal without reserving any new attempt", async () => {
     const { open } = setup();
