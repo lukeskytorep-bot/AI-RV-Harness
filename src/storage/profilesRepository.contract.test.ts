@@ -1,3 +1,4 @@
+import { isLegacySqliteMigration } from "../testing/legacySqliteMigration";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -414,7 +415,7 @@ it("migrates SQLite profiles to Standard by default and reopens a stored Clean s
   const directory = mkdtempSync(join(tmpdir(), "rvh-profile-start-"));
   const filename = join(directory, "profiles.sqlite");
   const migrationDirectory = new URL("../../src-tauri/migrations/", import.meta.url);
-  const migrations = readdirSync(migrationDirectory).filter((name) => /^\d{3}_.+\.sql$/.test(name)).sort();
+  const migrations = readdirSync(migrationDirectory).filter(isLegacySqliteMigration).sort();
   let database = new DatabaseSync(filename);
   const repository = new SqliteProfilesRepository({
     select: async <T>(query: string, values: unknown[] = []) => {

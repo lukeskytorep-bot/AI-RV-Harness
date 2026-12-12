@@ -31,12 +31,24 @@ export class BrowserFieldGuideRepository implements FieldGuideRepository {
     this.storage = dependencies.storage ?? localStorage;
   }
 
+  private assertLegacyFormat(): void {
+    // Never let an old language-keyed caller touch canonical format 2, even if
+    // it still has a stale reference to this repository after a browser cutover.
+    if (this.storage.getItem("rvh.dev.field_guide_format") !== null) {
+      throw new Error("Legacy Field Guide repository cannot read or write migrated memory.");
+    }
+  }
+
   private read<T>(key: string, fallback: T): T {
+    this.assertLegacyFormat();
     try { const raw = this.storage.getItem(key); return raw ? JSON.parse(raw) as T : fallback; }
     catch { return fallback; }
   }
 
-  private write<T>(key: string, value: T) { this.storage.setItem(key, JSON.stringify(value)); }
+  private write<T>(key: string, value: T) {
+    this.assertLegacyFormat();
+    this.storage.setItem(key, JSON.stringify(value));
+  }
   private now() { return (this.dependencies.now ?? nowIso)(); }
   private nextId(prefix: string) { return (this.dependencies.createId ?? createId)(prefix); }
 

@@ -184,6 +184,46 @@ describe("Field Guide Update", () => {
     expect(result?.audit.lexiconId).toBe(`ai-field-perception-lexicon.${language}`);
   });
 
+  it.each(["current", "legacy-winner", "legacy-loser"] as const)(
+    "reconciles a %s Field Guide snapshot against the single active document", async scenario => {
+      const h = integrationHarness({ language: "en" });
+      if (scenario === "current") h.sessionFrozen.fieldGuideContractVersion = 2;
+      const canonical = {
+        getExistingFieldGuideBundle: vi.fn(async () => {
+          const bundle = (await h.repository.getFieldGuideBundle(identity.id, "en"))!;
+          return scenario === "legacy-loser"
+            ? { ...bundle, activeVersion: { ...bundle.activeVersion!, id: "another-active-guide" } }
+            : bundle;
+        }),
+        listFieldGuideVersions: vi.fn(() => h.repository.listFieldGuideVersions(identity.id, "en")),
+        getHistoricalFieldGuideVersion: vi.fn(async (_identity: string, versionId: string) => {
+          const result = (await h.repository.listFieldGuideVersions(identity.id, "en")).find(version => version.id === versionId);
+          return result && { ...result, legacyLanguage: "en", isArchived: false };
+        }),
+        createFieldGuideVersion: vi.fn(async ({
+          expectedBaseVersionId, ...document
+        }: Parameters<NonNullable<AppRepository["singleFieldGuide"]>["createFieldGuideVersion"]>[0]) => {
+          expect(expectedBaseVersionId).toBe("fg-v1");
+          return h.repository.createFieldGuideVersion({ ...document, language: "en", previousVersionId: expectedBaseVersionId ?? undefined });
+        }),
+      };
+      Object.assign(h.repository, { getFieldGuideStorageContractVersion: async () => 2, singleFieldGuide: canonical });
+      const chat = vi.fn(async () => response(JSON.stringify({
+        decision: "UPDATE", fieldGuide: "Keep useful details.", changeSummary: "Condense",
+      })));
+      const execute = () => runFieldGuideUpdate({
+        budgetPolicy: "training_reveal", repository: h.repository, trainingRun: h.run, sessionId: "session-1",
+        postRevealReview: "Review", providerConfig: provider, model, chat,
+      });
+      const result = await execute();
+      const writes = scenario === "legacy-loser" ? 0 : 1;
+      expect(result?.status).toBe(writes ? "UPDATE" : "STALE_BASE");
+      expect((await execute())?.settlement).toEqual(result?.settlement);
+      expect(chat).toHaveBeenCalledTimes(writes);
+      expect(canonical.createFieldGuideVersion).toHaveBeenCalledTimes(writes);
+    },
+  );
+
   it.each([
     { language: "pl", documentLanguage: "en", instruction: "po angielsku", decision: "UPDATE" },
     { language: "en", documentLanguage: "pl", instruction: "value in Polish", decision: "UPDATE" },

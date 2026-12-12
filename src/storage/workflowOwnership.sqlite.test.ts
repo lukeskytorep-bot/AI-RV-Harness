@@ -1,3 +1,4 @@
+import { isLegacySqliteMigration } from "../testing/legacySqliteMigration";
 import {DatabaseSync,backup} from "node:sqlite";
 import {readFileSync,readdirSync,mkdtempSync,rmSync} from "node:fs";
 import {join} from "node:path";
@@ -64,7 +65,7 @@ beforeEach(async()=>{
  db.exec("PRAGMA foreign_keys=ON");
  const migrations=new URL("../../src-tauri/migrations/",import.meta.url);
  // A single committed fixture transaction avoids hundreds of durable autocommits on Windows.
- transaction(()=>{for(const file of readdirSync(migrations).filter(file=>file.endsWith(".sql")).sort())db.exec(readFileSync(new URL(file,migrations),"utf8"));});
+ transaction(()=>{for(const file of readdirSync(migrations).filter(isLegacySqliteMigration).sort())db.exec(readFileSync(new URL(file,migrations),"utf8"));});
  expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({foreign_keys:1});
  db.exec("INSERT INTO profiles(id,display_name,created_at,updated_at) VALUES('p','P','t','t'); INSERT INTO workspaces(id,profile_id,name,kind,created_at,updated_at,last_opened_at) VALUES('w','p','W','rv','t','t','t');");
  bridge.invoke.mockImplementation(async(command:string,args:any)=>{if(command==="database_initialize")return;if(command==="database_select_readonly")return select(args.query,args.values);if(command==="database_workflow_ownership")return ownership(args.request);if(command==="database_execute_write")return{rowsAffected:transaction(()=>statement(args.statement))};if(command==="database_execute_write_batch")return transaction(()=>args.statements.map(statement));throw new Error(command);});

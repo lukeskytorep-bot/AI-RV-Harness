@@ -166,7 +166,7 @@ jobs:
       - name: Verify architecture boundaries
         run: npm run verify:architecture
 
-      - name: Verify v0.7.14 release gate
+      - name: Verify release structure
         run: npm run verify:v0.7.14-release-gate
 
       - name: Typecheck

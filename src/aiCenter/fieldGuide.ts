@@ -1,4 +1,6 @@
+import { activeSingleFieldGuideRepository } from "./fieldGuideRead";
 import { estimateFieldGuideTokens } from "./memoryValidation";
+import { prepareSingleFieldGuideForViewer, SingleFieldGuideLinkRequiredError } from "./prepareSingleFieldGuide";
 import { sha256Text } from "../application/sha256";
 import type { ProviderConfig, ProviderModel } from "../providers/types";
 import {
@@ -100,6 +102,30 @@ export async function prepareFieldGuideForSession(input: {
       providerConfig: input.providerConfig,
       model: input.model,
     });
+  // Contract 2 is selected by the actual storage format, not by the
+  // presence of the optional sidecar (which also exists on a 052 repository).
+  // The returned language is solely the session renderer locale; the
+  // canonical Field Guide content/version remains independent of locale.
+  const contractVersion = await input.repository.getFieldGuideStorageContractVersion?.() ?? 1;
+  if (contractVersion === 2) {
+    if (!input.repository.singleFieldGuide) throw Error("Single Field Guide repository unavailable for format 2.");
+    try {
+      const single = await prepareSingleFieldGuideForViewer({
+        repository: input.repository.singleFieldGuide, identity,
+        profile: input.profile, language: input.language, now: input.now,
+      });
+      // Compatibility for RV, Conversation and Training session snapshots.
+      // The contract marker identifies a single memory, and `language` here
+      // is exclusively the locale used to render the existing system prompt.
+      return { ...single, language: input.language };
+    } catch (error) {
+      if (error instanceof SingleFieldGuideLinkRequiredError) {
+        throw new FieldGuideLinkRequiredError(error.profileId, error.baselineIds);
+      }
+      throw error;
+    }
+  }
+  if (contractVersion !== 1) throw Error("Unknown Field Guide storage contract.");
   const language = await input.repository.dreaming?.commonGuideLanguage({ profileId: input.profile.id, viewerId: identity.id })
     ?? input.language;
   let bundle = await input.repository.getFieldGuideBundle(identity.id, language);
@@ -160,15 +186,20 @@ export async function resolveLegacyFieldGuideBaselineForViewer(input: {
   const content = stripKnownLockedBaseVocabulary(input.baseline.originalContent);
   const identity = (await input.repository.listAiIdentities(input.profile.id)).find((item) => item.id === input.identityId && item.role === "viewer");
   if (!identity) throw new Error("Viewer identity is not available for this Profile.");
-  return input.repository.resolveLegacyFieldGuideBaseline({
+  const document = {
     baselineId: input.baseline.id,
     aiIdentityId: input.identityId,
-    language: input.language,
     content,
     contentSha256: await sha256Text(content),
     estimatedTokens: estimateFieldGuideTokens(content),
     sourceSnapshot: legacySourceSnapshot(input.profile, identity, input.baseline, now()),
-  });
+  };
+  const single = await activeSingleFieldGuideRepository(input.repository);
+  if (single) {
+    const version = await single.resolveLegacyFieldGuideBaseline({ ...document, expectedBaseVersionId: null });
+    return { ...version, language: input.language };
+  }
+  return input.repository.resolveLegacyFieldGuideBaseline({ ...document, language: input.language });
 }
 
 export function fieldGuideSessionSnapshot(

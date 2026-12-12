@@ -92,6 +92,7 @@ export interface SharedFieldGuideBinding {
 }
 
 export interface FieldGuideSessionSnapshot {
+  fieldGuideContractVersion?: 2;
   sharedGuideBinding?: SharedFieldGuideBinding;
   baseVocabularyEnabled?: false;
   aiIdentityId: string;

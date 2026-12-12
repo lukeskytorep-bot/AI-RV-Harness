@@ -1,3 +1,4 @@
+import { recordLegacySqliteMigration } from "../testing/legacySqliteMigration";
 import { strict as assert } from "node:assert";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -107,6 +108,7 @@ it("052 accepts small capacities through the real SQLite repositories and keeps 
   const db = new DatabaseSync(":memory:");
   try {
     db.exec("PRAGMA foreign_keys=ON"); apply(db, 1, 52); seed(db);
+    recordLegacySqliteMigration(db);
     const { notes, guide } = repositories(db);
     assert.equal((await notes.getViewerNoteBundle("ai"))?.settings.capacityTokens, 1024);
     assert.equal((await guide.getFieldGuideBundle("ai", "en"))?.settings.capacityTokens, 2048);

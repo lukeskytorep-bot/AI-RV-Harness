@@ -1,3 +1,4 @@
+import { readActiveFieldGuide } from "../aiCenter/fieldGuideRead";
 import type { EligibleViewerIdentity } from "../aiCenter/viewerIdentitySelection";
 import type { AppRepository } from "../storage/repository";
 import type { InterfaceLanguage } from "../types";
@@ -66,7 +67,7 @@ export async function loadExistingConversationViewerLearningSnapshot(input: {
   now?: () => string;
 }): Promise<ConversationViewerLearningSnapshot | null> {
   const [fieldGuide, viewerNotes] = await Promise.all([
-    input.repository.getExistingFieldGuideBundle(input.identity.identity.id, input.language),
+    readActiveFieldGuide(input.repository, input.identity.identity.id, input.language),
     input.repository.getExistingViewerNoteBundle(input.identity.identity.id),
   ]);
   const activeFieldGuide = fieldGuide?.activeVersion;

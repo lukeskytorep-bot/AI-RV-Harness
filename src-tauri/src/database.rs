@@ -259,6 +259,24 @@ pub enum DatabaseWriteOperation {
     DreamingV2Settle,
     #[serde(rename = "dreaming_v2_settle_memory")]
     DreamingV2SettleMemory,
+    #[serde(rename = "dreaming_single_insert_run_02")]
+    DreamingSingleInsertRun02,
+    #[serde(rename = "dreaming_single_update_run_02")]
+    DreamingSingleUpdateRun02,
+    #[serde(rename = "dreaming_single_v2_update_run_02")]
+    DreamingSingleV2UpdateRun02,
+    #[serde(rename = "dreaming_single_settle_memory_02")]
+    DreamingSingleSettleMemory02,
+    #[serde(rename = "dreaming_single_v2_settle_02")]
+    DreamingSingleV2Settle02,
+    #[serde(rename = "dreaming_single_v2_settle_memory_02")]
+    DreamingSingleV2SettleMemory02,
+    #[serde(rename = "field_guide_single_append_02")]
+    FieldGuideSingleAppend02,
+    #[serde(rename = "field_guide_single_capacity_02")]
+    FieldGuideSingleCapacity02,
+    #[serde(rename = "field_guide_single_ensure_02")]
+    FieldGuideSingleEnsure02,
     #[serde(rename = "continuation_clear_chat_capture_marker_01")]
     ContinuationClearChatCaptureMarker01,
     #[serde(rename = "continuation_insert_session_event_provider_state_01")]
@@ -286,6 +304,13 @@ pub enum DatabaseWriteOperation {
 impl DatabaseWriteOperation {
     fn sql(self) -> &'static str {
         match self {
+            Self::DreamingSingleInsertRun02 => crate::dreaming_write_contract_053::DREAMING_SINGLE_INSERT_RUN_02,
+            Self::DreamingSingleUpdateRun02 => crate::dreaming_write_contract_053::DREAMING_SINGLE_UPDATE_RUN_02,
+            Self::DreamingSingleV2UpdateRun02 => crate::dreaming_write_contract_053::DREAMING_SINGLE_V2_UPDATE_RUN_02,
+            Self::DreamingSingleSettleMemory02 => crate::dreaming_write_contract_053::DREAMING_SINGLE_SETTLE_MEMORY_02,
+            Self::DreamingSingleV2Settle02 => crate::dreaming_write_contract_053::DREAMING_SINGLE_V2_SETTLE_02,
+            Self::DreamingSingleV2SettleMemory02 => crate::dreaming_write_contract_053::DREAMING_SINGLE_V2_SETTLE_MEMORY_02,
+            Self::FieldGuideSingleAppend02 | Self::FieldGuideSingleCapacity02 | Self::FieldGuideSingleEnsure02 => unreachable!("typed Field Guide operation is dispatched before SQL"),
             Self::NativeConnectionCreate => "INSERT INTO provider_configs(id,provider,label,credential_id,credential_hint,base_url,enabled,created_at,updated_at,auth_mode,connection_identity_id,connection_revision) VALUES($1,'ollama_native',$2,NULL,NULL,$3,0,$4,$4,'none',$5,1)",
             Self::NativeConnectionBind => "INSERT INTO profile_native_connection_routes(profile_id,provider_config_id,connection_identity_id,connection_revision,normalized_endpoint,created_at) VALUES($1,$2,$3,$4,$5,$6)",
             Self::NativeConnectionIdentity => "INSERT INTO ai_identities(id,profile_id,credential_fingerprint,credential_display,provider_config_id,provider,normalized_base_url,model_id,model_route,model_display_name,role,route_status,first_used_at,last_used_at,created_at,updated_at,identity_kind,connection_identity_id,connection_revision) VALUES($1,$2,NULL,NULL,$3,'ollama_native',$4,$5,$6,$7,'viewer','unavailable',$8,$8,$8,$8,'connection',$9,$10) ON CONFLICT DO NOTHING",
@@ -521,6 +546,15 @@ FROM (
 
     fn expected_values(self) -> usize {
         match self {
+            Self::DreamingSingleInsertRun02 => 7,
+            Self::DreamingSingleUpdateRun02 => 5,
+            Self::DreamingSingleV2UpdateRun02 => 5,
+            Self::DreamingSingleSettleMemory02 => 7,
+            Self::DreamingSingleV2Settle02 => 15,
+            Self::DreamingSingleV2SettleMemory02 => 7,
+            Self::FieldGuideSingleAppend02 => 1,
+            Self::FieldGuideSingleCapacity02 => 3,
+            Self::FieldGuideSingleEnsure02 => 2,
             Self::NativeConnectionCreate => 5,
             Self::NativeConnectionBind => 6,
             Self::NativeConnectionIdentity => 10,
@@ -680,6 +714,50 @@ pub(crate) async fn execute_statement_internal(
 )->Result<u64,String>{
     if statement.values.len() != statement.operation.expected_values() {
         return Err("database write operation received an invalid value count".to_string());
+    }
+    // FIELD GUIDE CONTRACT 053 candidate: fail closed on mixed schemas.
+    let legacy_field_guide_write = matches!(statement.operation, DatabaseWriteOperation::FieldGuideInsertSettings01 | DatabaseWriteOperation::FieldGuideInsertVersions01 | DatabaseWriteOperation::FieldGuideInsertActivationEvents01 | DatabaseWriteOperation::FieldGuideUpdateSettings01 | DatabaseWriteOperation::FieldGuideUpdateLegacyBaselines01 | DatabaseWriteOperation::FieldGuideUpdateSettings02 | DatabaseWriteOperation::DreamingInsertRun | DatabaseWriteOperation::DreamingUpdateRun | DatabaseWriteOperation::DreamingV2UpdateRun | DatabaseWriteOperation::DreamingSettleMemory | DatabaseWriteOperation::DreamingV2Settle | DatabaseWriteOperation::DreamingV2SettleMemory);
+    let single_field_guide_write = matches!(statement.operation, DatabaseWriteOperation::DreamingSingleInsertRun02 | DatabaseWriteOperation::DreamingSingleUpdateRun02 | DatabaseWriteOperation::DreamingSingleV2UpdateRun02 | DatabaseWriteOperation::DreamingSingleSettleMemory02 | DatabaseWriteOperation::DreamingSingleV2Settle02 | DatabaseWriteOperation::DreamingSingleV2SettleMemory02 | DatabaseWriteOperation::FieldGuideSingleAppend02 | DatabaseWriteOperation::FieldGuideSingleCapacity02 | DatabaseWriteOperation::FieldGuideSingleEnsure02);
+    if legacy_field_guide_write || single_field_guide_write {
+        let old:i64=sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info('field_guide_settings') WHERE name='language'")
+            .fetch_one(&mut **transaction).await.map_err(|e|e.to_string())?;
+        let new:i64=sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info('field_guide_versions') WHERE name='is_archived'")
+            .fetch_one(&mut **transaction).await.map_err(|e|e.to_string())?;
+        if (legacy_field_guide_write && (old!=1 || new!=0)) || (single_field_guide_write && (old!=0 || new!=1)) {
+            return Err("Field Guide writer/schema contract mismatch".into());
+        }
+        if single_field_guide_write && owned_research.is_some() {return Err("Research learning is read-only".into());}
+    }
+    if single_field_guide_write {
+        use crate::dreaming_single_write::Operation as Single;
+        let op=match statement.operation {
+            DatabaseWriteOperation::DreamingSingleInsertRun02 => Single::Insert,
+            DatabaseWriteOperation::DreamingSingleUpdateRun02 => Single::ProgressV1,
+            DatabaseWriteOperation::DreamingSingleV2UpdateRun02 => Single::ProgressV2,
+            DatabaseWriteOperation::DreamingSingleSettleMemory02 => Single::MemoryV1,
+            DatabaseWriteOperation::DreamingSingleV2Settle02 => Single::AnalysisV2,
+            DatabaseWriteOperation::DreamingSingleV2SettleMemory02 => Single::MemoryV2,
+            DatabaseWriteOperation::FieldGuideSingleAppend02 => {
+                let input:crate::field_guide_single_write::SingleGuideAppend=serde_json::from_value(statement.values[0].clone()).map_err(|e|e.to_string())?;
+                if input.activation_source=="dreaming" {return Err("Dreaming must use its dedicated settlement".into());}
+                crate::field_guide_single_write::append_single_guide(transaction,&input).await?;
+                return Ok(1);
+            },
+            DatabaseWriteOperation::FieldGuideSingleEnsure02 => {
+                let id=statement.values[0].as_str().ok_or_else(||"Invalid Field Guide identity".to_string())?;
+                let time=statement.values[1].as_str().ok_or_else(||"Invalid Field Guide timestamp".to_string())?;
+                return crate::field_guide_single_write::ensure_single_guide_settings(transaction,id,time).await;
+            },
+            DatabaseWriteOperation::FieldGuideSingleCapacity02 => {
+                let id=statement.values[0].as_str().ok_or_else(||"Invalid Field Guide identity".to_string())?;
+                let capacity=statement.values[1].as_i64().ok_or_else(||"Invalid Field Guide capacity".to_string())?;
+                let time=statement.values[2].as_str().ok_or_else(||"Invalid Field Guide timestamp".to_string())?;
+                crate::field_guide_single_write::set_single_guide_capacity(transaction,id,capacity,time).await?;
+                return Ok(1);
+            },
+            _=>return Err("Unknown single Field Guide write".into()),
+        };
+        return crate::dreaming_single_write::execute(transaction,op,statement.values).await;
     }
     match statement.operation {
         DatabaseWriteOperation::DreamingSettleMemory => {

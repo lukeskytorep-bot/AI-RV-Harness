@@ -64,7 +64,8 @@ export class DreamingRuns {
       throw new Error("Unresolved Dreaming attempt precedes another reservation.");
     }
     if (run.memoryConflict !== undefined) assertDreamingMemoryConflict(run.memoryConflict);
-    if (await sha256Text(JSON.stringify(run.snapshot)) !== run.snapshotSha256) {
+    if (await sha256Text(JSON.stringify(run.snapshot)) !== run.snapshotSha256
+      || (run.persistedSnapshotSha256 !== undefined && !/^[a-f0-9]{64}$/.test(run.persistedSnapshotSha256))) {
       throw new Error("Dreaming snapshot integrity check failed.");
     }
     return run;

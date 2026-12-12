@@ -283,9 +283,7 @@ mod tests {
             .connect("sqlite::memory:")
             .await
             .unwrap();
-        for m in crate::migrations::MIGRATION_SPECS {
-            sqlx::raw_sql(m.sql).execute(&pool).await.unwrap();
-        }
+        crate::field_guide_bootstrap_053::prepare_test_database(&pool).await;
         sqlx::raw_sql("INSERT INTO credentials_metadata(id,provider,label,created_at,updated_at) VALUES('c','ollama_cloud','Cloud','t','t'); INSERT INTO provider_configs(id,provider,label,credential_id,created_at,updated_at) VALUES('p','ollama_cloud','Cloud','c','t','t');").execute(&pool).await.unwrap();
         let r = request();
         assert!(validate_binding(&pool, &r).await.is_err());

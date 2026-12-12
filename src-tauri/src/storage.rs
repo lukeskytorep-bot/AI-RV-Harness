@@ -155,51 +155,105 @@ struct InitializationMarker {
 }
 
 
-pub fn backup_database_before_migrations(app: &tauri::AppHandle, expected_previous_migration_version: i64) -> Result<(), String> {
-    let source = database_path(app)?;
-    if !source.is_file() {
-        return Ok(());
-    }
-    let root = backup_root(app)?.join("pre_migration");
-    fs::create_dir_all(&root).map_err(|error| error.to_string())?;
-    let marker = root.join(format!("v{}_complete", current_application_version().replace('.', "_")));
-    if marker.is_file() {
-        return Ok(());
-    }
-
-    let timestamp = unix_ms()?;
-    let directory = root.join(format!("before_v{}_{}", current_application_version().replace('.', "_"), timestamp));
-    fs::create_dir(&directory).map_err(|error| error.to_string())?;
-    let mut files = Vec::new();
+// A marker is only a cache for a *verified copy of this exact database generation*.
+// This function must execute under the exclusive startup/restore owner; concurrent
+// SQLite writers or replacement of the managed DB are forbidden throughout backup.
+fn pre_migration_source_fingerprints(source: &Path) -> Result<Vec<serde_json::Value>, String> {
+    let mut entries = Vec::new();
     for (name, path) in [
-        (DATABASE_FILE_NAME.to_string(), source.clone()),
+        (DATABASE_FILE_NAME.to_string(), source.to_path_buf()),
         (format!("{DATABASE_FILE_NAME}-wal"), PathBuf::from(format!("{}-wal", source.to_string_lossy()))),
         (format!("{DATABASE_FILE_NAME}-shm"), PathBuf::from(format!("{}-shm", source.to_string_lossy()))),
     ] {
         if !path.is_file() { continue; }
-        let destination = directory.join(&name);
-        fs::copy(&path, &destination).map_err(|error| error.to_string())?;
-        files.push(json!({
+        entries.push(json!({
             "fileName": name,
-            "sha256": sha256_file(&destination)?,
-            "sizeBytes": fs::metadata(&destination).map_err(|error| error.to_string())?.len(),
+            "sha256": sha256_file(&path)?,
+            "sizeBytes": fs::metadata(&path).map_err(|e| e.to_string())?.len(),
         }));
     }
-    if files.is_empty() {
-        let _ = fs::remove_dir(&directory);
-        return Err("pre-migration database backup did not copy any files".to_string());
+    if entries.first().and_then(|v| v.get("fileName")).and_then(|v| v.as_str()) != Some(DATABASE_FILE_NAME) {
+        return Err("pre-migration source database file is absent".into());
+    }
+    Ok(entries)
+}
+
+fn backup_marker_matches_source(
+    marker: &Path, root: &Path, source_fingerprints: &[serde_json::Value],
+    previous_schema: i64,
+) -> bool {
+    let Ok(data) = fs::read(marker) else { return false; };
+    // Legacy marker containing only a directory path is intentionally untrusted.
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&data) else { return false; };
+    if value.get("format").and_then(|v| v.as_u64()) != Some(2)
+        || value.get("previousSchema").and_then(|v| v.as_i64()) != Some(previous_schema)
+        || value.get("sourceFiles") != Some(&json!(source_fingerprints)) { return false; }
+    let Some(directory_name) = value.get("directoryName").and_then(|v| v.as_str()) else { return false; };
+    if directory_name.is_empty() || directory_name == "." || directory_name == ".."
+        || directory_name.contains('/') || directory_name.contains('\\') { return false; }
+    let directory = root.join(directory_name);
+    let Ok(manifest) = fs::read(directory.join("manifest.json")) else { return false; };
+    let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&manifest) else { return false; };
+    if manifest.get("backupKind").and_then(|v| v.as_str()) != Some("automatic_pre_migration")
+        || manifest.get("expectedPreviousMigrationVersion").and_then(|v| v.as_i64()) != Some(previous_schema)
+        || manifest.get("sourceFiles") != Some(&json!(source_fingerprints))
+        || manifest.get("files") != Some(&json!(source_fingerprints)) { return false; }
+    for item in source_fingerprints {
+        let Some(name) = item.get("fileName").and_then(|v| v.as_str()) else { return false; };
+        let file = directory.join(name);
+        if fs::metadata(&file).ok().map(|m| m.len()) != item.get("sizeBytes").and_then(|v| v.as_u64())
+            || sha256_file(&file).ok().as_deref() != item.get("sha256").and_then(|v| v.as_str()) { return false; }
+    }
+    true
+}
+
+pub fn backup_database_before_migrations(app: &tauri::AppHandle, expected_previous_migration_version: i64) -> Result<(), String> {
+    let source = database_path(app)?;
+    if !source.is_file() { return Ok(()); }
+    let root = backup_root(app)?.join("pre_migration");
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let marker = root.join(format!("v{}_from_schema_{}_complete", current_application_version().replace('.', "_"), expected_previous_migration_version));
+    let source_fingerprints = pre_migration_source_fingerprints(&source)?;
+    if backup_marker_matches_source(&marker, &root, &source_fingerprints, expected_previous_migration_version) {
+        return Ok(());
+    }
+
+    // If a different database of the same schema has been restored, preserve
+    // the previous backup and create a fresh, independently verified generation.
+    let timestamp = unix_ms()?;
+    let directory_name = format!("before_v{}_{}_{}", current_application_version().replace('.', "_"), timestamp, std::process::id());
+    let directory = root.join(&directory_name);
+    fs::create_dir(&directory).map_err(|e| e.to_string())?;
+    for entry in &source_fingerprints {
+        let name = entry["fileName"].as_str().ok_or("invalid source backup file name")?;
+        let original = source.parent().ok_or("database parent missing")?.join(name);
+        let copied = directory.join(name);
+        fs::copy(&original, &copied).map_err(|e| e.to_string())?;
+        if sha256_file(&copied)? != entry["sha256"].as_str().ok_or("invalid backup source SHA")?
+            || fs::metadata(&copied).map_err(|e| e.to_string())?.len() != entry["sizeBytes"].as_u64().ok_or("invalid source file size")? {
+            return Err("pre-migration backup copy does not match source".into());
+        }
+    }
+    if pre_migration_source_fingerprints(&source)? != source_fingerprints {
+        return Err("pre-migration database changed during backup; startup is blocked".into());
     }
     let manifest = json!({
         "backupKind": "automatic_pre_migration",
         "targetApplicationVersion": current_application_version(),
         "expectedPreviousMigrationVersion": expected_previous_migration_version,
         "createdAtUnixMs": timestamp,
-        "files": files,
+        "sourceFiles": source_fingerprints,
+        "files": source_fingerprints,
         "secretsIncluded": false,
     });
-    fs::write(directory.join("manifest.json"), serde_json::to_vec_pretty(&manifest).map_err(|error| error.to_string())?)
-        .map_err(|error| error.to_string())?;
-    fs::write(marker, directory.to_string_lossy().as_bytes()).map_err(|error| error.to_string())?;
+    fs::write(directory.join("manifest.json"), serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    let new_marker = json!({"format": 2, "previousSchema": expected_previous_migration_version,
+        "directoryName": directory_name, "sourceFiles": source_fingerprints});
+    let marker_temp = root.join(format!(".fg053_marker_{}_{}", timestamp, std::process::id()));
+    fs::write(&marker_temp, serde_json::to_vec_pretty(&new_marker).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    fs::rename(&marker_temp, &marker).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -258,7 +312,10 @@ pub async fn prepare_database_for_load(app: tauri::AppHandle) -> Result<Database
     let status = inspect_database_compatibility_path(&path).await;
     match status.kind {
         DatabaseCompatibilityKind::Missing => {
+            // Marker is installed BEFORE creating the DB. A failed initialization
+            // remains an explicit incomplete state, not silent auto-recovery.
             ensure_initialization_marker(&path)?;
+            prepare_native_053_for_load(path.clone()).await?;
             Ok(inspect_database_compatibility_path(&path).await)
         }
         DatabaseCompatibilityKind::Compatible => {
@@ -267,12 +324,26 @@ pub async fn prepare_database_for_load(app: tauri::AppHandle) -> Result<Database
                     backup_database_before_migrations(&app, version)?;
                 }
             }
-            Ok(status)
+            // The UI's prepared-DB call runs before Database.load (plugin SQL).
+            // Exactly one native coordinator owns the compound 053 migration;
+            // the plugin subsequently sees the sentinel's audited ledger hash.
+            prepare_native_053_for_load(path.clone()).await?;
+            Ok(inspect_database_compatibility_path(&path).await)
         }
         DatabaseCompatibilityKind::Legacy
         | DatabaseCompatibilityKind::IncompleteCurrentInitialization
         | DatabaseCompatibilityKind::CorruptOrUnknown => Ok(status),
     }
+}
+
+async fn prepare_native_053_for_load(path: PathBuf) -> Result<(), String> {
+    // The SQLx migration future borrows a connection across transactions.
+    // Keep that future on a dedicated worker and return its result to IPC.
+    tauri::async_runtime::spawn_blocking(move || {
+        tauri::async_runtime::block_on(crate::field_guide_bootstrap_053::prepare_native_053(&path))
+    })
+    .await
+    .map_err(|error| format!("FG053 startup worker: {error}"))?
 }
 
 async fn inspect_database_compatibility_path(path: &Path) -> DatabaseCompatibilityStatus {
@@ -1391,7 +1462,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
         .fetch_one(&mut connection)
         .await
         .map_err(|error| format!("backup database migration 044 schema check failed: {error}"))?;
-        if objects != 3 {
+        if objects != (if migration_version >= 53 { 2 } else { 3 }) {
             return Err("backup database is missing Dreaming preparation objects".to_string());
         }
     }
@@ -1455,6 +1526,12 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
         if objects != 6 {
             return Err("backup database is missing Dreaming V2 document checkpoint protection".to_string());
         }
+    }
+    // A correct _sqlx_migrations entry alone is not sufficient. Restore/import
+    // must verify the exact 053 trigger/view/index graph and the content digests.
+    if migration_version == 53 {
+        connection.close().await.map_err(|e| format!("FG053 restore inspection close: {e}"))?;
+        crate::field_guide_startup_053::verify_readonly_053(path).await?;
     }
     Ok(migration_version)
 }
@@ -1629,7 +1706,8 @@ mod tests {
         start_index: usize,
         end_index: usize,
     ) {
-        for migration in &MIGRATION_SPECS[start_index..end_index] {
+        // The 053 sentinel is deliberately not executable SQL migration text.
+        for migration in &MIGRATION_SPECS[start_index..end_index.min(52)] {
             sqlx::raw_sql(migration.sql)
                 .execute(&mut *connection)
                 .await
@@ -1661,8 +1739,12 @@ mod tests {
             .await
             .expect("test database should open");
         create_migration_ledger(&mut connection).await;
-        apply_migration_range(&mut connection, 0, migration_count).await;
+        apply_migration_range(&mut connection, 0, migration_count.min(52)).await;
         connection.close().await.expect("test database should close");
+        if migration_count == MIGRATION_SPECS.len() {
+            crate::field_guide_bootstrap_053::prepare_native_053(path)
+                .await.expect("native 053 test cutover should succeed");
+        }
     }
 
     #[tokio::test]
@@ -1671,7 +1753,7 @@ mod tests {
         let database = directory.join(DATABASE_FILE_NAME);
         create_database_through(&database, MIGRATION_SPECS.len()).await;
 
-        assert_eq!(CURRENT_MIGRATION_VERSION, 52);
+        assert_eq!(CURRENT_MIGRATION_VERSION, 53);
         validate_current_database(&database)
             .await
             .expect("migration-028 database should pass live validation");
@@ -1789,6 +1871,8 @@ mod tests {
         assert_eq!(integrity, "ok");
         assert!(foreign_key_violations.is_empty());
         connection.close().await.expect("upgraded database should close");
+        crate::field_guide_bootstrap_053::prepare_native_053(&database).await
+            .expect("native 053 should finalize upgraded fixture");
 
         validate_current_database(&database)
             .await

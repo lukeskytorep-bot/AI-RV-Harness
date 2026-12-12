@@ -54,7 +54,7 @@ describe("SECURITY-IPC-1C-R1 SQLite IPC boundary", () => {
     expect(operationForWriteQuery(DREAMING_V2_UPDATE_SQL)).toBe("dreaming_v2_update_run");
     expect(operationForWriteQuery(DREAMING_V2_SETTLE_SQL)).toBe("dreaming_v2_settle");
     expect(operationForWriteQuery(DREAMING_V2_MEMORY_SQL)).toBe("dreaming_v2_settle_memory");
-    expect(registeredWriteOperationCount()).toBe(134);
+    expect(registeredWriteOperationCount()).toBe(143);
     expect(nativeDatabase.match(/#\[serde\(rename = "/g)?.length).toBeGreaterThanOrEqual(127);
     const atomicTrainingArchive = "UPDATE training_runs SET record_json = json_set(record_json, '$.archivedAt', $1, '$.updatedAt', $1), archived_at = $1, updated_at = $1 WHERE id = $2 AND archived_at IS NULL";
     const guardedTrainingTermination = "UPDATE training_runs SET status = 'Interrupted', record_json = json_set(record_json, '$.status', 'Interrupted', '$.termination', json($1), '$.updatedAt', $2), updated_at = $2 WHERE id = $3 AND archived_at IS NULL AND status IN ('Paused', 'Interrupted', 'Running') AND COALESCE(json_extract(record_json, '$.currentIndex'), 0) < json_array_length(COALESCE(json_extract(record_json, '$.targetIds'), '[]')) AND COALESCE(json_extract(record_json, '$.termination.reason'), '') = ''";

@@ -1,3 +1,4 @@
+import { isLegacySqliteMigration } from "../testing/legacySqliteMigration";
 import { workflowTestRepository } from "../testing/workflowRepository";
 import { DatabaseSync, backup } from "node:sqlite";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -11,7 +12,7 @@ import { createSessionReplay } from "../sessions/resumeReplay";
 import type { AppRepository } from "./repository";
 
 function database(db=new DatabaseSync(":memory:"),initialize=true) {
- if(initialize){const migrations=new URL("../../src-tauri/migrations/",import.meta.url);for(const file of readdirSync(migrations).filter(f=>f.endsWith(".sql")).sort())db.exec(readFileSync(new URL(file,migrations),"utf8"));
+ if(initialize){const migrations=new URL("../../src-tauri/migrations/",import.meta.url);for(const file of readdirSync(migrations).filter(isLegacySqliteMigration).sort())db.exec(readFileSync(new URL(file,migrations),"utf8"));
  db.exec("INSERT INTO profiles(id,display_name,created_at,updated_at) VALUES ('u','Profile','now','now'); INSERT INTO workspaces(id,profile_id,name,created_at,updated_at,last_opened_at) VALUES ('w','u','Workspace','now','now','now');");}
  // Keep numbered bindings intact: repeated $1 must bind to the same value.
  const statement=(query:string,values:unknown[]=[])=>{const numbered=query.replace(/\$(\d+)/g,"?$1");return {stmt:db.prepare(numbered),params:Object.fromEntries(values.map((value,index)=>[String(index+1),value]))};};

@@ -1,3 +1,4 @@
+import { activeSingleFieldGuideRepository, projectFieldGuideForLocale } from "../../aiCenter/fieldGuideRead";
 import { DreamingPanel } from "./DreamingPanel";
 import { resolveSessionLanguage } from "../../domain/localization";
 import { LearningWarnings } from "../../components/LearningWarnings";
@@ -63,12 +64,14 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
     const runs = (await Promise.all(monitorWorkspaces.map((workspace) => repository.listMonitorRuns(workspace.id)))).flat();
     const viewers = nextIdentities.filter((item) => item.role === "viewer");
     const nextBundles = Object.fromEntries((await Promise.all(viewers.map(async (item) => [item.id, await repository.getViewerNoteBundle(item.id)] as const))).filter((entry): entry is readonly [string, ViewerNoteBundle] => Boolean(entry[1])));
-    const fieldEntries = await Promise.all(viewers.flatMap((item) => (["pl", "en"] as const).map(async (language) => [`${item.id}:${language}`, await repository.getFieldGuideBundle(item.id, language)] as const)));
-    const nextFieldGuideBundles: Record<string, FieldGuideBundle> = {};
-    for (const [key, bundle] of fieldEntries) {
-      if (bundle) nextFieldGuideBundles[key] = bundle;
-    }
-    const nextLegacyBaselines = await repository.listFieldGuideLegacyBaselines(activeProfile.id);
+    const single = await activeSingleFieldGuideRepository(repository);
+    const fieldEntries = single
+      ? await Promise.all(viewers.map(async ({ id }) =>
+        [id, projectFieldGuideForLocale(await single.getExistingFieldGuideBundle(id), fieldLanguage)] as const))
+      : await Promise.all(viewers.flatMap(({ id }) => (["pl", "en"] as const).map(async language =>
+        [`${id}:${language}`, await repository.getFieldGuideBundle(id, language)] as const)));
+    const nextFieldGuideBundles = Object.fromEntries(fieldEntries.filter((entry): entry is readonly [string, FieldGuideBundle] => Boolean(entry[1])));
+    const nextLegacyBaselines = await (single ?? repository).listFieldGuideLegacyBaselines(activeProfile.id);
     const trainingRuns = [...await repository.listTrainingRuns(), ...await repository.listArchivedTrainingRuns()];
     if (!isCurrent()) return;
     setLearningSettlements(trainingRuns.filter(r => r.profileId === activeProfile.id).flatMap(r => r.learningSettlements ?? []));
@@ -94,7 +97,8 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
   }, [activeProfile?.id, repository, workspaceFilterId, workspaces, view === "dreaming"]);
 
   const selectedBundle = selectedIdentityId ? bundles[selectedIdentityId] : undefined;
-  const selectedFieldGuide = selectedIdentityId ? fieldGuideBundles[`${selectedIdentityId}:${fieldLanguage}`] : undefined;
+  const fieldGuideForViewer = (id: string) => fieldGuideBundles[id] ?? fieldGuideBundles[`${id}:${fieldLanguage}`];
+  const selectedFieldGuide = selectedIdentityId ? fieldGuideForViewer(selectedIdentityId) : undefined;
   const selectedIdentity = selectedIdentityId ? identities.find((item) => item.id === selectedIdentityId) : undefined;
 
   const changeCapacity = async (value: ViewerNoteCapacity) => {
@@ -132,7 +136,9 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
     if (!selectedFieldGuide) return;
     setError(null);
     try {
-      await repository.setFieldGuideCapacity(selectedFieldGuide.identityId, fieldLanguage, value);
+      const single = await activeSingleFieldGuideRepository(repository);
+      if (single) await single.setFieldGuideCapacity(selectedFieldGuide.identityId, value);
+      else await repository.setFieldGuideCapacity(selectedFieldGuide.identityId, fieldLanguage, value);
       await refresh();
       setNotice(pl ? "Pojemność Przewodnika Pola zaktualizowana." : "Field Guide capacity updated.");
     } catch (cause) { setError(errorText(cause)); }
@@ -150,7 +156,9 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
     if (!confirmed) return;
     setError(null);
     try {
-      await repository.restoreFieldGuideVersion(selectedFieldGuide.identityId, fieldLanguage, versionId);
+      const single = await activeSingleFieldGuideRepository(repository);
+      if (single) await single.restoreFieldGuideVersion(selectedFieldGuide.identityId, versionId);
+      else await repository.restoreFieldGuideVersion(selectedFieldGuide.identityId, fieldLanguage, versionId);
       await refresh();
       setNotice(pl ? "Utworzono nową aktywną wersję z wersji historycznej." : "A new active version was created from the historical version.");
     } catch (cause) { setError(errorText(cause)); }
@@ -206,7 +214,7 @@ export function AiCenterScreen({ settings, profiles, workspaces, activeProfileId
     </section> : <section className="viewer-learning-section">
       <div className="panel viewer-learning-header"><div><span className="eyebrow"><BookOpen size={14} /> {pl ? "Nauka Viewera" : "Viewer Learning"}</span><h2>{pl ? "Nauka Viewera" : "Viewer Learning"}</h2><p>{pl ? "Przewodnik Pola przechowuje pamięć percepcyjną. Viewer Notes pozostają oddzielną, opcjonalną pamięcią proceduralną." : "Field Guide stores perceptual memory. Viewer Notes remain a separate optional procedural memory."}</p></div><nav className="module-tabs"><button className={learningTab === "field-guide" ? "module-tab active" : "module-tab"} onClick={() => setLearningTab("field-guide")}><BookOpen size={16} />{pl ? "Przewodnik Pola" : "Field Guide"}</button><button className={learningTab === "viewer-notes" ? "module-tab active" : "module-tab"} onClick={() => setLearningTab("viewer-notes")}><Database size={16} />{pl ? "Notatki Viewera" : "Viewer Notes"}</button></nav></div>
       <div className="viewer-notes-layout">
-        <aside className="panel viewer-notes-identities"><div className="panel-header"><span><Users size={18} /></span><h2>{pl ? "Viewerzy" : "Viewers"}</h2></div>{identities.filter((item) => item.role === "viewer").map((identity) => <button key={identity.id} className={selectedIdentityId === identity.id ? "active" : ""} onClick={() => setSelectedIdentityId(identity.id)}><strong>{identity.modelDisplayName}</strong><small>{identity.provider} · {identity.credentialDisplay}</small><span>{learningTab === "viewer-notes" ? (bundles[identity.id] ? currentViewerNotesLabel(bundles[identity.id]) : "—") : (fieldGuideBundles[`${identity.id}:${fieldLanguage}`]?.activeVersion ? `v${fieldGuideBundles[`${identity.id}:${fieldLanguage}`].activeVersion!.versionNumber}` : "—")}</span></button>)}{!identities.some((item) => item.role === "viewer") && <EmptyIdentity pl={pl} />}</aside>
+        <aside className="panel viewer-notes-identities"><div className="panel-header"><span><Users size={18} /></span><h2>{pl ? "Viewerzy" : "Viewers"}</h2></div>{identities.filter((item) => item.role === "viewer").map((identity) => <button key={identity.id} className={selectedIdentityId === identity.id ? "active" : ""} onClick={() => setSelectedIdentityId(identity.id)}><strong>{identity.modelDisplayName}</strong><small>{identity.provider} · {identity.credentialDisplay}</small><span>{learningTab === "viewer-notes" ? (bundles[identity.id] ? currentViewerNotesLabel(bundles[identity.id]) : "—") : (fieldGuideForViewer(identity.id)?.activeVersion ? `v${fieldGuideForViewer(identity.id).activeVersion!.versionNumber}` : "—")}</span></button>)}{!identities.some((item) => item.role === "viewer") && <EmptyIdentity pl={pl} />}</aside>
         <div className="viewer-notes-main">{learningTab === "field-guide" ? (selectedIdentity && selectedFieldGuide ? <>
           <LearningWarnings settlements={learningSettlements.filter(s => s.kind === "field_guide" && selectedFieldGuide.versions.some(v => v.id === s.version?.id))} pl={pl} />
           <section className="panel viewer-notes-current field-guide-current"><div className="viewer-notes-title"><div><span className="status-chip ready">FIELD GUIDE</span><h2>{selectedIdentity.modelDisplayName}</h2><p>{selectedIdentity.provider} · {selectedIdentity.modelRoute} · API {selectedIdentity.credentialDisplay}</p><small>{selectedIdentity.normalizedBaseUrl ?? (pl ? "domyślny endpoint providera" : "provider default endpoint")} · credential {selectedIdentity.credentialFingerprint.slice(0, 12)}…</small></div><div className="field-guide-controls"><label><span>{pl ? "Pojemność" : "Capacity"}</span><select value={selectedFieldGuide.settings.capacityTokens} onChange={(event) => void changeFieldGuideCapacity(Number(event.target.value) as FieldGuideCapacity)}>{FIELD_GUIDE_CAPACITIES.map((capacity) => <option key={capacity} value={capacity}>{capacity} tokens</option>)}</select></label></div></div>

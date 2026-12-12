@@ -1,4 +1,5 @@
 import { prepareDreamingV2, startPreparedDreamingV2 } from "../../dreaming/prepareV2";
+import { SingleDreaming053Panel } from "./SingleDreaming053Panel";
 import { dreamingV2Input, dreamingV2State, inspectDreamingV2Run } from "../../dreaming/v2History";
 import { executeDreamingV2 } from "../../dreaming/v2Execution";
 import type { DreamingV2Run } from "../../dreaming/v2StorageContract";
@@ -41,6 +42,26 @@ type Preview = { variant: 1; data: Awaited<ReturnType<typeof prepareDreaming>> }
 
 
 export function DreamingPanel(props: Props) {
+  const [contract, setContract] = useState<1|2|"checking"|"error">(
+    props.repository.getFieldGuideStorageContractVersion ? "checking" : 1,
+  );
+  useEffect(() => {
+    let live = true;
+    setContract(props.repository.getFieldGuideStorageContractVersion ? "checking" : 1);
+    if (props.repository.getFieldGuideStorageContractVersion) {
+      void props.repository.getFieldGuideStorageContractVersion().then(
+        version => {if (live) setContract(version);},
+        () => {if (live) setContract("error");},
+      );
+    }
+    return () => { live = false; };
+  },[props.repository]);
+  if (contract === "checking") return <div role="status">Checking Dreaming storage contract…</div>;
+  if (contract === "error") return <div role="alert">Dreaming storage contract could not be verified. No legacy fallback is allowed.</div>;
+  if (contract === 2) return <SingleDreaming053Panel key={`${props.profile.id}:${props.initialViewerId ?? ""}`} repository={props.repository}
+    profile={props.profile} viewers={props.viewers} initialViewerId={props.initialViewerId}
+    sessionLanguage={props.sessionLanguage} interfaceLanguage={props.interfaceLanguage} timeoutMs={props.timeoutMs} />;
+
   const identity = JSON.stringify([props.profile.id, props.initialViewerId, props.sessionLanguage,
     props.viewers.map(viewer => JSON.stringify([viewer.id, viewer.modelRoute, viewer.routeStatus])).sort()]);
   return <DreamingPanelSession key={identity} {...props} />;

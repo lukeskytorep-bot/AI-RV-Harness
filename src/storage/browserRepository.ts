@@ -26,6 +26,7 @@ import { BrowserTrainingRepository } from "./browser/trainingRepository";
 import { BrowserTelepathicExchangeRepository } from "./browser/telepathicExchangeRepository";
 import { BrowserAiCenterRepository } from "./browser/aiCenterRepository";
 import { BrowserFieldGuideRepository } from "./browser/fieldGuideRepository";
+import { BrowserSingleFieldGuideRepository } from "./browser/singleFieldGuideRepository";
 import { BrowserMonitorRepository } from "./browser/monitorRepository";
 import { BrowserJudgeRepository } from "./browser/judgeRepository";
 import { BrowserResearchRepository } from "./browser/researchRepository";
@@ -50,6 +51,24 @@ function write<T>(key: string, value: T): void {
 }
 
 export class BrowserRepository implements AppRepository {
+  async getFieldGuideStorageContractVersion(): Promise<1 | 2> {
+    const format = localStorage.getItem("rvh.dev.field_guide_format");
+    if (format === null) return 1;
+    if (format === "2") {
+      // A partial format marker must not silently enable contract 2.
+      const { assertSingleFormat } = await import("./browser/fieldGuideSingleMemoryMigration");
+      assertSingleFormat(this.atomicMemory.storage);
+      return 2;
+    }
+    throw Error("Unknown Field Guide storage format.");
+  }
+
+  /** Exposes only the new schema, fails closed if Browser cutover was not done.
+   * This sidecar does not migrate or alter existing 052 consumers. */
+  get singleFieldGuide() {
+    return new BrowserSingleFieldGuideRepository(this.atomicMemory);
+  }
+
   get dreaming() {
     const canExecute = (run: DreamingRun | DreamingV2Run) => this.canExecuteDreaming(run);
     const runs = new BrowserDreamingRunStore(

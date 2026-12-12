@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { isLegacySqliteMigration } from "../testing/legacySqliteMigration";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,7 +57,7 @@ it(`${backend} preserves source selection and protocol history across reopening`
       // autocommitting every DDL statement to disk on contended Windows runners.
       db.exec("BEGIN IMMEDIATE");
       try {
-        for (const file of readdirSync(folder).filter(name => name.endsWith(".sql")).sort()) {
+        for (const file of readdirSync(folder).filter(isLegacySqliteMigration).sort()) {
           db.exec(readFileSync(join(folder, file), "utf8"));
         }
         db.exec("COMMIT");

@@ -1,3 +1,4 @@
+import { isLegacySqliteMigration } from "../testing/legacySqliteMigration";
 import { TARGET_GEOGRAPHY_POOL } from "../telepathicExchange/geography";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -30,7 +31,7 @@ function fixture(index: number, heavy = false) {
 }
 function database() {
   const db = new DatabaseSync(":memory:"); const migrations = new URL("../../src-tauri/migrations/", import.meta.url);
-  for (const file of readdirSync(migrations).filter(file => file.endsWith(".sql")).sort()) db.exec(readFileSync(new URL(file, migrations), "utf8"));
+  for (const file of readdirSync(migrations).filter(isLegacySqliteMigration).sort()) db.exec(readFileSync(new URL(file, migrations), "utf8"));
   db.exec("INSERT INTO profiles(id,display_name,created_at,updated_at) VALUES ('u','U','t','t'); INSERT INTO workspaces(id,profile_id,name,created_at,updated_at,last_opened_at) VALUES ('w','u','W','t','t','t'),('other','u','Other','t','t','t'); PRAGMA user_version=31;");
   let selects = 0; let resultBytes = 0;
   const bind = (sql: string) => sql.replace(/\$\d+/g, "?");

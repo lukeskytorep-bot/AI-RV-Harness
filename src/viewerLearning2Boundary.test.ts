@@ -95,9 +95,11 @@ describe("VIEWER-LEARNING-2 boundaries", () => {
     const policy = source("src/research/fieldGuidePolicy.ts");
     expect(builder).toContain("captureCurrentResearchFieldGuide");
     expect(builder).toContain("listResearchFieldGuideHistory");
-    expect(policy).toContain("getExistingFieldGuideBundle");
-    expect(`${builder}\n${policy}`).not.toContain("createFieldGuideVersion(");
-    expect(`${builder}\n${policy}`).not.toContain("runFieldGuideUpdate(");
+    const reader = source("src/aiCenter/fieldGuideRead.ts");
+    expect(policy).toContain("readActiveFieldGuide");
+    expect(reader).toContain("getExistingFieldGuideBundle");
+    expect(`${builder}\n${policy}\n${reader}`).not.toContain("createFieldGuideVersion(");
+    expect(`${builder}\n${policy}\n${reader}`).not.toContain("runFieldGuideUpdate(");
   });
 
   it("keeps Viewer Notes base-version mechanics byte-identical to the accepted VIEWER-LEARNING-1 base", () => {

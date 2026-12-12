@@ -1,3 +1,4 @@
+import { activeSingleFieldGuideRepository } from "./fieldGuideRead";
 import { memoryCompressionTarget, estimateFieldGuideTokens, FieldGuideCapacityError, parseFieldGuideUpdate, validateFieldGuideUpdateContent, type ParsedUpdate } from "./memoryValidation";
 import { assertTrainingLearningMessages, validateTrainingSessionTargetCode } from "../training/targetCode";
 import { withRvWorkflow } from "../application/workflowOwnership";
@@ -404,13 +405,29 @@ async function runFieldGuideUpdateOwned(input: {
   };
   const packetJson = stableFieldGuideUpdatePacket(packet);
   const packetSha256 = await sha256Text(packetJson);
+  const singleGuide = await activeSingleFieldGuideRepository(input.repository);
+  const versions = () => singleGuide
+    ? singleGuide.listFieldGuideVersions(frozen.aiIdentityId)
+    : input.repository.listFieldGuideVersions(frozen.aiIdentityId, frozen.language);
+  const hasCanonicalBase = async () => {
+    if (!singleGuide) return true;
+    const bundle = await singleGuide.getExistingFieldGuideBundle(frozen.aiIdentityId);
+    if (bundle?.activeVersion?.id !== frozen.versionId
+      || bundle.activeVersion.contentSha256 !== frozen.contentSha256
+      || bundle.settings.capacityTokens !== frozen.capacityTokens) return false;
+    if (frozen.fieldGuideContractVersion === 2) return true;
+    const historical = await singleGuide.getHistoricalFieldGuideVersion(frozen.aiIdentityId, frozen.versionId);
+    return historical?.isArchived === false && historical.legacyLanguage === frozen.language;
+  };
   let run = await currentTrainingRun(input.repository, input.trainingRun.id);
   const existing = (run.fieldGuideUpdates ?? []).find((item) => item.sourceSessionId === input.sessionId && item.packetSha256 === packetSha256);
   const settle = async (audit: FieldGuideUpdateAuditRecord): Promise<FieldGuideUpdateResult> => {
     await assertAbortOwnership(input.signal);
     if (audit.sourceSessionId !== input.sessionId || audit.packetSha256 !== packetSha256 || audit.aiIdentityId !== frozen.aiIdentityId || audit.language !== frozen.language || audit.baseVersionId !== frozen.versionId || audit.baseContentSha256 !== frozen.contentSha256) throw new Error("Field Guide settlement audit provenance mismatch.");
     const version = audit.status === "UPDATE"
-      ? (await input.repository.listFieldGuideVersions(frozen.aiIdentityId, frozen.language)).find(v => v.id === audit.resultVersionId)
+      ? singleGuide && audit.resultVersionId
+        ? await singleGuide.getHistoricalFieldGuideVersion(frozen.aiIdentityId, audit.resultVersionId)
+        : (await versions()).find(version => version.id === audit.resultVersionId)
       : { id: frozen.versionId, versionNumber: frozen.versionNumber, contentSha256: frozen.contentSha256 };
     if (!version) throw new Error("Exact Field Guide settlement version unavailable.");
     const settlement = await saveLearningSettlement(input.repository, { kind: "field_guide", sessionId: input.sessionId, packetHash: packetSha256, auditId: audit.id,
@@ -426,7 +443,7 @@ async function runFieldGuideUpdateOwned(input: {
   if (existing && learningAuditHasKnownResult(existing)) return settle(existing);
 
 
-  const alreadyCreated = (await input.repository.listFieldGuideVersions(frozen.aiIdentityId, frozen.language)).find((version) => version.sourceSessionId === input.sessionId && version.sourceSnapshot.fieldGuideUpdatePacketSha256 === packetSha256);
+  const alreadyCreated = (await versions()).find((version) => version.sourceSessionId === input.sessionId && version.sourceSnapshot.fieldGuideUpdatePacketSha256 === packetSha256);
   if (alreadyCreated) {
     const recovered: FieldGuideUpdateAuditRecord = {
       ...(existing ?? {
@@ -451,6 +468,31 @@ async function runFieldGuideUpdateOwned(input: {
     };
     await persistAudit(input.repository, input.trainingRun.id, recovered);
     return settle(recovered);
+  }
+
+  if (!await hasCanonicalBase()) {
+    const stale: FieldGuideUpdateAuditRecord = {
+      id: existing?.id ?? `field_guide_update_${crypto.randomUUID()}`,
+      sourceTrainingRunId: input.trainingRun.id,
+      sourceSessionId: input.sessionId,
+      aiIdentityId: frozen.aiIdentityId,
+      language: frozen.language,
+      baseVersionId: frozen.versionId,
+      baseContentSha256: frozen.contentSha256,
+      packetSha256,
+      lexiconId: lexicon.id,
+      lexiconVersion: lexicon.version,
+      lexiconSha256: lexicon.sha256,
+      capacityTokens: frozen.capacityTokens,
+      attemptCount: existing?.attemptCount ?? 0,
+      status: "STALE_BASE",
+      failureMessage: "The frozen Field Guide no longer matches the active document and capacity.",
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
+      completedAt: new Date().toISOString(),
+    };
+    await assertAbortOwnership(input.signal);
+    await persistAudit(input.repository, input.trainingRun.id, stale);
+    return settle(stale);
   }
 
   const ledgerEvents = await input.repository.listSessionEvents(input.sessionId);
@@ -544,24 +586,25 @@ async function runFieldGuideUpdateOwned(input: {
     return settle(audit);
   }
 
-  const currentBundle = await input.repository.getFieldGuideBundle(frozen.aiIdentityId, frozen.language);
-  if (!currentBundle?.activeVersion || currentBundle.activeVersion.id !== frozen.versionId || currentBundle.activeVersion.contentSha256 !== frozen.contentSha256) {
+  const currentBundle = singleGuide ? null : await input.repository.getFieldGuideBundle(frozen.aiIdentityId, frozen.language);
+  const baseMatches = singleGuide ? await hasCanonicalBase()
+    : currentBundle?.activeVersion?.id === frozen.versionId && currentBundle.activeVersion.contentSha256 === frozen.contentSha256;
+  if (!baseMatches) {
     audit = { ...audit, status: "STALE_BASE", providerRequestId: finalResponse.providerRequestId, rawFinalResponseSha256: rawHash, changeSummary: parsed.changeSummary, failureMessage: "The active Field Guide changed after the session snapshot was frozen.", completedAt: new Date().toISOString() };
     await persistAudit(input.repository, input.trainingRun.id, audit);
     return settle(audit);
   }
   const createdAt = new Date().toISOString();
-  const version = await input.repository.createFieldGuideVersion({
+  const document = {
     aiIdentityId: frozen.aiIdentityId,
-    language: frozen.language,
     content: parsed.fieldGuide,
     contentSha256: await sha256Text(parsed.fieldGuide),
     estimatedTokens: estimateFieldGuideTokens(parsed.fieldGuide),
     sourceTrainingRunId: input.trainingRun.id,
     sourceSessionId: input.sessionId,
     sourceSnapshot: {
-      schemaVersion: 1,
-      sourceKind: "training-reflection",
+      schemaVersion: 1 as const,
+      sourceKind: "training-reflection" as const,
       profileId: snapshot.profileId,
       capturedAt: createdAt,
       identitySnapshot: sourceIdentitySnapshot(identity),
@@ -575,9 +618,11 @@ async function runFieldGuideUpdateOwned(input: {
     },
     lexiconId: lexicon.id,
     lexiconVersion: lexicon.version,
-    previousVersionId: frozen.versionId,
-    activationSource: "training_reflection",
-  });
+    activationSource: "training_reflection" as const,
+  };
+  const version = singleGuide
+    ? await singleGuide.createFieldGuideVersion({ ...document, expectedBaseVersionId: frozen.versionId })
+    : await input.repository.createFieldGuideVersion({ ...document, language: frozen.language, previousVersionId: frozen.versionId });
   audit = { ...audit, status: "UPDATE", resultVersionId: version.id, providerRequestId: finalResponse.providerRequestId, rawFinalResponseSha256: rawHash, changeSummary: parsed.changeSummary, completedAt: new Date().toISOString() };
   await persistAudit(input.repository, input.trainingRun.id, audit);
   return settle(audit);

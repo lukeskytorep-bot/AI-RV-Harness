@@ -1,3 +1,4 @@
+import { assertLegacyDreamingCreationContract } from "./singleDreamingBoundary";
 import { projectDreamingEvidence } from "./v2EvidenceHistory";
 import { sha256Text } from "../application/sha256";
 import { profileGenerationDefaults } from "../profileViewerDefaults";
@@ -21,6 +22,7 @@ import { assertDreamingV2Snapshot, canonicalDreamingJson, DREAMING_V2_EXECUTION_
 export type DreamingV2Blocker = "sources" | "guide_choice" | "legacy_guide" | "capacity" | "transport" | "snapshot_size" | "hypothesis_capacity";
 
 export async function prepareDreamingV2(input: DreamingPreparationInput) {
+  await assertLegacyDreamingCreationContract(input.repository);
   const { repository, profile, language, requestedSessions } = input;
   if (![10, 20, 30].includes(requestedSessions)) throw new Error("Invalid Dreaming V2 source window.");
   const { scope, viewer, config, model, selection, choice, guides, memory, lexicon, unresolvedLegacyGuide }
@@ -141,6 +143,7 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
 }
 
 export async function startPreparedDreamingV2(input: DreamingPreparationInput, preview: Awaited<ReturnType<typeof prepareDreamingV2>>) {
+  await assertLegacyDreamingCreationContract(input.repository);
   const fresh = await prepareDreamingV2(input);
   if (preview.blockers.length || fresh.blockers.length || !preview.snapshotSha256
     || preview.snapshotSha256 !== await sha256Text(canonicalDreamingJson(preview.snapshot))

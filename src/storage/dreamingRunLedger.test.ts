@@ -1,3 +1,4 @@
+import { isLegacySqliteMigration } from "../testing/legacySqliteMigration";
 import { projectDreamingEvidence } from "../dreaming/v2EvidenceHistory";
 import { buildDreamingV2Messages } from "../dreaming/v2Messages";
 import { dreamingHypothesisKey } from "./browser/dreamingHypothesisKeys";
@@ -13,7 +14,7 @@ import { executeDreamingReview } from "../dreaming/reviewExecution";
 import { executeDreamingV2, executeDreamingV2Analysis } from "../dreaming/v2Execution";
 import { dreamingV2Output, dreamingV2PathId, dreamingV2Paths, forecastDreamingV2Messages } from "../dreaming/v2Messages";
 import { inspectDreamingRun } from "../dreaming/history";
-import { dreamingExport, dreamingV2Export } from "../exports/dreaming";
+import { dreamingExport, dreamingV2Export, legacyDreamingExport } from "../exports/dreaming";
 import type { DreamingPreparation } from "../dreaming/preparationContract";
 import { resolveGenerationSettings } from "../providers/capabilities";
 import { learningObjectOutputAllowance } from "../providers/operationResourceProfiles";
@@ -34,6 +35,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DreamingAttemptKey, DreamingSnapshot } from "../dreaming/run";
 import type { DreamingRunStore } from "./contracts/dreamingRepository";
 import { BrowserDreamingRunStore } from "./browser/dreamingRunStore";
+import { SqliteSingleDreaming053Store } from "./sqlite/singleDreaming053Store";
 import { SqliteDreamingRunStore } from "./sqlite/dreamingRunStore";
 import { DreamingRuns } from "./dreamingRuns";
 import { DREAMING_SETTLEMENT_SQL, DREAMING_V2_MEMORY_SQL, DREAMING_V2_UPDATE_SQL, DREAMING_V2_SETTLE_SQL, normalizeWriteSql, operationForWriteQuery } from "./databaseWriteOperations";
@@ -51,7 +53,7 @@ const contractSha256 = "a".repeat(64);
 const persistedExecutionTimeoutMs = 15_000;
 
 const migrationDirectory = "src-tauri/migrations";
-const migrations = readdirSync(migrationDirectory).filter(file => file.endsWith(".sql")).sort()
+const migrations = readdirSync(migrationDirectory).filter(isLegacySqliteMigration).sort()
   .map(file => ({ file, sql: readFileSync(join(migrationDirectory, file), "utf8") }));
 const ledgerMigration = migrations.findIndex(({ file }) => file.startsWith("041_"));
 
@@ -917,6 +919,43 @@ function sqliteV2() {
   };
   return { ...fixture, open };
 }
+
+it("exports validated legacy V1 and V2 records with frozen scope and no database writes", async () => {
+  const fixture = sqliteV2();
+  const v1 = new DreamingRuns(fixture.reopen());
+  const v2 = fixture.open();
+  const created = [
+    await v1.create(scope, "historical-v1", snapshot),
+    await v2.create(v2Scope, "historical-v2", await v2Snapshot()),
+  ];
+  const forbidden = vi.fn(async () => { throw new Error("Export must be read-only"); });
+  const reader = new SqliteSingleDreaming053Store({
+    select: sqliteIo(fixture.source).select,
+    fixedWrite: forbidden,
+    assertWritable053: forbidden,
+  });
+  const repository = { dreaming: v1, dreamingV2: v2 } as unknown as AppRepository;
+  const before = fixture.source.prepare("SELECT * FROM dreaming_runs ORDER BY id").all();
+  const rows = await reader.listLegacy(scope);
+  expect(rows).toHaveLength(2);
+  for (const proof of rows) {
+    const run = created.find(item => item.id === proof.id)!;
+    expect(proof.modelRoute).toBe(run.snapshot.modelRoute);
+    const exported = JSON.parse((await legacyDreamingExport(repository, proof)).content);
+    expect(exported).toMatchObject({
+      version: proof.version, id: run.id, originalSnapshotSha256: run.snapshotSha256,
+      snapshot: { language: run.snapshot.language, sources: run.snapshot.sources },
+    });
+    for (const field of ["credentialId", "credentialFingerprint", "providerConfigId", "normalizedBaseUrl"]) {
+      expect(exported.snapshot).not.toHaveProperty(`preparation.route.${field}`);
+    }
+    await expect(legacyDreamingExport(repository, { ...proof, revision: proof.revision + 1 })).rejects.toThrow("record changed");
+    await expect(legacyDreamingExport(repository, { ...proof, snapshotSha256: "forged" })).rejects.toThrow("record changed");
+    await expect(legacyDreamingExport(repository, { ...proof, scope: { ...scope, viewerId: "other-viewer" } })).rejects.toThrow("run not found");
+  }
+  expect(fixture.source.prepare("SELECT * FROM dreaming_runs ORDER BY id").all()).toEqual(before);
+  expect(forbidden).not.toHaveBeenCalled();
+}, persistedExecutionTimeoutMs);
 
 function browserV2() {
   const fixture = browser();

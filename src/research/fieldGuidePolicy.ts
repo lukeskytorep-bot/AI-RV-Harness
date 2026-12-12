@@ -1,3 +1,4 @@
+import { readActiveFieldGuide } from "../aiCenter/fieldGuideRead";
 import type { AiIdentity } from "../aiCenter/types";
 import type { FieldGuideBundle, FieldGuideVersion } from "../aiCenter/fieldGuideTypes";
 import { sha256Text } from "../application/sha256";
@@ -70,7 +71,7 @@ export async function captureCurrentResearchFieldGuide(input: {
   capturedAt?: string;
 }): Promise<ResearchFieldGuideSnapshot> {
   const identity = await findExactResearchViewerIdentity(input.repository, input.profileId, input.providerConfig, input.model);
-  const bundle = await input.repository.getExistingFieldGuideBundle(identity.id, input.language);
+  const bundle = await readActiveFieldGuide(input.repository, identity.id, input.language);
   if (!bundle?.activeVersion) {
     throw new Error("The selected Viewer identity has no active Field Guide. Open Viewer Learning or run a normal Viewer/Training session first; Research never creates Field Guide versions.");
   }
@@ -86,7 +87,7 @@ export async function listResearchFieldGuideHistory(input: {
   limit?: number;
 }): Promise<ResearchFieldGuideSnapshot[]> {
   const identity = await findExactResearchViewerIdentity(input.repository, input.profileId, input.providerConfig, input.model);
-  const bundle = await input.repository.getExistingFieldGuideBundle(identity.id, input.language);
+  const bundle = await readActiveFieldGuide(input.repository, identity.id, input.language);
   if (!bundle) return [];
   const limit = Math.max(1, Math.min(input.limit ?? RESEARCH_FIELD_GUIDE_HISTORY_LIMIT, RESEARCH_FIELD_GUIDE_HISTORY_LIMIT));
   const capturedAt = new Date().toISOString();

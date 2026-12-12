@@ -1,3 +1,4 @@
+import { isLegacySqliteMigration } from "../testing/legacySqliteMigration";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync,readFileSync,readdirSync,rmSync,copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +8,7 @@ import { SqliteNativeConnectionsRepository, NATIVE_CONNECTION_SQL } from "./sqli
 import { freezeNativeConnection } from "../providers/nativeConnectionIdentity";
 import { operationForWriteQuery } from "./databaseWriteOperations";
 const migrationRoot=new URL("../../src-tauri/migrations/",import.meta.url);
-const migrations=readdirSync(migrationRoot).filter(n=>/^\d{3}.*sql$/.test(n)).sort();
+const migrations=readdirSync(migrationRoot).filter(isLegacySqliteMigration).sort();
 const migration=(n:number)=>readFileSync(new URL(migrations[n-1],migrationRoot),"utf8");
 function apply(db:DatabaseSync,from:number,to:number){for(let n=from;n<=to;n++)db.exec(`BEGIN IMMEDIATE;${migration(n)}\nCOMMIT;`);}
 function roots(db:DatabaseSync){const typed=(db.prepare("PRAGMA table_info(workspaces)").all() as {name:string}[]).some(c=>c.name==="kind");db.exec(`INSERT INTO profiles(id,display_name,created_at,updated_at) VALUES('p','P','t','t'); INSERT INTO workspaces(id,profile_id,name,created_at,updated_at,last_opened_at) VALUES('w','p','W','t','t','t'); ${typed?"UPDATE workspaces SET kind='rv' WHERE id='w';":""} INSERT INTO rv_sessions(id,workspace_id,profile_id,session_code,state,run_type,created_at,updated_at) VALUES('s','w','p','RV-OLD','Draft','automatic','t','t'); INSERT INTO session_snapshots(id,session_id,snapshot_json,snapshot_hash,created_at) VALUES('ss','s','{\"schemaVersion\":1,\"old\":true}','immutable-hash','t');`);}

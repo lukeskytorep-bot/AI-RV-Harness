@@ -103,6 +103,7 @@ export class DreamingV2Repository {
       || !["paused", "running", "cancelled"].includes(run.phase)
       || (run.phase === "running" ? typeof run.owner !== "string" || !run.owner || !run.expiresAt
         : run.owner !== null || run.expiresAt !== 0)
+      || (run.persistedSnapshotSha256 !== undefined && !/^[a-f0-9]{64}$/.test(run.persistedSnapshotSha256))
       || await sha256Text(canonicalDreamingJson(run.snapshot)) !== run.snapshotSha256) {
       throw new Error("Invalid Dreaming V2 run integrity.");
     }

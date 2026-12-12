@@ -1,3 +1,4 @@
+import { readActiveFieldGuide } from "../aiCenter/fieldGuideRead";
 import { sha256Text } from "../application/sha256";
 import type { ProviderMessage } from "../providers/types";
 import type { AppRepository } from "../storage/repository";
@@ -21,7 +22,7 @@ async function snapshotFieldGuide(input: {
 }): Promise<TelepathicLearningSnapshotRef | undefined> {
   const identityId = input.participant.ai?.aiIdentityId;
   if (!identityId) return undefined;
-  const bundle = await input.repository.getExistingFieldGuideBundle(identityId, input.language);
+  const bundle = await readActiveFieldGuide(input.repository, identityId, input.language);
   const active = bundle?.activeVersion;
   if (!active) return undefined;
   if (active.aiIdentityId !== identityId) throw new Error("Field Guide active version does not belong to the selected AI Identity.");
