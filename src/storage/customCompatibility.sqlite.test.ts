@@ -1,4 +1,3 @@
-import { isLegacySqliteMigration } from "../testing/legacySqliteMigration";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
 import { expect, it } from "vitest";
@@ -8,7 +7,7 @@ import { BrowserSettingsModelsRepository } from "./browser/settingsModelsReposit
 it("round-trips legacy/new compatibility on real SQLite, survives reconnect, rolls back errors and removes only its own setting", async () => {
   const db = new DatabaseSync(":memory:");
   const directory = new URL("../../src-tauri/migrations/", import.meta.url);
-  for (const name of readdirSync(directory).filter(isLegacySqliteMigration).sort()) db.exec(readFileSync(new URL(name, directory), "utf8"));
+  for (const name of readdirSync(directory).filter(n => n.endsWith(".sql")).sort()) db.exec(readFileSync(new URL(name, directory), "utf8"));
   let fail = false;
   const params = (values: unknown[] = []) => Object.fromEntries(values.map((v, i) => [`$${i + 1}`, v]));
   const dependencies = {

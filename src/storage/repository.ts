@@ -17,28 +17,7 @@ import type { CreateFieldGuideVersionInput, FieldGuideActivationEvent, FieldGuid
 import type { TelepathicSeriesState } from "../telepathicExchange/types";
 
 
-export type {
-  SingleDreamingScope, SingleDreamingProgress, SingleDreamingRecord, SingleDreamingLegacySummary,
-} from "./sqlite/singleDreaming053Store";
-
-// Public contract exposes only the writer's callable surface.
-export type SingleDreaming053Store = Pick<
-  import("./sqlite/singleDreaming053Store").SqliteSingleDreaming053Store,
-  keyof import("./sqlite/singleDreaming053Store").SqliteSingleDreaming053Store
->;
-
 export interface AppRepository extends WorkspaceSourcesRepository, CustomProtocolsRepository {
-  /** FG-3B compatibility bridge. Contract 2 is intentionally opt-in until the
-   * native 053 migration, Browser cutover and every writer have been switched.
-   * Never infer a Field Guide document from the session or interface language. */
-  readonly singleFieldGuide?: import("./contracts/singleFieldGuideRepository").SingleFieldGuideRepository;
-  /** FG-4B2 candidate: fenced contract-2 native Dreaming persistence; unavailable in Browser until its atomic store is integrated. */
-  readonly singleDreaming053?: SingleDreaming053Store;
-  /** 053 read-only history, independent of workflow ownership and legacy PL/EN stores. */
-  listSingleDreaming053?(scope: import("./sqlite/singleDreaming053Store").SingleDreamingScope): Promise<import("./sqlite/singleDreaming053Store").SingleDreamingRecord[]>;
-  listLegacyDreaming053?(scope: import("./sqlite/singleDreaming053Store").SingleDreamingScope): Promise<import("./sqlite/singleDreaming053Store").SingleDreamingLegacySummary[]>;
-  /** 1: historical language-keyed 052, 2: one canonical guide in 053. Never inferred from the sidecar getter. */
-  getFieldGuideStorageContractVersion?(): Promise<1 | 2>;
   readonly dreamingV2: import("./dreamingV2").DreamingV2Repository;
   readonly dreaming: import("./dreamingRuns").DreamingRuns;
   readonly nativeConnections: import("./contracts/nativeConnectionsRepository").NativeConnectionsRepository;

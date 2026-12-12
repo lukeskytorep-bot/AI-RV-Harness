@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { isLegacySqliteMigration } from "../../testing/legacySqliteMigration";
 import * as checkpointChanges from "../../storage/telepathicCheckpointChanges";
 import {act} from "react";
 import {createRoot} from "react-dom/client";
@@ -36,7 +35,7 @@ import { resolveTelepathicAiRouteFromRepository } from "../../telepathicExchange
 function sqlite() {
  const db = new DatabaseSync(":memory:");
  const migrations = resolve(process.cwd(), "src-tauri/migrations");
- for (const name of readdirSync(migrations).filter(isLegacySqliteMigration).sort()) db.exec(readFileSync(resolve(migrations, name), "utf8"));
+ for (const name of readdirSync(migrations).filter(name => name.endsWith(".sql")).sort()) db.exec(readFileSync(resolve(migrations, name), "utf8"));
  db.exec("INSERT INTO profiles(id,display_name,created_at,updated_at) VALUES ('u','U','t','t'); INSERT INTO workspaces(id,profile_id,name,created_at,updated_at,last_opened_at) VALUES ('w','u','W','t','t','t');");
  const bind = (sql: string) => sql.replace(/\$\d+/g, "?");
  const write = async (query: string, values: unknown[] = []) => ({rowsAffected: Number(db.prepare(bind(query)).run(...values as never[]).changes)});

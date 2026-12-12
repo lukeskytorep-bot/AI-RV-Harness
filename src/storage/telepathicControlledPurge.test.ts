@@ -1,4 +1,3 @@
-import { isLegacySqliteMigration } from "../testing/legacySqliteMigration";
 import {DatabaseSync,backup} from "node:sqlite";
 import {readFileSync,readdirSync,mkdtempSync,rmSync} from "node:fs";
 import {join} from "node:path";
@@ -49,7 +48,7 @@ function fixture(id="one"):TelepathicSeriesState{
 }
 function sqlite(){
  const db=new DatabaseSync(":memory:");const folder=new URL("../../src-tauri/migrations/",import.meta.url);
- for(const f of readdirSync(folder).filter(isLegacySqliteMigration).sort())db.exec(readFileSync(new URL(f,folder),"utf8"));
+ for(const f of readdirSync(folder).filter(f=>f.endsWith('.sql')).sort())db.exec(readFileSync(new URL(f,folder),"utf8"));
  db.exec("INSERT INTO profiles(id,display_name,created_at,updated_at,archived_at) VALUES('p','P','t','t','t'); INSERT INTO workspaces(id,profile_id,name,created_at,updated_at,last_opened_at,archived_at) VALUES('w','p','W','t','t','t','t');");
  const bind=(q:string)=>q.replace(/\$\d+/g,'?');
  const select=async<T>(q:string,v:unknown[]=[])=>db.prepare(bind(q)).all(...v as never[]) as T;

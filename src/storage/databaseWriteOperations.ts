@@ -1,5 +1,3 @@
-import { DREAMING_SINGLE_WRITE_OPERATIONS } from "./dreamingWriteContract053";
-import { SINGLE_FIELD_GUIDE_WRITE } from "./singleFieldGuideWriteContract";
 // SECURITY-IPC-1C: fixed write registry. SQL text stays inside the application bundle;
 // only the operation identifier and bound values cross the WebView -> Rust boundary.
 
@@ -128,15 +126,6 @@ export type DatabaseWriteOperation =
   | "dreaming_v2_update_run"
   | "dreaming_v2_settle"
   | "dreaming_v2_settle_memory"
-  | "dreaming_single_insert_run_02"
-  | "dreaming_single_update_run_02"
-  | "dreaming_single_v2_update_run_02"
-  | "dreaming_single_settle_memory_02"
-  | "dreaming_single_v2_settle_02"
-  | "dreaming_single_v2_settle_memory_02"
-  | "field_guide_single_append_02"
-  | "field_guide_single_capacity_02"
-  | "field_guide_single_ensure_02"
   | "continuation_clear_chat_capture_marker_01"
   | "continuation_insert_session_event_provider_state_01"
   | "sqlite_update_workspaces_01"
@@ -253,16 +242,6 @@ FROM (
 WHERE NOT EXISTS (SELECT 1 FROM dreaming_memory_settlements WHERE run_id = b.run_id AND stage = $1)`;
 
 const WRITE_OPERATIONS = new Map<string, DatabaseWriteOperation>([
-  [normalizeWriteSql(DREAMING_SINGLE_WRITE_OPERATIONS.dreaming_single_insert_run_02.sql), "dreaming_single_insert_run_02"],
-  [normalizeWriteSql(DREAMING_SINGLE_WRITE_OPERATIONS.dreaming_single_update_run_02.sql), "dreaming_single_update_run_02"],
-  [normalizeWriteSql(DREAMING_SINGLE_WRITE_OPERATIONS.dreaming_single_v2_update_run_02.sql), "dreaming_single_v2_update_run_02"],
-  [normalizeWriteSql(DREAMING_SINGLE_WRITE_OPERATIONS.dreaming_single_settle_memory_02.sql), "dreaming_single_settle_memory_02"],
-  [normalizeWriteSql(DREAMING_SINGLE_WRITE_OPERATIONS.dreaming_single_v2_settle_02.sql), "dreaming_single_v2_settle_02"],
-  [normalizeWriteSql(DREAMING_SINGLE_WRITE_OPERATIONS.dreaming_single_v2_settle_memory_02.sql), "dreaming_single_v2_settle_memory_02"],
-  [normalizeWriteSql(SINGLE_FIELD_GUIDE_WRITE.append), "field_guide_single_append_02"],
-  [normalizeWriteSql(SINGLE_FIELD_GUIDE_WRITE.capacity), "field_guide_single_capacity_02"],
-  [normalizeWriteSql(SINGLE_FIELD_GUIDE_WRITE.ensure), "field_guide_single_ensure_02"],
-
   ["INSERT INTO provider_configs(id,provider,label,credential_id,credential_hint,base_url,enabled,created_at,updated_at,auth_mode,connection_identity_id,connection_revision) VALUES($1,'ollama_native',$2,NULL,NULL,$3,0,$4,$4,'none',$5,1)", "native_connection_create"],
   ["INSERT INTO profile_native_connection_routes(profile_id,provider_config_id,connection_identity_id,connection_revision,normalized_endpoint,created_at) VALUES($1,$2,$3,$4,$5,$6)", "native_connection_bind"],
   ["INSERT INTO ai_identities(id,profile_id,credential_fingerprint,credential_display,provider_config_id,provider,normalized_base_url,model_id,model_route,model_display_name,role,route_status,first_used_at,last_used_at,created_at,updated_at,identity_kind,connection_identity_id,connection_revision) VALUES($1,$2,NULL,NULL,$3,'ollama_native',$4,$5,$6,$7,'viewer','unavailable',$8,$8,$8,$8,'connection',$9,$10) ON CONFLICT DO NOTHING", "native_connection_identity"],

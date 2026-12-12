@@ -1,4 +1,3 @@
-import { activeSingleFieldGuideRepository, projectFieldGuideForLocale } from "./fieldGuideRead";
 import type { FieldGuideLanguage } from "./fieldGuideTypes";
 import type { AiIdentity } from "./types";
 import { normalizedViewerBaseUrl as normalizedBaseUrl, prepareProfileViewerRoute, requireViewerRoute, resolveViewerCredential, ViewerRouteError, type ViewerRouteFailureCode } from "./viewerIdentityRoute";
@@ -55,8 +54,6 @@ export async function inspectViewerIdentities(input: {
     if (!result.ok) issues.push({ providerConfigId: config.id, code: result.code });
   }));
   const eligible: EligibleViewerIdentity[] = [];
-  const single = identities.some(identity => identity.role === "viewer")
-    ? await activeSingleFieldGuideRepository(input.repository) : null;
   for (const identity of identities) {
     if (identity.role !== "viewer") continue;
     if (identity.routeStatus !== "available") { issues.push({ providerConfigId: identity.providerConfigId, code: "binding_mismatch" }); continue; }
@@ -71,14 +68,11 @@ export async function inspectViewerIdentities(input: {
 
     const otherLanguage: FieldGuideLanguage = input.language === "en" ? "pl" : "en";
     const [fieldGuide, otherLanguageFieldGuide, viewerNotes] = await Promise.all([
-      single
-        ? single.getExistingFieldGuideBundle(identity.id).then(bundle => projectFieldGuideForLocale(bundle, input.language))
-        : input.repository.getExistingFieldGuideBundle(identity.id, input.language),
-      single ? null : input.repository.getExistingFieldGuideBundle(identity.id, otherLanguage),
+      input.repository.getExistingFieldGuideBundle(identity.id, input.language),
+      input.repository.getExistingFieldGuideBundle(identity.id, otherLanguage),
       input.repository.getExistingViewerNoteBundle(identity.id),
     ]);
-    const trainedByFieldGuide = [...(fieldGuide?.versions ?? []), ...(otherLanguageFieldGuide?.versions ?? [])]
-      .some(version => version.sourceSnapshot.sourceKind === "training-reflection" || version.sourceTrainingRunId);
+    const trainedByFieldGuide = Boolean([...(fieldGuide?.versions ?? []), ...(otherLanguageFieldGuide?.versions ?? [])].some((version) => version.sourceSnapshot.sourceKind === "training-reflection" || version.sourceTrainingRunId));
     const trainedByCompletedTarget = allTrainingRuns.some((run) => run.completedTargetIds.length > 0 && run.executionSnapshot?.rvSystemPrompt?.fieldGuide?.aiIdentityId === identity.id);
 
     eligible.push({

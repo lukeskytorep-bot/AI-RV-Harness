@@ -47,7 +47,7 @@ mod tests {
     async fn db()->SqlitePool{
         let pool=sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         assert_eq!(crate::migrations::MIGRATION_SPECS.last().unwrap().version,crate::migrations::CURRENT_MIGRATION_VERSION);
-        crate::field_guide_bootstrap_053::prepare_test_database(&pool).await;pool
+        for m in crate::migrations::MIGRATION_SPECS{let mut tx=pool.begin().await.unwrap();sqlx::raw_sql(m.sql).execute(&mut *tx).await.unwrap();tx.commit().await.unwrap();}pool
     }
     async fn setup(pool:&SqlitePool)->Binding{
         sqlx::query("INSERT INTO provider_configs(id,provider,label,base_url,auth_mode,connection_identity_id,connection_revision,enabled,created_at,updated_at) VALUES('p','ollama_native','Native','http://localhost:11434','none','identity',1,0,'now','now')").execute(pool).await.unwrap();
@@ -78,7 +78,7 @@ mod tests {
         let path=std::env::temp_dir().join(format!("rvh-native-draft-{}-{}.sqlite",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         let options=sqlx::sqlite::SqliteConnectOptions::new().filename(&path).create_if_missing(true);
         let pool=sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(options.clone()).await.unwrap();
-        crate::field_guide_bootstrap_053::prepare_test_database(&pool).await;
+        for m in crate::migrations::MIGRATION_SPECS{let mut tx=pool.begin().await.unwrap();sqlx::raw_sql(m.sql).execute(&mut *tx).await.unwrap();tx.commit().await.unwrap();}
         let binding=setup(&pool).await;let settings=Settings{seed:Some(0),num_ctx:Some(65536),..Settings::default()};
         save(&pool,&NoSecrets,Draft{version:1,binding:binding.clone(),model:"exact:tag".into(),settings:settings.clone()}).await.unwrap();pool.close().await;
         let reopened=sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(options).await.unwrap();

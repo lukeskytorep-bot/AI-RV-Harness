@@ -2,7 +2,6 @@ import { DreamingV2Repository } from "./dreamingV2";
 import { SqliteDreamingV2Store } from "./sqlite/dreamingV2Store";
 import { SqliteDreamingMemoryStore } from "./sqlite/dreamingMemoryStore";
 import { SqliteDreamingRunStore } from "./sqlite/dreamingRunStore";
-import { SqliteSingleDreaming053Store } from "./sqlite/singleDreaming053Store";
 import { DreamingRuns } from "./dreamingRuns";
 import { SqliteNativeConnectionsRepository } from "./sqlite/nativeConnectionsRepository";
 import { planTrainingArchive } from "../application/trainingArchive";
@@ -30,7 +29,6 @@ import { SqliteTrainingRepository } from "./sqlite/trainingRepository";
 import { SqliteTelepathicExchangeRepository } from "./sqlite/telepathicExchangeRepository";
 import { SqliteAiCenterRepository } from "./sqlite/aiCenterRepository";
 import { SqliteFieldGuideRepository } from "./sqlite/fieldGuideRepository";
-import { SqliteSingleFieldGuideRepository } from "./sqlite/singleFieldGuideRepository";
 import { SqliteMonitorRepository } from "./sqlite/monitorRepository";
 import { SqliteJudgeRepository } from "./sqlite/judgeRepository";
 import { SqliteResearchRepository } from "./sqlite/researchRepository";
@@ -38,76 +36,6 @@ import { SqliteExportRepository } from "./sqlite/exportRepository";
 import { SqliteControlledPurge } from "./sqlite/controlledPurge";
 
 export class SqliteRepository implements AppRepository {
-  async getFieldGuideStorageContractVersion(): Promise<1 | 2> {
-    // Query only the on-disk schema; an optional sidecar getter is not proof
-    // of a completed 053 migration. A missing/incomplete table fails closed.
-    const columns = await selectDatabaseReadonly<Array<{name: string}>>(
-      "SELECT name FROM pragma_table_info('field_guide_settings')",
-    );
-    const names = new Set(columns.map(column => column.name));
-    if (!["ai_identity_id", "capacity_tokens", "active_version_id", "updated_at"].every(name => names.has(name))) {
-      throw Error("Field Guide settings schema is missing required columns.");
-    }
-    if (names.has("language")) return 1;
-    const ledger = await selectDatabaseReadonly<Array<{version:number;success:number}>>(
-      "SELECT version, success FROM _sqlx_migrations WHERE version=53",
-    );
-    if (ledger.length!==1 || ledger[0].version!==53 || ledger[0].success!==1) {
-      throw Error("Single Field Guide 053 requires committed migration ledger.");
-    }
-    return 2;
-  }
-
-  /** Contract-2 sidecar, available only once 053 is atomically installed.
-   * No implicit migration or fallback to language-keyed rows. */
-  get singleFieldGuide() {
-    return new SqliteSingleFieldGuideRepository({
-      select: <T>(query: string, values?: unknown[]) => selectDatabaseReadonly<T>(query, values ?? []),
-      executeWrite: (query: string, values?: unknown[]) => this.executeWrite(query, values),
-    });
-  }
-
-  async listLegacyDreaming053(scope: import("./sqlite/singleDreaming053Store").SingleDreamingScope) {
-    const fixedScope=structuredClone(scope);
-    if (await this.getFieldGuideStorageContractVersion()!==2)
-      throw Error("Historical Dreaming 053 view requires committed migration 053.");
-    return this.singleDreamingHistoryReader().listLegacy(fixedScope);
-  }
-
-  private singleDreamingHistoryReader() {
-    return new SqliteSingleDreaming053Store({
-      select: <T>(query:string,values:unknown[])=>selectDatabaseReadonly<T>(query,values),
-      fixedWrite: async()=>{ throw Error("Read-only Dreaming history cannot write."); },
-      assertWritable053: async()=>{ throw Error("Read-only Dreaming history cannot write."); },
-    });
-  }
-
-  async listSingleDreaming053(scope: import("./sqlite/singleDreaming053Store").SingleDreamingScope) {
-    const fixedScope = structuredClone(scope);
-    if (await this.getFieldGuideStorageContractVersion() !== 2)
-      throw Error("Contract-2 Dreaming history requires committed 053.");
-    return this.singleDreamingHistoryReader().list(fixedScope);
-  }
-
-  /** This is reachable only through a workflow-owned repository. The native
-   * dispatcher still enforces the immutable snapshot and SQLite 053 triggers.
-   * UI Start/Resume remains gated until FG-4 is fully integrated. */
-  get singleDreaming053() {
-    const context=this.workflowContext;
-    return new SqliteSingleDreaming053Store({
-      select: <T>(query:string,values:unknown[])=> selectDatabaseReadonly<T>(query,values),
-      fixedWrite: (query:string,values:unknown[])=> this.executeWrite(query,values),
-      assertWritable053: async()=>{
-        if (!context || context.closed || context.signal.aborted)
-          throw Error("Contract-2 Dreaming requires active workflow ownership.");
-        if (await this.getFieldGuideStorageContractVersion()!==2)
-          throw Error("Contract-2 Dreaming requires committed migration 053.");
-        await workflowOwnershipNative({action:"check",profileId:context.profileId,
-          owner:context.owner,version:context.version,entities:context.entities});
-      },
-    });
-  }
-
   get dreaming() {
     const io = { select: selectDatabaseReadonly, write: (query: string, values: unknown[]) => this.executeWrite(query, values) };
     return new DreamingRuns(new SqliteDreamingRunStore(io), Date.now, new SqliteDreamingMemoryStore(io));

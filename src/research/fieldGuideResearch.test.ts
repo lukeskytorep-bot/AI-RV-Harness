@@ -80,27 +80,6 @@ describe("VIEWER-LEARNING-3 Research Field Guide policy", () => {
     expect(versions.every((item) => item.aiIdentityId === identity.id && item.language === "en")).toBe(true);
   });
 
-  it("reads the same canonical history in Polish and English without using the legacy lookup", async () => {
-    const repository = repoFor();
-    const single = vi.fn().mockResolvedValue(bundle());
-    Object.assign(repository, {
-      getFieldGuideStorageContractVersion: async () => 2,
-      singleFieldGuide: { getExistingFieldGuideBundle: single },
-    });
-    const input = { repository, profileId: "profile", providerConfig: provider, model };
-    const [polish, english] = await Promise.all([
-      listResearchFieldGuideHistory({ ...input, language: "pl" }),
-      listResearchFieldGuideHistory({ ...input, language: "en" }),
-    ]);
-    expect(polish.map(version => version.versionId)).toEqual(english.map(version => version.versionId));
-    expect(polish.map(version => version.contentSha256)).toEqual(english.map(version => version.contentSha256));
-    expect(polish.every(version => version.language === "pl")).toBe(true);
-    expect(english.every(version => version.language === "en")).toBe(true);
-    expect(repository.getExistingFieldGuideBundle).not.toHaveBeenCalled();
-    expect(single).toHaveBeenNthCalledWith(1, identity.id);
-    expect(single).toHaveBeenNthCalledWith(2, identity.id);
-  });
-
   it("accepts any explicit 2–4 history selections and rejects 1 or 5", async () => {
     const versions = await listResearchFieldGuideHistory({ repository: repoFor(), profileId: "profile", providerConfig: provider, model, language: "en" });
     expect(validateResearchFieldGuideSelection(versions, ["fg-8", "fg-5", "fg-3"], identity.id, "en").map((item) => item.versionId)).toEqual(["fg-8", "fg-5", "fg-3"]);

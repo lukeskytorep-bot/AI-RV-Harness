@@ -67,56 +67,7 @@ export class SqliteFieldGuideRepository implements FieldGuideRepository {
   private now() { return (this.dependencies.now ?? nowIso)(); }
   private nextId(prefix: string) { return (this.dependencies.createId ?? createId)(prefix); }
 
-  /** 052 compatibility fence. Never infer `language` from historical rows once
-   * format 2 is active. We re-check on each public entry point rather than
-   * caching the schema: a stale repository instance can outlive a cutover.
-   * Native named writes have their own in-transaction 052/053 fence.
-   */
-  private async assertLegacyFormat(): Promise<void> {
-    // A missing table returns an empty pragma_table_info table. Checking only
-    // settings.language and !versions.is_archived therefore mistakenly accepts
-    // a damaged/partial 052 schema. Validate all four legacy tables and the
-    // SQLx migration marker before running any language-keyed query.
-    const rows = await this.dependencies.select<Array<{
-      table_count: number; settings_columns: number; version_columns: number;
-      activation_columns: number; baseline_columns: number; ledger_columns: number;
-      archive_columns: number;
-    }>>(
-      `SELECT
-        (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN
-          ('field_guide_settings', 'field_guide_versions', 'field_guide_activation_events', 'field_guide_legacy_baselines', '_sqlx_migrations')) AS table_count,
-        (SELECT COUNT(*) FROM pragma_table_info('field_guide_settings') WHERE name IN
-          ('ai_identity_id','language','capacity_tokens','active_version_id','updated_at')) AS settings_columns,
-        (SELECT COUNT(*) FROM pragma_table_info('field_guide_versions') WHERE name IN
-          ('id','ai_identity_id','language','version_number','content','content_sha256',
-           'estimated_tokens','estimator_version','capacity_tokens_at_creation',
-           'source_training_run_id','source_session_id','source_snapshot_json','lexicon_id',
-           'lexicon_version','previous_version_id','restored_from_version_id','created_at')) AS version_columns,
-        (SELECT COUNT(*) FROM pragma_table_info('field_guide_activation_events') WHERE name IN
-          ('id','ai_identity_id','language','from_version_id','to_version_id','activation_source','created_at')) AS activation_columns,
-        (SELECT COUNT(*) FROM pragma_table_info('field_guide_legacy_baselines') WHERE name IN
-          ('id','profile_id','original_content','source_profile_updated_at','resolution_status',
-           'resolved_ai_identity_id','resolved_language','resolved_version_id','created_at','resolved_at')) AS baseline_columns,
-        (SELECT COUNT(*) FROM pragma_table_info('_sqlx_migrations') WHERE name IN ('version','success')) AS ledger_columns,
-        (SELECT COUNT(*) FROM pragma_table_info('field_guide_versions') WHERE name = 'is_archived') AS archive_columns`,
-    );
-    const shape = rows[0];
-    if (rows.length !== 1 || !shape || Number(shape.table_count) !== 5 ||
-        Number(shape.settings_columns) !== 5 || Number(shape.version_columns) !== 17 ||
-        Number(shape.activation_columns) !== 7 || Number(shape.baseline_columns) !== 10 ||
-        Number(shape.ledger_columns) !== 2 || Number(shape.archive_columns) !== 0) {
-      throw new Error("Legacy Field Guide repository cannot read or write migrated memory.");
-    }
-    const migration = await this.dependencies.select<Array<{ version: number; success: number }>>(
-      "SELECT version, success FROM _sqlx_migrations WHERE version >= 52 ORDER BY version DESC LIMIT 1",
-    );
-    if (migration.length !== 1 || Number(migration[0]?.version) !== 52 || Number(migration[0]?.success) !== 1) {
-      throw new Error("Legacy Field Guide repository requires completed schema 052 before using language-keyed memory.");
-    }
-  }
-
   private async ensureSettings(aiIdentityId: string, language: "pl" | "en"): Promise<FieldGuideSettings> {
-    await this.assertLegacyFormat();
     const rows = await this.dependencies.select<SettingsRow[]>("SELECT * FROM field_guide_settings WHERE ai_identity_id = $1 AND language = $2 LIMIT 1", [aiIdentityId, language]);
     if (rows[0]) return mapSettings(rows[0]);
     const timestamp = this.now();
@@ -126,7 +77,6 @@ export class SqliteFieldGuideRepository implements FieldGuideRepository {
   }
 
   async getFieldGuideBundle(aiIdentityId: string, language: "pl" | "en"): Promise<FieldGuideBundle | null> {
-    await this.assertLegacyFormat();
     const identities = await this.dependencies.select<IdentityRow[]>("SELECT id, profile_id, role FROM ai_identities WHERE id = $1 LIMIT 1", [aiIdentityId]);
     if (!identities[0] || identities[0].role !== "viewer") return null;
     const settings = await this.ensureSettings(aiIdentityId, language);
@@ -136,7 +86,6 @@ export class SqliteFieldGuideRepository implements FieldGuideRepository {
   }
 
   async getExistingFieldGuideBundle(aiIdentityId: string, language: "pl" | "en"): Promise<FieldGuideBundle | null> {
-    await this.assertLegacyFormat();
     const identities = await this.dependencies.select<IdentityRow[]>("SELECT id, profile_id, role FROM ai_identities WHERE id = $1 LIMIT 1", [aiIdentityId]);
     if (!identities[0] || identities[0].role !== "viewer") return null;
     const settingsRows = await this.dependencies.select<SettingsRow[]>("SELECT * FROM field_guide_settings WHERE ai_identity_id = $1 AND language = $2 LIMIT 1", [aiIdentityId, language]);
@@ -147,26 +96,22 @@ export class SqliteFieldGuideRepository implements FieldGuideRepository {
   }
 
   async listFieldGuideVersions(aiIdentityId: string, language: "pl" | "en"): Promise<FieldGuideVersion[]> {
-    await this.assertLegacyFormat();
     const settingsRows = await this.dependencies.select<SettingsRow[]>("SELECT * FROM field_guide_settings WHERE ai_identity_id = $1 AND language = $2 LIMIT 1", [aiIdentityId, language]);
     const rows = await this.dependencies.select<VersionRow[]>("SELECT * FROM field_guide_versions WHERE ai_identity_id = $1 AND language = $2 ORDER BY version_number DESC", [aiIdentityId, language]);
     return rows.map((row) => mapVersion(row, settingsRows[0]?.active_version_id ?? undefined));
   }
 
   async listFieldGuideActivationEvents(aiIdentityId: string, language: "pl" | "en"): Promise<FieldGuideActivationEvent[]> {
-    await this.assertLegacyFormat();
     const rows = await this.dependencies.select<ActivationRow[]>("SELECT * FROM field_guide_activation_events WHERE ai_identity_id = $1 AND language = $2 ORDER BY created_at DESC", [aiIdentityId, language]);
     return rows.map(mapActivation);
   }
 
   async listFieldGuideLegacyBaselines(profileId: string): Promise<FieldGuideLegacyBaseline[]> {
-    await this.assertLegacyFormat();
     const rows = await this.dependencies.select<LegacyRow[]>("SELECT * FROM field_guide_legacy_baselines WHERE profile_id = $1 ORDER BY created_at DESC", [profileId]);
     return rows.map(mapLegacy);
   }
 
   async createFieldGuideVersion(input: CreateFieldGuideVersionInput): Promise<FieldGuideVersion> {
-    await this.assertLegacyFormat();
     if (input.legacyBaselineId) {
       const baselines = await this.dependencies.select<LegacyRow[]>("SELECT * FROM field_guide_legacy_baselines WHERE id = $1 LIMIT 1", [input.legacyBaselineId]);
       const baseline = baselines[0];
@@ -194,7 +139,6 @@ export class SqliteFieldGuideRepository implements FieldGuideRepository {
   }
 
   async resolveLegacyFieldGuideBaseline(input: ResolveLegacyFieldGuideBaselineInput): Promise<FieldGuideVersion> {
-    await this.assertLegacyFormat();
     const baselines = await this.dependencies.select<LegacyRow[]>("SELECT * FROM field_guide_legacy_baselines WHERE id = $1 LIMIT 1", [input.baselineId]);
     const baseline = baselines[0];
     if (!baseline || baseline.resolution_status !== "unresolved") throw new Error("Legacy Field Guide baseline is missing or already resolved.");
@@ -205,7 +149,6 @@ export class SqliteFieldGuideRepository implements FieldGuideRepository {
   }
 
   async setFieldGuideCapacity(aiIdentityId: string, language: "pl" | "en", capacityTokens: FieldGuideCapacity): Promise<void> {
-    await this.assertLegacyFormat();
     if (![512, 1024, 2048, 4096, 8192].includes(capacityTokens)) throw new Error("Unsupported Field Guide capacity.");
     const bundle = await this.getFieldGuideBundle(aiIdentityId, language);
     if (!bundle) throw new Error("Field Guide identity not found.");
@@ -214,7 +157,6 @@ export class SqliteFieldGuideRepository implements FieldGuideRepository {
   }
 
   async restoreFieldGuideVersion(aiIdentityId: string, language: "pl" | "en", versionId: string): Promise<FieldGuideVersion> {
-    await this.assertLegacyFormat();
     const bundle = await this.getFieldGuideBundle(aiIdentityId, language);
     const source = bundle?.versions.find((item) => item.id === versionId);
     if (!bundle || !source) throw new Error("Field Guide version not found.");

@@ -7,29 +7,12 @@ import { isTauriRuntime } from "../storage";
 import { chooseDirectory } from "../storage/native";
 import { writeExportPackage } from "./native";
 
-import type { AppRepository, SingleDreamingLegacySummary } from "../storage/repository";
-import type { DreamingRun } from "../dreaming/run";
-import type { DreamingV2Run } from "../dreaming/v2StorageContract";
-
-function assertLegacyExportProof(run: DreamingRun | DreamingV2Run, proof?: SingleDreamingLegacySummary) {
-  if (!proof) return;
-  if ("fieldGuideContractVersion" in run.snapshot || run.persistedSnapshotSha256 !== undefined
-    || run.id !== proof.id || run.scope.profileId !== proof.scope.profileId || run.scope.viewerId !== proof.scope.viewerId
-    || run.snapshot.version !== proof.version || run.snapshot.modelRoute !== proof.modelRoute
-    || run.snapshot.language !== proof.language || run.snapshotSha256 !== proof.snapshotSha256
-    || run.revision !== proof.revision) {
-    throw new Error("Historical Dreaming record changed. Reopen the history and try again.");
-  }
-}
-
-export async function dreamingExport(input: DreamingExecutionInput, proof?: SingleDreamingLegacySummary) {
+export async function dreamingExport(input: DreamingExecutionInput) {
   const { repository, scope, runId } = input;
   const run = await repository.dreaming.get(scope, runId);
   if (!run) throw new Error("Dreaming run not found.");
-  assertLegacyExportProof(run, proof);
   const { state, review, memory } = await inspectDreamingRun(input, run);
-  const latest = await repository.dreaming.get(scope, runId);
-  if (latest?.revision !== run.revision || latest.snapshotSha256 !== run.snapshotSha256) {
+  if ((await repository.dreaming.get(scope, runId))?.revision !== run.revision) {
     throw new Error("Dreaming progress changed during export. Reopen the run and try again.");
   }
   const { preparation, ...snapshot } = run.snapshot;
@@ -51,14 +34,13 @@ export async function dreamingExport(input: DreamingExecutionInput, proof?: Sing
   return { fileName: `dreaming-${run.id.replace(/[^a-zA-Z0-9_-]/g, "_")}.json`, content };
 }
 
-export async function dreamingV2Export(input: DreamingV2ExecutionInput, proof?: SingleDreamingLegacySummary) {
+export async function dreamingV2Export(input: DreamingV2ExecutionInput) {
   const { repository, scope, runId } = input;
   const store = repository.dreamingV2;
   const history = await store.history(scope);
   const head = dreamingEvidenceHistoryHead(history.rows);
   const run = await store.get(scope, runId);
   if (!run) throw new Error("Dreaming V2 run not found.");
-  assertLegacyExportProof(run, proof);
   const details = await inspectDreamingV2Run(input, run, history.rows);
   const latest = await store.get(scope, runId);
   const latestHistory = await store.history(scope);
@@ -80,18 +62,6 @@ export async function dreamingV2Export(input: DreamingV2ExecutionInput, proof?: 
     review: review && { ...review, suppliedSessions: [...review.suppliedSessions] }, reflection, analysis, settlements, documents,
     attemptsUsed: run.attempts.length,
   }, null, 2) + "\n" };
-}
-
-export function legacyDreamingExport(repository: AppRepository, summary: SingleDreamingLegacySummary) {
-  const proof = structuredClone(summary);
-  const input = { repository, runId: proof.id, scope: proof.scope };
-  return proof.version === 1
-    ? dreamingExport(input, proof)
-    : dreamingV2Export({ ...input, scope: { ...input.scope, modelRoute: proof.modelRoute, language: proof.language } }, proof);
-}
-
-export async function saveLegacyDreamingExport(repository: AppRepository, summary: SingleDreamingLegacySummary, title: string) {
-  await saveDreamingFile(await legacyDreamingExport(repository, summary), title);
 }
 
 export async function saveDreamingV2Export(input: DreamingV2ExecutionInput, title: string) {

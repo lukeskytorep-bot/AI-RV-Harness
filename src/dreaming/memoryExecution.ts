@@ -55,12 +55,8 @@ async function exactSettledGuide(input: DreamingExecutionInput, result: Dreaming
   }
   const history = await input.repository.listFieldGuideVersions(run.scope.viewerId, dreamingGuideLanguage(run));
   const exact = history.find(version => version.id === result.versionId);
-  // The mature V1 engine hashes its in-memory 052 compatibility projection.
-  // Contract 2 persists a different canonical snapshot. Provenance must verify
-  // the real persisted identity, never the projected compatibility hash.
-  const provenanceSnapshotSha256 = run.persistedSnapshotSha256 ?? run.snapshotSha256;
   if (!exact || exact.sourceSnapshot.sourceKind !== "dreaming" || exact.sourceSnapshot.dreamingRunId !== run.id
-    || exact.sourceSnapshot.dreamingSnapshotSha256 !== provenanceSnapshotSha256
+    || exact.sourceSnapshot.dreamingSnapshotSha256 !== run.snapshotSha256
     || await sha256Text(exact.content) !== exact.contentSha256) {
     throw new Error("Dreaming could not verify the exact settled Field Guide.");
   }

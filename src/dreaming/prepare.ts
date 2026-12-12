@@ -1,4 +1,3 @@
-import { assertLegacyDreamingCreationContract } from "./singleDreamingBoundary";
 import { fieldPerceptionLexicon } from "../aiCenter/fieldLexicon";
 import { requireExistingViewerIdentity } from "../aiCenter/viewerIdentitySelection";
 import { sha256Text } from "../application/sha256";
@@ -128,7 +127,6 @@ export async function readDreamingPreparationInputs(input: DreamingPreparationIn
 }
 
 export async function prepareDreaming(input: DreamingPreparationInput) {
-  await assertLegacyDreamingCreationContract(input.repository);
   const { repository, profile, language } = input;
   const { scope, viewer, config, model, selection, choice, guides, memory, lexicon, unresolvedLegacyGuide }
     = await readDreamingPreparationInputs(input);
@@ -225,7 +223,6 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
 }
 
 export async function startPreparedDreaming(input: DreamingPreparationInput, preview: Awaited<ReturnType<typeof prepareDreaming>>) {
-  await assertLegacyDreamingCreationContract(input.repository);
   const fresh = await prepareDreaming(input);
   if (preview.blockers.length || fresh.blockers.length || !sameDreamingGuidePair(preview.guides, fresh.guides)
     || preview.scope.profileId !== fresh.scope.profileId || preview.scope.viewerId !== fresh.scope.viewerId

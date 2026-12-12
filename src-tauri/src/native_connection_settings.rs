@@ -299,7 +299,7 @@ mod tests {
     async fn db()->SqlitePool {
         let pool=sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         assert_eq!(crate::migrations::MIGRATION_SPECS.last().unwrap().version,crate::migrations::CURRENT_MIGRATION_VERSION);
-        crate::field_guide_bootstrap_053::prepare_test_database(&pool).await;
+        for m in crate::migrations::MIGRATION_SPECS {let mut tx=pool.begin().await.unwrap();sqlx::raw_sql(m.sql).execute(&mut *tx).await.unwrap();tx.commit().await.unwrap();}
         pool
     }
     type Traffic=Arc<Mutex<Vec<String>>>;
@@ -354,7 +354,7 @@ mod tests {
         let path=std::env::temp_dir().join(format!("rvh-native-discovery-{}-{}.sqlite",std::process::id(),now()));
         let options=sqlx::sqlite::SqliteConnectOptions::new().filename(&path).create_if_missing(true);
         let pool=sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(options.clone()).await.unwrap();
-        crate::field_guide_bootstrap_053::prepare_test_database(&pool).await;
+        for m in crate::migrations::MIGRATION_SPECS {let mut tx=pool.begin().await.unwrap();sqlx::raw_sql(m.sql).execute(&mut *tx).await.unwrap();tx.commit().await.unwrap();}
         let vault=Vault::default();let(url,seen,task)=server(200,200).await;let mut i=input(&url);i.auth_mode="bearer".into();i.api_key=Some("fixture-secret".into());let before=save(&pool,&vault,i).await.unwrap();pool.close().await;
         let reopened=sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(options).await.unwrap();
         let rows=list(&reopened,&vault).await.unwrap();assert_eq!(rows[0].connection.binding(),before.connection.binding());assert_eq!(rows[0].discovery.as_ref().unwrap().selected_model.as_deref(),Some("exact:tag"));

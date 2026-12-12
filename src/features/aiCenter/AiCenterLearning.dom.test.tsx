@@ -21,11 +21,9 @@ for(const language of ["en","pl"] as const)it(`T1 AiCenter ${language}: distingu
 });
 
 it.each([
-  { language: "en", overview: "Overview", learning: "Viewer Learning", notes: "Viewer Notes", format: 1 },
-  { language: "pl", overview: "Przegląd", learning: "Nauka Viewera", notes: "Notatki Viewera", format: 1 },
-  { language: "en", overview: "Overview", learning: "Viewer Learning", notes: "Viewer Notes", format: 2 },
-  { language: "pl", overview: "Przegląd", learning: "Nauka Viewera", notes: "Notatki Viewera", format: 2 },
-] as const)("keeps the four $language views and opens Viewer memory in contract $format", async ({ language, overview, learning, notes, format }) => {
+  { language: "en", overview: "Overview", learning: "Viewer Learning", notes: "Viewer Notes" },
+  { language: "pl", overview: "Przegląd", learning: "Nauka Viewera", notes: "Notatki Viewera" },
+] as const)("keeps the four $language views and opens memory for the registered Viewer", async ({ language, overview, learning, notes }) => {
   const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const previous = environment.IS_REACT_ACT_ENVIRONMENT;
   environment.IS_REACT_ACT_ENVIRONMENT = true;
@@ -47,17 +45,8 @@ it.each([
   }));
   const emptyList = async () => [];
   const setFieldGuideCapacity = vi.fn(async () => undefined);
-  const readCanonical = vi.fn(async () => ({
-    identityId: viewer.id, settings: { capacityTokens: 2048 }, versions: [], activationEvents: [],
-    activeVersion: { content: "Canonical guide", contentSha256: "hash", versionNumber: 1, createdAt: "2026-10-15",
-      sourceSnapshot: { sourceKind: "factory-baseline" } },
-  }));
-  const setCanonicalCapacity = vi.fn(async () => undefined);
   const repository = {
     listAiIdentities, getFieldGuideBundle, getViewerNoteBundle, setFieldGuideCapacity,
-    getFieldGuideStorageContractVersion: async () => format,
-    singleFieldGuide: { getExistingFieldGuideBundle: readCanonical, setFieldGuideCapacity: setCanonicalCapacity, listFieldGuideLegacyBaselines: emptyList },
-    listSingleDreaming053: emptyList, listLegacyDreaming053: emptyList,
     listFieldGuideLegacyBaselines: emptyList, listTrainingRuns: emptyList, listArchivedTrainingRuns: emptyList,
   } as unknown as AppRepository;
   const tab = (label: string) => [...host.querySelectorAll<HTMLButtonElement>(".ai-center-tabs button")]
@@ -83,7 +72,7 @@ it.each([
     await act(async () => tab("AI Monitor").click());
     expect(host.textContent).toContain("Monitor content");
     await act(async () => tab(learning).click());
-    expect(host.textContent).toContain(format === 2 ? "Canonical guide" : `Saved guide ${language}`);
+    expect(host.textContent).toContain(`Saved guide ${language}`);
     const guideSelectors = host.querySelectorAll<HTMLSelectElement>(".field-guide-current select");
     expect(guideSelectors).toHaveLength(1);
     expect([...guideSelectors[0].options].map(option => option.value)).toEqual(["512", "1024", "2048", "4096", "8192"]);
@@ -94,33 +83,23 @@ it.each([
     const notesSelect = host.querySelector<HTMLSelectElement>(".viewer-notes-current select")!;
     expect([...notesSelect.options].map(option => option.value)).toEqual(["512", "1024", "2048", "4096", "8192"]);
     expect(listAiIdentities).toHaveBeenCalledWith("p");
-    expect(getFieldGuideBundle.mock.calls).toEqual(format === 2 ? [] : [[viewer.id, "pl"], [viewer.id, "en"]]);
-    expect(readCanonical.mock.calls).toEqual(format === 2 ? [[viewer.id]] : []);
+    expect(getFieldGuideBundle.mock.calls).toEqual([[viewer.id, "pl"], [viewer.id, "en"]]);
     expect(getViewerNoteBundle.mock.calls).toEqual([[viewer.id]]);
     // Change the global setting without remounting AI Center. There is no independent language selector.
     const otherLanguage = language === "pl" ? "en" : "pl";
     await renderView("viewer-learning", otherLanguage);
     const guideTab = [...host.querySelectorAll(".module-tabs button")].find(button => button.textContent === (otherLanguage === "pl" ? "Przewodnik Pola" : "Field Guide")) as HTMLButtonElement;
     await act(async () => guideTab.click());
-    expect(host.textContent).toContain(format === 2 ? "Canonical guide" : `Saved guide ${otherLanguage}`);
+    expect(host.textContent).toContain(`Saved guide ${otherLanguage}`);
     const capacity = host.querySelector<HTMLSelectElement>(".field-guide-current select")!;
     await act(async () => { capacity.value = "512"; capacity.dispatchEvent(new Event("change", { bubbles: true })); });
-    if (format === 2) {
-      expect(setFieldGuideCapacity).not.toHaveBeenCalled();
-      expect(setCanonicalCapacity).toHaveBeenLastCalledWith(viewer.id, 512);
-    } else {
-      expect(setFieldGuideCapacity).toHaveBeenLastCalledWith(viewer.id, otherLanguage, 512);
-    }
+    expect(setFieldGuideCapacity).toHaveBeenLastCalledWith(viewer.id, otherLanguage, 512);
     await renderView("viewer-learning", language);
 
     await act(async () => tab("Dreaming").click());
-    if (format === 2) {
-      expect(host.querySelector<HTMLSelectElement>(".dreaming-config-grid select")?.value).toBe(viewer.id);
-    } else {
-      const select = host.querySelector<HTMLSelectElement>(".dreaming-viewer-control select")!;
-      expect(select.value).toBe(viewer.id);
-      expect([...select.options].map(option => option.value)).toEqual(["", viewer.id]);
-    }
+    const select = host.querySelector<HTMLSelectElement>(".dreaming-viewer-control select")!;
+    expect(select.value).toBe(viewer.id);
+    expect([...select.options].map(option => option.value)).toEqual(["", viewer.id]);
     await act(async () => tab(overview).click());
     expect(host.querySelector(".ai-center-overview")).not.toBeNull();
     await renderView("monitor");

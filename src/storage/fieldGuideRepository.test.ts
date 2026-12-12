@@ -46,11 +46,6 @@ describe("Field Guide repository foundation", () => {
     const executeWrite = vi.fn();
     const repository = new SqliteFieldGuideRepository({
       select: async <T>(query: string) => {
-        if (query.includes("AS table_count")) return [{
-          table_count: 5, settings_columns: 5, version_columns: 17,
-          activation_columns: 7, baseline_columns: 10, ledger_columns: 2, archive_columns: 0,
-        }] as T;
-        if (query.includes("FROM _sqlx_migrations")) return [{ version: 52, success: 1 }] as T;
         if (query.includes("FROM ai_identities")) return [{ id: "ai-a", profile_id: "profile", role: "viewer" }] as T;
         if (query.includes("FROM field_guide_settings")) return [] as T;
         return [] as T;

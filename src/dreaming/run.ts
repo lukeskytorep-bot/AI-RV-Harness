@@ -79,10 +79,6 @@ export interface DreamingRun {
   scope: DreamingScope;
   snapshot: DreamingSnapshot;
   snapshotSha256: string;
-  /** Contract-2 compatibility may project the snapshot for the mature engine.
-   * This optional hash remains the verified immutable SHA actually persisted
-   * in dreaming_runs and used by Field Guide/Viewer Notes provenance. */
-  persistedSnapshotSha256?: string;
   createdAt: string;
   revision: number;
   ownerEpoch: number;

@@ -71,17 +71,6 @@ export class AtomicDreamingMemoryStorage {
     });
   }
 
-  /** Finish an interrupted post-publication Field Guide migration cleanup.
-   * Caller must hold the existing browser memory write lock. Does not republish
-   * data, touch Viewer Notes, or remove values not covered by the envelope. */
-  finishFieldGuideMigrationCleanup(): void {
-    const records = read(this.base);
-    if (records["rvh.dev.field_guide_format"] !== "2") throw new Error("Single Field Guide format is not durably published.");
-    for (const key of Object.keys(records)) {
-      if (key.startsWith("rvh.dev.field_guide_") && this.base.getItem(key) !== null) this.base.removeItem(key);
-    }
-  }
-
   /** Capture all managed keys from one publication, with the legacy fallback. */
   snapshot(): ReadonlyMap<string, string> {
     const records = read(this.base);
