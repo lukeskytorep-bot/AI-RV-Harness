@@ -155,7 +155,7 @@ export async function executeDreamingV2(input: DreamingV2ExecutionInput) {
     return run;
   };
   const initial = await load();
-  if (initial.snapshot.preparation.resources.consolidationProtocol !== 1) return analysis;
+  if (![1, 2].includes(initial.snapshot.preparation.resources.consolidationProtocol ?? 0)) return analysis;
   const hasCompletedWork = (run: DreamingV2Run) => analysis.settlement.revisions.length > 0
     || Object.values(run.memoryV2 ?? {}).some(document => ["updated", "no_change"].includes(document.status));
   const refused = (run: DreamingV2Run, reason: NonNullable<DreamingV2Run["preflightRefusal"]>) =>
@@ -167,7 +167,8 @@ export async function executeDreamingV2(input: DreamingV2ExecutionInput) {
     if (guide?.status === "conflict" || notes?.status === "conflict") return { state: "conflict", documents: run.memoryV2 } as const;
     if (!notes || !guide) return undefined;
     const preserved = [guide, notes].some(document => document.status === "preserved");
-    const state = preserved ? hasCompletedWork(run) ? "partial" : "failed" : "completed";
+    const deferred = initial.snapshot.preparation.resources.consolidationProtocol === 2 && [guide, notes].some(document => (document.deferred?.length ?? 0) > 0 || document.blockedPromotionKeys.length > 0);
+    const state = deferred ? "partial" : preserved ? hasCompletedWork(run) ? "partial" : "failed" : "completed";
     return { state, documents: run.memoryV2 } as const;
   };
   const existing = settled(initial);

@@ -5,7 +5,7 @@ import { acceptedPlan, acceptedReflection } from "./v2Execution";
 import { hypothesisScope, readCanonicalDreamingJson, type DreamingV2Run, type HypothesisSettlement } from "./v2StorageContract";
 import type { DreamingV2ExecutionInput } from "./attemptExecution";
 import type { DreamingV2SettlementRow } from "../storage/dreamingV2";
-import { decodeDreamingV2MemoryJson } from "./v2Json";
+import { decodeDreamingV2Json, decodeDreamingV2MemoryJson } from "./v2Json";
 
 export type DreamingV2State = "cancelled" | "conflict" | "complete" | "partial" | "failed" | "running" | "legacy" | "uncertain" | "paused";
 
@@ -22,13 +22,15 @@ export function dreamingV2State(run: DreamingV2Run, rows: DreamingV2SettlementRo
   if (run.phase === "cancelled") return "cancelled";
   if (run.memoryConflict || guide?.status === "conflict" || notes?.status === "conflict") return "conflict";
   if (guide && notes) {
+    const deferred = [guide, notes].some(result => (result.deferred?.length ?? 0) > 0 || result.blockedPromotionKeys.length > 0);
+    if (deferred) return "partial";
     return guide.status === "preserved" || notes.status === "preserved" ? (successful ? "partial" : "failed") : "complete";
   }
   if (run.preflightRefusal) return successful ? "partial" : "failed";
   if (!analysis && (!matchesDreamingEvidenceHistory(run.snapshot.hypothesisEvidence, rows)
     || (rows.length > 0 && rows.at(-1)?.resultSha256 !== run.snapshot.hypotheses.sha256))) return "conflict";
   if (run.phase === "running" && run.expiresAt > now) return "running";
-  if (run.snapshot.preparation.resources.consolidationProtocol !== 1) return "legacy";
+  if (![1, 2].includes(run.snapshot.preparation.resources.consolidationProtocol ?? 0)) return "legacy";
   if (last && (outcome === null || outcome?.kind === "dispatch_unknown")) return "uncertain";
   if (review?.state === "failed" || (last?.slot === 1 && (last.operation === "reflection" || last.operation === "reconsideration")
     && mayRetryDreamingAttempt(outcome ?? null))) return "failed";
@@ -51,8 +53,11 @@ export async function inspectDreamingV2Run(input: DreamingV2ExecutionInput, run:
     const accepted = run.attempts.find(attempt => attempt.operation === stage
       && attempt.outcome?.kind === "response_received" && attempt.outcome.validation?.kind === "accepted");
     const proposal = accepted?.outcome?.kind === "response_received"
-      ? decodeDreamingV2MemoryJson(accepted.outcome.receipt.text, stage).value : undefined;
-    return { stage, result, rationale: result && typeof proposal?.changeSummary === "string" ? proposal.changeSummary : undefined,
+      ? (run.snapshot.preparation.resources.consolidationProtocol === 2
+        ? decodeDreamingV2Json(accepted.outcome.receipt.text).value : decodeDreamingV2MemoryJson(accepted.outcome.receipt.text, stage).value) : undefined;
+    const rationale = typeof proposal?.changeSummary === "string" ? proposal.changeSummary
+      : typeof proposal?.summary === "string" ? proposal.summary : undefined;
+    return { stage, result, rationale: result ? rationale : undefined,
       promoted: settlements.find(item => item.stage === stage)?.result.revisions ?? [] };
   });
   return { variant: 2 as const, run, state, review, reflection: reflection?.reflection, analysis: plan?.plan, settlements,

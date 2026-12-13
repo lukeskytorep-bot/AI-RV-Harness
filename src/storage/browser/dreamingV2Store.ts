@@ -97,7 +97,7 @@ export class BrowserDreamingV2Store implements DreamingV2Store {
       const { catalog } = await replayHypothesisHistory(rows);
       const reserving = run.attempts.length > previous.attempts.length;
       const settled = rows.some(row => row.runId === run.id && !row.stage);
-      if (settled && run.snapshot.preparation.resources.consolidationProtocol === 1) {
+      if (settled && [1, 2].includes(run.snapshot.preparation.resources.consolidationProtocol ?? 0)) {
         const stage = run.attempts.at(-1)?.operation;
         return !reserving || ((stage === "field_guide" || stage === "viewer_notes") && ownV2MemoryHistory(run, rows)
           && !run.memoryV2?.[stage] && await this.memoryMatches(run, this.atomic.storage, true));
@@ -152,13 +152,13 @@ export class BrowserDreamingV2Store implements DreamingV2Store {
           || !await this.memoryMatches(run, storage, true);
         let result: DreamingV2MemoryResult = { status: stale ? "conflict" : write.mode === "skip" ? "skipped"
           : write.mode === "preserve_exhausted" ? "preserved" : "no_change", versionId: stale ? null : baseId,
-          documentSha256: baseHash, journalSha256: null, promotedKeys: [], blockedPromotionKeys: write.blockedPromotionKeys };
+          documentSha256: baseHash, journalSha256: null, promotedKeys: [], blockedPromotionKeys: write.blockedPromotionKeys, deferred: write.deferred, alreadyPresent: write.alreadyPresent };
         if (!stale && write.mode === "apply" && write.content !== null && write.contentSha256 !== baseHash) {
           const versionId = await activateBrowserDreamingDocument(storage, run,
             { ...write, contractSha256: write.contractSha256! }, write.content, write.contentSha256!);
           result = { status: "updated", versionId, documentSha256: write.contentSha256!,
             journalSha256: write.journal?.sha256 ?? null, promotedKeys: write.promotions.map(item => item.key),
-            blockedPromotionKeys: write.blockedPromotionKeys };
+            blockedPromotionKeys: write.blockedPromotionKeys, deferred: write.deferred, alreadyPresent: write.alreadyPresent };
           if (write.journal) {
             rows.push(write.journal);
             await replayHypothesisHistory(rows);

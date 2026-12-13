@@ -14,6 +14,14 @@ export const DREAMING_V2_LIMITS = { slots: 16, active: 32, catalogTokens: 8192, 
   reflectionTokens: 4096, reconsiderationTokens: 8192, outputTokens: [32768, 49152] } as const;
 
 export const DREAMING_V2_EXECUTION_PROTOCOL = 1;
+export const DREAMING_V2_REFLECTION_PROTOCOL = 3;
+export const DREAMING_V2_RECONSIDERATION_PROTOCOL = 3;
+export const DREAMING_V2_CONSOLIDATION_PROTOCOL = 2;
+export const DREAMING_V2_PROMPT_CONTRACT_VERSION = 3;
+export const DREAMING_V2_VALIDATOR_VERSION = 2;
+export const DREAMING_V2_DECISION_PLAN_VERSION = 2;
+export const DREAMING_V2_FRAGMENT_MAP_VERSION = 1;
+export const DREAMING_V2_EXPORT_FORMAT_VERSION = 3;
 export { DREAMING_V2_DIAGNOSTIC_UNITS } from "./v2Diagnostics";
 
 export interface DreamingV2Normalization {
@@ -24,7 +32,7 @@ export interface DreamingV2Normalization {
 }
 
 export type DreamingV2Validation =
-  | { kind: "accepted"; acceptedSha256: string; normalization?: DreamingV2Normalization }
+  | { kind: "accepted"; acceptedSha256: string; normalization?: DreamingV2Normalization; repair?: { firstRawSha256: string; refs: number[] } }
   | (Extract<DreamingResponseValidation, { kind: "rejected" }> & { diagnostic?: string });
 
 export type DreamingV2Operation = DreamingOperation | "reflection" | "reconsideration";
@@ -52,6 +60,7 @@ export interface HypothesisRevision {
   scopeOfClaim: string;
   nextCheck: string;
   reason: string;
+  reasonSource?: "model_decision" | "hypothesis_basis" | "system_action";
   lifecycle: "open" | "rejected" | "archived" | "promoted";
   assessment: "new" | "unchanged" | "strengthened" | "weakened" | "mixed" | "insufficient_evidence";
 }
@@ -77,6 +86,17 @@ export interface HypothesisSettlement {
   planSha256: string;
   revisions: HypothesisRevision[];
   evidence: HypothesisEvidence[];
+  binding?: {
+    analysisCanonicalSha256: string;
+    decisionPlanSha256: string;
+    planVersion: 2;
+    validatorVersion: 2;
+  };
+}
+
+export function dreamingSettlementDigestPayload(plan: Pick<HypothesisSettlement, "evidence" | "revisions" | "binding">) {
+  return plan.binding ? { evidence: plan.evidence, revisions: plan.revisions, binding: plan.binding }
+    : { evidence: plan.evidence, revisions: plan.revisions };
 }
 
 export interface DreamingV2PathBudget extends Omit<DreamingPathBudget, "operation"> {
@@ -93,15 +113,25 @@ export interface DreamingV2Snapshot extends Omit<DreamingSnapshot, "version" | "
   version: 2;
   preparation: Omit<DreamingPreparation, "version" | "resources"> & {
     version: 2;
-    reflectionProtocol: 2;
-    reconsiderationProtocol: 2;
+    reflectionProtocol: 2 | 3;
+    reconsiderationProtocol: 2 | 3;
     resources: Omit<DreamingPreparation["resources"], "reviewProtocol" | "budgets"> & {
       reviewProtocol: 1;
       preparationProtocol?: 1;
       executionProtocol?: 1;
-      consolidationProtocol?: 1;
-      /** New prompt contract; absent in historical frozen snapshots. */
-      promptContractVersion?: 2;
+      consolidationProtocol?: 1 | 2;
+      /** Prompt contract; absent in historical frozen snapshots. */
+      promptContractVersion?: 2 | 3;
+      /** Frozen validation and materialization contracts for new runs. */
+      validatorVersion?: 1 | 2;
+      decisionPlanVersion?: 1 | 2;
+      fragmentMapVersion?: 1;
+      fragmentMaps?: {
+        field_guide: Array<{ id: string; start: number; end: number; sha256: string; kind: "heading" | "list_item" | "paragraph" | "code" }>;
+        viewer_notes: Array<{ id: string; start: number; end: number; sha256: string; kind: "heading" | "list_item" | "paragraph" | "code" }>;
+      };
+      normalizerVersion?: 1;
+      exportFormatVersion?: 2 | 3;
       /** New Custom provider output ceiling; absent in historical frozen snapshots. */
       customCapacityPolicyVersion?: 1;
       budgets: DreamingV2PathBudget[];
@@ -161,10 +191,11 @@ export function assertHypothesisRevision(item: HypothesisRevision) {
     || (item.relatedHypothesisId !== undefined && !boundedText(item.relatedHypothesisId, 200))
     || !boundedText(item.title, 120) || !boundedText(item.statement, 1000)
     || !boundedText(item.scopeOfClaim, 400) || !boundedText(item.nextCheck, 600) || !boundedText(item.reason, 800)
+    || (item.reasonSource !== undefined && !["model_decision", "hypothesis_basis", "system_action"].includes(item.reasonSource))
     || !["open", "rejected", "archived", "promoted"].includes(item.lifecycle)
     || !["new", "unchanged", "strengthened", "weakened", "mixed", "insufficient_evidence"].includes(item.assessment)
     || Object.keys(item).some(key => !["id", "revision", "relatedHypothesisId", "title", "statement", "scopeOfClaim",
-      "nextCheck", "reason", "lifecycle", "assessment"].includes(key))) throw new Error("Invalid Dreaming hypothesis revision.");
+      "nextCheck", "reason", "reasonSource", "lifecycle", "assessment"].includes(key))) throw new Error("Invalid Dreaming hypothesis revision.");
 }
 
 export async function makeHypothesisCatalog(revision: number, active: HypothesisRevision[], terminal: HypothesisCatalog["terminal"]): Promise<HypothesisCatalog> {
@@ -220,15 +251,27 @@ export function estimateDreamingHypothesisContext(snapshot: Pick<DreamingV2Snaps
 }
 
 export async function assertDreamingV2Snapshot(snapshot: DreamingV2Snapshot) {
+  const resources = snapshot?.preparation?.resources;
+  const reflectionProtocol = snapshot?.preparation?.reflectionProtocol;
+  const reconsiderationProtocol = snapshot?.preparation?.reconsiderationProtocol;
+  const newContract = resources?.promptContractVersion === DREAMING_V2_PROMPT_CONTRACT_VERSION
+    || resources?.consolidationProtocol === DREAMING_V2_CONSOLIDATION_PROTOCOL;
   if (snapshot?.version !== 2 || snapshot.preparation?.version !== 2
-    || snapshot.preparation.resources?.reviewProtocol !== 1 || snapshot.preparation.reflectionProtocol !== 2
-    || snapshot.preparation.reconsiderationProtocol !== 2 || snapshot.preparation.resources.maxDispatches !== DREAMING_V2_LIMITS.slots
-    || snapshot.preparation.resources.slotsPerOperation !== 2
-    || (snapshot.preparation.resources.consolidationProtocol !== undefined
-      && (snapshot.preparation.resources.consolidationProtocol !== 1 || snapshot.preparation.resources.executionProtocol !== 1))
-    || (snapshot.preparation.resources.executionProtocol !== undefined
-      && (snapshot.preparation.resources.executionProtocol !== DREAMING_V2_EXECUTION_PROTOCOL
-        || snapshot.preparation.resources.preparationProtocol !== 1))) {
+    || resources?.reviewProtocol !== 1 || ![2, DREAMING_V2_REFLECTION_PROTOCOL].includes(reflectionProtocol as number)
+    || ![2, DREAMING_V2_RECONSIDERATION_PROTOCOL].includes(reconsiderationProtocol as number)
+    || resources.maxDispatches !== DREAMING_V2_LIMITS.slots || resources.slotsPerOperation !== 2
+    || (resources.consolidationProtocol !== undefined && (![1, DREAMING_V2_CONSOLIDATION_PROTOCOL].includes(resources.consolidationProtocol)
+      || resources.executionProtocol !== DREAMING_V2_EXECUTION_PROTOCOL))
+    || (resources.executionProtocol !== undefined
+      && (resources.executionProtocol !== DREAMING_V2_EXECUTION_PROTOCOL || resources.preparationProtocol !== 1))
+    || (newContract && (reflectionProtocol !== DREAMING_V2_REFLECTION_PROTOCOL
+      || reconsiderationProtocol !== DREAMING_V2_RECONSIDERATION_PROTOCOL
+      || resources.consolidationProtocol !== DREAMING_V2_CONSOLIDATION_PROTOCOL
+      || resources.promptContractVersion !== DREAMING_V2_PROMPT_CONTRACT_VERSION
+      || resources.validatorVersion !== DREAMING_V2_VALIDATOR_VERSION
+      || resources.decisionPlanVersion !== DREAMING_V2_DECISION_PLAN_VERSION
+      || resources.fragmentMapVersion !== DREAMING_V2_FRAGMENT_MAP_VERSION || !resources.fragmentMaps
+      || resources.normalizerVersion !== 1 || resources.exportFormatVersion !== DREAMING_V2_EXPORT_FORMAT_VERSION))) {
     throw new Error("Invalid Dreaming V2 snapshot.");
   }
   const { preparation, hypotheses, ...sourceSnapshot } = snapshot;
@@ -262,6 +305,22 @@ export async function assertDreamingV2Snapshot(snapshot: DreamingV2Snapshot) {
   if (preparation.memory.fieldGuide.versionId !== snapshot.fieldGuideVersionId
     || preparation.memory.viewerNotes.versionId !== snapshot.viewerNotesVersionId) {
     throw new Error("Invalid Dreaming V2 document binding.");
+  }
+  if (resources.fragmentMaps) {
+    for (const [stage, base] of [["field_guide", preparation.memory.fieldGuide.content], ["viewer_notes", preparation.memory.viewerNotes.content]] as const) {
+      const fragments = resources.fragmentMaps[stage];
+      let previousEnd = 0;
+      for (const fragment of fragments) {
+        if (!/^FG-\d{3}$/.test(fragment.id) && stage === "field_guide" || !/^VN-\d{3}$/.test(fragment.id) && stage === "viewer_notes"
+          || !Number.isSafeInteger(fragment.start) || !Number.isSafeInteger(fragment.end) || fragment.start < previousEnd
+          || fragment.end <= fragment.start || fragment.end > base.length || !isDreamingHash(fragment.sha256)
+          || !["heading", "list_item", "paragraph", "code"].includes(fragment.kind)
+          || await sha256Text(base.slice(fragment.start, fragment.end)) !== fragment.sha256) {
+          throw new Error("Invalid frozen Dreaming fragment map.");
+        }
+        previousEnd = fragment.end;
+      }
+    }
   }
   const documents = [preparation.memory.fieldGuide, preparation.memory.viewerNotes, preparation.lexicon];
   for (const { content, sha256 } of documents) {
@@ -314,10 +373,35 @@ export async function assertDreamingV2Ledger(attempts: DreamingV2Attempt[], epoc
               ? decodeDreamingV2AnalysisJson(outcome.receipt.text, operation, snapshot.sources)
               : decodeDreamingV2Json(outcome.receipt.text);
           const canonicalSha256 = await sha256Text(canonicalDreamingJson(decoded.value));
-          if (normalization.version !== 1 || normalization.rawSha256 !== outcome.receipt.rawSha256
+          let expectedAccepted = canonicalSha256;
+          if (validation.repair !== undefined) {
+            const repair = validation.repair;
+            if (slot !== 1 || (operation !== "field_guide" && operation !== "viewer_notes")
+              || snapshot.preparation.resources.consolidationProtocol !== DREAMING_V2_CONSOLIDATION_PROTOCOL
+              || first?.outcome?.kind !== "response_received" || first.outcome.validation?.kind !== "rejected"
+              || !repair || repair.firstRawSha256 !== first.outcome.receipt.rawSha256 || !Array.isArray(repair.refs)
+              || !Array.isArray(decoded.value.operations)) throw new Error("Invalid Dreaming V2 repair binding.");
+            const prior = decodeDreamingV2Json(first.outcome.receipt.text).value.operations;
+            const current = decoded.value.operations;
+            const used = new Set<number>();
+            const operations = repair.refs.map(ref => {
+              const source = ref < 0 ? prior : current;
+              const position = ref < 0 ? -1 - ref : ref;
+              if (!Number.isSafeInteger(ref) || used.has(ref) || !Array.isArray(source) || position >= source.length) {
+                throw new Error("Invalid Dreaming V2 repair reference.");
+              }
+              used.add(ref);
+              return source[position];
+            });
+            if (current.some(item => !operations.some(entry => canonicalDreamingJson(entry) === canonicalDreamingJson(item)))) {
+              throw new Error("Incomplete Dreaming V2 repair.");
+            }
+            expectedAccepted = await sha256Text(canonicalDreamingJson({ ...decoded.value, operations }));
+          }
+          if (normalization.version !== (snapshot.preparation.resources.normalizerVersion ?? 1) || normalization.rawSha256 !== outcome.receipt.rawSha256
             || normalization.canonicalSha256 !== canonicalSha256
             || canonicalDreamingJson(normalization.operations) !== canonicalDreamingJson(decoded.operations)
-            || (operation !== "reconsideration" && validation.acceptedSha256 !== canonicalSha256)) {
+            || (operation !== "reconsideration" && validation.acceptedSha256 !== expectedAccepted)) {
             throw new Error("Invalid Dreaming V2 normalization checkpoint.");
           }
         }

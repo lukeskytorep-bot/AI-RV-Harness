@@ -12,7 +12,7 @@ async function fixture(active: HypothesisRevision[] = []) {
   const hypotheses = await makeHypothesisCatalog(active.length, active, []);
   return {
     id: "run", snapshot: { hypotheses, sources: [{ eventId: "e", sessionId: "s", sha256: "a".repeat(64) }],
-      preparation: { memory: { fieldGuide: { content: "exact base" }, viewerNotes: { content: "" } } } },
+      preparation: { resources: { promptContractVersion: 2 }, memory: { fieldGuide: { content: "exact base" }, viewerNotes: { content: "" } } } },
   } as unknown as DreamingV2Run;
 }
 
@@ -23,6 +23,18 @@ async function reflection(run: DreamingV2Run, candidates = [candidate]) {
 }
 
 describe("Dreaming V2 strict replies", () => {
+  it("preserves the historical contract-2 settlement shape and hashes", async () => {
+    const run = await fixture();
+    run.snapshot.preparation.resources = { ...run.snapshot.preparation.resources, promptContractVersion: 2 };
+    const reflected = await reflection(run);
+    expect(reflected).toBeDefined();
+    const raw = JSON.stringify({ version: 2, summary: "Plan", decision: "ACCEPT", maintenance: [],
+      decisions: [{ key: "new-1", action: "KEEP", assessment: "new", candidate, reason: "Cited" }] });
+    const result = await validateDreamingV2Reply(run, "reconsideration", raw, reflected);
+    expect(result).toMatchObject({ kind: "accepted", acceptedSha256: "2be8d92c175b97c48e5adddf19e15489df71d231bc43b650cd3db1ac5f78fab4",
+      settlement: { planSha256: "2be8d92c175b97c48e5adddf19e15489df71d231bc43b650cd3db1ac5f78fab4" } });
+    if (result.kind === "accepted") expect(result.settlement?.revisions[0]).not.toHaveProperty("reasonSource");
+  });
   it("resolves the reported session-prefix mix-up and verifies the normalization on reload", async () => {
     const run = await fixture();
     const sessionId = "session_289ad2dc-0f60-49e8-9ec2-18dffa91f389";

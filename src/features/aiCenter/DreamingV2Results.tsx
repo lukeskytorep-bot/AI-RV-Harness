@@ -76,6 +76,18 @@ export function DreamingV2Results({
     preserved: pl ? "Zachowano poprzednią wersję" : "Previous version retained",
     conflict: pl ? "Konflikt pamięci" : "Memory conflict",
   };
+  const outcomeSummary = detail ? (() => {
+    const analysisSettlement = detail.settlements.find(item => !item.stage)?.result;
+    const proposed = detail.analysis?.decisions.filter(item => item.action === "PROMOTE").length ?? 0;
+    const results = detail.documents.flatMap(item => item.result ? [item.result] : []);
+    return {
+      hypotheses: analysisSettlement?.revisions.length ?? 0,
+      proposed,
+      saved: results.reduce((sum, item) => sum + item.promotedKeys.length, 0),
+      deferred: results.reduce((sum, item) => sum + (item.deferred ?? []).filter(change => change.kind === "promotion" && change.cause !== "dependency").length, 0),
+      blocked: results.reduce((sum, item) => sum + item.blockedPromotionKeys.length, 0),
+    };
+  })() : undefined;
   return <section className="dreaming-card dreaming-result-card" aria-label={label}>
     <div className="dreaming-card-heading">
       <div><h3>{label} · V2</h3><p>{new Date(run.createdAt).toLocaleString(pl ? "pl" : "en")}</p></div>
@@ -99,6 +111,14 @@ export function DreamingV2Results({
       : "This run was permanently refused before dispatch because of a route limit or frozen budget. It cannot be resumed with the same settings. Adjust the model or provider configuration and start a fresh Dry Run."}</p>}
     {state === "conflict" && <p className="dreaming-attention">{pl ? "Pamięć zmieniła się od przygotowania. Ten przebieg nie może zostać wznowiony."
       : "Memory changed after preparation. This run cannot resume."}</p>}
+    {outcomeSummary && <div className="dreaming-source-counts" role="status">
+      <span>{pl ? "Rozliczenie:" : "Settlement:"}</span>
+      <span><strong>{outcomeSummary.hypotheses}</strong> {pl ? "hipotez" : "hypotheses"}</span>
+      <span><strong>{outcomeSummary.proposed}</strong> {pl ? "propozycji promocji" : "promotion proposals"}</span>
+      <span><strong>{outcomeSummary.saved}</strong> {pl ? "zapisanych" : "saved"}</span>
+      <span><strong>{outcomeSummary.deferred}</strong> {pl ? "odroczonych" : "deferred"}</span>
+      <span><strong>{outcomeSummary.blocked}</strong> {pl ? "zablokowanych zależnością" : "dependency-blocked"}</span>
+    </div>}
     {detail?.analysis?.summary && <SafeMarkdown content={detail.analysis.summary} />}
     {(detail?.review?.result || detail?.reflection) && <details className="dreaming-disclosure">
       <summary>{pl ? "Pierwsze wnioski i przegląd" : "Initial findings and review"}</summary>
@@ -117,6 +137,9 @@ export function DreamingV2Results({
           {promoted.length > 0 && <p>{content !== undefined
             ? <a href={`#${id}`} onClick={() => setOpenedVersion(result?.versionId ?? undefined)}>{pl ? "Przeniesiono do pamięci" : "Consolidated into memory"}</a>
             : (pl ? "Przeniesiono do pamięci" : "Consolidated into memory")} · {promoted.map(item => item.title).join(", ")}</p>}
+          {(result?.deferred?.length ?? 0) > 0 && <details className="dreaming-disclosure"><summary>{pl ? "Odroczone zmiany" : "Deferred changes"} ({result?.deferred?.length})</summary>
+            <ul className="dreaming-evidence-list">{result?.deferred?.map((item, index) => <li key={`${item.kind}:${item.key}:${index}`}><code>{item.key}</code> · {item.cause}</li>)}</ul></details>}
+          {result && result.blockedPromotionKeys.length > 0 && <p><small>{pl ? "Zablokowane zależnością Field Guide" : "Blocked by Field Guide dependency"} · {result.blockedPromotionKeys.join(", ")}</small></p>}
           {change > 25 && <small>{pl ? "Zmieniony zakres tekstu" : "Changed text span"} · {change}%</small>}
           {content !== undefined && <details id={id} open={openedVersion !== undefined && openedVersion === result?.versionId ? true : undefined}
             onToggle={event => {
@@ -309,7 +332,9 @@ export function DreamingHypotheses({ repository, scope, pl, catalogue, rows, det
             <li key={key}>{name} · {counts[key as keyof typeof stances]}</li>)}</ul>
           <ul className="dreaming-evidence-list">{recentRevisions.map(({ revision, createdAt, runId }) =>
             <li key={`${runId}:${revision.revision}`}>{new Date(createdAt).toLocaleDateString(pl ? "pl" : "en")} · {
-              revisionText(revision.revision)} · {assessments[revision.assessment]} · {revision.reason}</li>)}</ul>
+              revisionText(revision.revision)} · {assessments[revision.assessment]} · {revision.reasonSource === "system_action"
+                ? (pl ? "Harness: " : "Harness: ") : revision.reasonSource === "hypothesis_basis"
+                  ? (pl ? "Podstawa hipotezy: " : "Hypothesis basis: ") : ""}{revision.reason}</li>)}</ul>
           {[false, true].map(historical => {
             const assessments = evidence.filter(item => item.historical === historical);
             if (!assessments.length) return null;

@@ -144,7 +144,7 @@ WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5
   AND (
     json_extract(snapshot_json, '$.preparation.resources.preparationProtocol') IS NOT 1
     OR json_array_length($1, '$.attempts') <= json_array_length(progress_json, '$.attempts')
-    OR (json_extract(snapshot_json, '$.preparation.resources.consolidationProtocol') IS 1
+    OR (json_extract(snapshot_json, '$.preparation.resources.consolidationProtocol') IN (1,2)
       AND json_extract($1, '$.attempts[#-1].operation') IN ('field_guide', 'viewer_notes'))
     OR EXISTS (
       SELECT 1 FROM dreaming_memory_bases b
@@ -175,6 +175,8 @@ SELECT run_id, $2, CASE result_status WHEN 'skipped' THEN 'no_change' ELSE resul
       'documentSha256', CASE result_status WHEN 'updated' THEN json_extract($3, '$.contentSha256') ELSE base_hash END,
       'journalSha256', CASE result_status WHEN 'updated' THEN json_extract($3, '$.journal.sha256') ELSE NULL END,
       'blockedPromotionKeys', json_extract($3, '$.blockedPromotionKeys'),
+      'deferred', json_extract($3, '$.deferred'),
+      'alreadyPresent', json_extract($3, '$.alreadyPresent'),
       'promotedKeys', json(CASE result_status WHEN 'updated' THEN
         (SELECT json_group_array(json_extract(p.value, '$.key')) FROM json_each($3, '$.promotions') p)
         ELSE '[]' END)

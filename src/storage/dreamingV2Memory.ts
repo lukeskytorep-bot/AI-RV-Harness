@@ -1,4 +1,4 @@
-import type { DreamingV2MemoryStage, DreamingV2PromotionIntent } from "../dreaming/v2Consolidation";
+import type { DreamingV2DeferredChange, DreamingV2MemoryStage, DreamingV2PromotionIntent } from "../dreaming/v2Consolidation";
 import { dreamingEvidenceHistoryHead } from "../dreaming/v2EvidenceHistory";
 import type { DreamingV2Run } from "../dreaming/v2StorageContract";
 import type { DreamingV2SettlementRow } from "./dreamingV2";
@@ -10,6 +10,8 @@ export interface DreamingV2MemoryResult {
   promotedKeys: string[];
   blockedPromotionKeys: string[];
   journalSha256: string | null;
+  deferred?: DreamingV2DeferredChange[];
+  alreadyPresent?: DreamingV2DeferredChange[];
 }
 
 export interface DreamingV2MemoryWrite {
@@ -33,6 +35,8 @@ export interface DreamingV2MemoryWrite {
   analysisCanonical: string;
   promotions: DreamingV2PromotionIntent[];
   blockedPromotionKeys: string[];
+  deferred: DreamingV2DeferredChange[];
+  alreadyPresent: DreamingV2DeferredChange[];
   journal: DreamingV2SettlementRow | null;
 }
 

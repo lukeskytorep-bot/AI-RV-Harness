@@ -112,7 +112,7 @@ export function decodeDreamingV2AnalysisJson(
 
   let changed = false;
   for (const entry of entries) {
-    const candidate = stage === "reflection" ? entry : entry?.candidate;
+    const candidate = stage === "reflection" ? entry : entry?.candidate ?? entry?.revise;
     if (!Array.isArray(candidate?.evidence)) continue;
     for (const citation of candidate.evidence) {
       const id: unknown = citation?.eventId;

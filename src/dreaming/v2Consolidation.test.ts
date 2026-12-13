@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { validateDreamingV2Document, type DreamingV2DocumentTask } from "./v2Consolidation";
 import type { DreamingV2Run } from "./v2StorageContract";
 
-const run = { snapshot: { language: "en", preparation: { memory: {
+const run = { snapshot: { language: "en", preparation: { resources: { consolidationProtocol: 1 }, memory: {
   fieldGuide: { content: "", capacityTokens: 2048 }, viewerNotes: { content: "", capacityTokens: 1024 },
 } } } } as DreamingV2Run;
 
@@ -17,25 +17,24 @@ const valid = { decision: "UPDATE", notes: "Repeat the observation.", changeSumm
 
 describe("Dreaming V2 document validation", () => {
   it("reports capacity alongside bad citations and allows a repair that fits the hard limit", async () => {
+    const approved = { ...valid, notes: valid.notes + "x".repeat(2_900) };
+    const scoped = { ...task, promotions: [{ ...task.promotions[0], text: approved.notes }] };
     const raw = JSON.stringify({ ...valid, notes: valid.notes + "x".repeat(4_000), sourceIds: ["unapproved"] });
-    const first = await validateDreamingV2Document(run, "viewer_notes", task, raw);
+    const first = await validateDreamingV2Document(run, "viewer_notes", scoped, raw);
     expect(first.validation).toMatchObject({ kind: "rejected", reason: "capacity" });
     if (first.validation.kind !== "rejected") throw new Error("Expected rejection");
     expect(first.validation.diagnostic).toMatch(/132[0-9] \/ 1024/);
     expect(first.validation.diagnostic).toContain("$.sourceIds");
-    const result = await validateDreamingV2Document(run, "viewer_notes", task,
-      JSON.stringify({ ...valid, notes: valid.notes + "x".repeat(2_900) }), raw);
+    const result = await validateDreamingV2Document(run, "viewer_notes", scoped, JSON.stringify(approved), raw);
     expect(result.validation.kind).toBe("accepted");
   });
 
-  it("preserves recoverable text during a format-only repair", async () => {
-    const raw = JSON.stringify({ ...valid, notes: "Repeat the observation.\r\nRecord the outcome.", extra: true });
-    const first = await validateDreamingV2Document(run, "viewer_notes", task, raw);
-    expect(first.validation.kind).toBe("rejected");
-    const replaced = await validateDreamingV2Document(run, "viewer_notes", task, JSON.stringify(valid), raw);
-    expect(replaced.validation.kind).toBe("rejected");
-    const repaired = await validateDreamingV2Document(run, "viewer_notes", task, JSON.stringify({ ...valid, notes: JSON.parse(raw).notes }), raw);
-    expect(repaired).toMatchObject({ validation: { kind: "accepted" }, value: { document: JSON.parse(raw).notes } });
+  it("does not preserve unapproved text during a format-only repair", async () => {
+    const unsafe = { ...valid, notes: "Repeat the observation.\r\nRecord the outcome." };
+    const raw = JSON.stringify({ ...unsafe, extra: true });
+    expect((await validateDreamingV2Document(run, "viewer_notes", task, raw)).validation.kind).toBe("rejected");
+    expect((await validateDreamingV2Document(run, "viewer_notes", task, JSON.stringify(unsafe), raw)).validation.kind).toBe("rejected");
+    expect((await validateDreamingV2Document(run, "viewer_notes", task, JSON.stringify(valid), raw)).validation.kind).toBe("accepted");
   });
 
   it.each([
@@ -63,9 +62,8 @@ describe.each(["pl", "en"] as const)("Dreaming repair in %s", language => {
       expect((await validate({ ...missing, decision: "NO_CHANGE", [field]: null }, missing)).validation.kind).toBe("accepted");
       const alternate = { ...original, content: notes + "\nRecord the outcome." };
       expect((await validate(alternate)).validation.kind).toBe("rejected");
-      for (const document of [notes, alternate.content]) {
-        expect((await validate({ ...original, [field]: document }, alternate)).validation.kind).toBe("accepted");
-      }
+      expect((await validate({ ...original, [field]: notes }, alternate)).validation.kind).toBe("accepted");
+      expect((await validate({ ...original, [field]: alternate.content }, alternate)).validation.kind).toBe("rejected");
       const oversized = { ...alternate, content: alternate.content + "x".repeat(8000) };
       const diagnostic = (await validate(oversized)).validation;
       expect(diagnostic).toMatchObject({ kind: "rejected", reason: "invalid_schema", diagnostic: expect.stringContaining(`($.content):`) });

@@ -157,10 +157,19 @@ fn catalog_hash(active: &[Value], terminal: &[Value]) -> Result<String, String> 
 
 fn checked_plan(payload: &str, hash: &str) -> Result<Value, String> {
     let plan = parse(payload)?;
+    let mut signed = json!({ "evidence": list(&plan, "evidence")?, "revisions": list(&plan, "revisions")? });
+    if let Some(binding) = plan.get("binding") {
+        if binding.as_object().map(serde_json::Map::len) != Some(4)
+            || binding["validatorVersion"] != 2 || binding["planVersion"] != 2
+            || !is_hash(&binding["analysisCanonicalSha256"]) || !is_hash(&binding["decisionPlanSha256"]) {
+            return Err("Invalid Dreaming V2 plan binding".into());
+        }
+        signed["binding"] = binding.clone();
+    }
     if payload.len() > 2_000_000 || digest(payload) != hash || canonical(&plan)? != payload
-        || plan.as_object().map_or(0, |item| item.len()) != 4
+        || plan.as_object().map_or(0, |item| item.len()) != 4 + usize::from(plan.get("binding").is_some())
         || !is_hash(&plan["receiptSha256"])
-        || digest(&canonical(&json!({ "evidence": list(&plan, "evidence")?, "revisions": list(&plan, "revisions")? }))?)
+        || digest(&canonical(&signed)?)
             != text(&plan, "planSha256")?
     {
         return Err("Invalid Dreaming V2 settlement data".to_string());
@@ -195,7 +204,8 @@ fn apply(
         let lifecycle = text(item, "lifecycle")?;
         if !ids.insert(id) || !matches!(lifecycle, "open" | "rejected" | "archived")
             || !matches!(item["assessment"].as_str(), Some("new" | "unchanged" | "strengthened" | "weakened" | "mixed" | "insufficient_evidence"))
-            || item.as_object().map_or(0, |object| object.len()) != 9 + usize::from(item.get("relatedHypothesisId").is_some())
+            || item.as_object().map_or(0, |object| object.len()) != 9 + usize::from(item.get("relatedHypothesisId").is_some()) + usize::from(item.get("reasonSource").is_some())
+            || item.get("reasonSource").is_some_and(|v| !matches!(v.as_str(), Some("model_decision" | "hypothesis_basis" | "system_action")))
             || ![("id", 200), ("title", 120), ("statement", 1000), ("scopeOfClaim", 400), ("nextCheck", 600), ("reason", 800)]
                 .iter().all(|(key, size)| bounded(item, key, *size))
             || item.get("relatedHypothesisId").is_some_and(|link| link.as_str().is_none_or(|id| empty_js_text(id) || id.chars().count() > 200))
@@ -414,6 +424,17 @@ pub(crate) async fn validate_settlement(transaction: &mut Transaction<'_, Sqlite
     if digest(&snapshot) != snapshot_sha256 {
         return Err("Invalid persisted Dreaming V2 snapshot".to_string());
     }
+    let compact = parse(&snapshot)?["preparation"]["resources"]["decisionPlanVersion"] == 2;
+    if compact != plan.get("binding").is_some() { return Err("Dreaming V2 settlement contract mismatch".into()); }
+    if compact {
+        let state = parse(&progress)?;
+        let last = list(&state, "attempts")?.last().ok_or("Missing analysis")?;
+        if last["operation"] != "reconsideration"
+            || last["outcome"]["validation"]["acceptedSha256"] != plan["planSha256"]
+            || last["outcome"]["receipt"]["rawSha256"] != plan["receiptSha256"] {
+            return Err("Dreaming V2 analysis receipt mismatch".into());
+        }
+    }
     validate_progress(&[Value::String(progress)])?;
     let mut catalog = load_catalog(transaction, profile, viewer, route, language).await?;
     if values[6].as_i64() != Some(catalog.revision) || bind_text(values, 7)? != catalog.hash()? {
@@ -424,6 +445,168 @@ pub(crate) async fn validate_settlement(transaction: &mut Transaction<'_, Sqlite
         return Err("Invalid Dreaming V2 resulting catalogue".to_string());
     }
     Ok(())
+}
+
+// The receipt hash covers the provider's JSON. Only a scoped retry can carry
+// a second, different digest for the ordered operations applied to memory.
+fn fragment_json(raw: &str) -> Result<Value, String> {
+    let mut body = raw.trim_start_matches('\u{feff}').trim();
+    if let Some(fenced) = body.strip_prefix("```").and_then(|s| s.strip_suffix("```")) {
+        let (lang, inner) = fenced.split_once('\n').ok_or("Invalid Dreaming fence")?;
+        if !lang.trim().is_empty() && !lang.trim().eq_ignore_ascii_case("json") {
+            return Err("Invalid Dreaming fence".into());
+        }
+        body = inner.trim();
+    }
+    if let Ok(value) = parse(body) { return Ok(value); }
+    // Same trailing-comma compatibility as the renderer, preserving quoted strings.
+    let mut clean = String::new();
+    let mut quoted = false;
+    let mut escaped = false;
+    for (offset, ch) in body.char_indices() {
+        if escaped { escaped = false; }
+        else if quoted && ch == '\\' { escaped = true; }
+        else if ch == '"' { quoted = !quoted; }
+        else if !quoted && ch == ',' && body[offset + 1..].trim_start().starts_with(['}', ']']) { continue; }
+        clean.push(ch);
+    }
+    parse(&clean)
+}
+
+fn verify_fragment_receipts(attempts: &[Value], stage: &str, document: &Value) -> Result<(), String> {
+    let invalid = || "Invalid Dreaming fragment repair".to_string();
+    let mut matching = attempts.iter().rev().filter(|a| a["operation"] == stage);
+    let attempt = matching.next().ok_or_else(invalid)?;
+    let validation = &attempt["outcome"]["validation"];
+    let receipt = &attempt["outcome"]["receipt"];
+    let mut decoded = fragment_json(text(receipt, "text")?)?;
+    if digest(&canonical(&decoded)?) != text(&validation["normalization"], "canonicalSha256")? {
+        return Err(invalid());
+    }
+    if let Some(repair) = validation.get("repair") {
+        let first = matching.next().ok_or_else(invalid)?;
+        let prior = &first["outcome"]["receipt"];
+        if attempt["slot"] != 1 || first["slot"] != 0 || first["outcome"]["validation"]["kind"] != "rejected"
+            || prior["rawSha256"] != repair["firstRawSha256"] { return Err(invalid()); }
+        let original = fragment_json(text(prior, "text")?)?;
+        let current = list(&decoded, "operations")?;
+        let mut used = HashSet::new();
+        let mut merged = Vec::new();
+        for index in list(repair, "refs")? {
+            let n = index.as_i64().ok_or_else(invalid)?;
+            if !used.insert(n) { return Err(invalid()); }
+            let entry = if n < 0 { list(&original, "operations")?.get((!n) as usize) } else { current.get(n as usize) };
+            merged.push(entry.ok_or_else(invalid)?.clone());
+        }
+        if current.iter().any(|entry| !merged.contains(entry)) { return Err(invalid()); }
+        decoded["operations"] = Value::Array(merged);
+    }
+    if decoded != *document { return Err(invalid()); }
+    Ok(())
+}
+
+// Fragment ranges are UTF-16 offsets, as in the frozen TypeScript map.
+fn fragment_range(base: &str, fragment: &Value) -> Result<(usize, usize), String> {
+    let invalid = || "Invalid Dreaming fragment range".to_string();
+    let offset = |key: &str| {
+        let requested = fragment[key].as_u64().ok_or_else(invalid)?;
+        let mut units = 0;
+        for (byte, ch) in base.char_indices() {
+            if units == requested { return Ok(byte); }
+            units += ch.len_utf16() as u64;
+        }
+        if units == requested { Ok(base.len()) } else { Err(invalid()) }
+    };
+    let (start, end) = (offset("start")?, offset("end")?);
+    if start >= end || digest(&base[start..end]) != text(fragment, "sha256")? { return Err(invalid()); }
+    Ok((start, end))
+}
+
+fn fragment_result(snapshot: &Value, stage: &str, plan: &Value, document: &Value,
+    approved: &[&Value], maintenance: &[&Value]) -> Result<Value, String> {
+    let invalid = || "Invalid Dreaming fragment materialization".to_string();
+    let guide = stage == "field_guide";
+    let preparation = &snapshot["preparation"];
+    let memory = &preparation["memory"][if guide { "fieldGuide" } else { "viewerNotes" }];
+    let base = text(memory, "content")?;
+    let fragments = list(&preparation["resources"]["fragmentMaps"], stage)?;
+    let mut edits = Vec::new();
+    let mut keys = Vec::new();
+    let mut seen = HashSet::new();
+    let mut seen_edits = HashSet::new();
+    let mut sources = HashSet::new();
+    let mut inserted_at_root = false;
+    let skipped: HashSet<_> = list(plan, "deferred")?.iter().chain(list(plan, "alreadyPresent")?)
+        .filter(|item| item["destination"] == stage)
+        .map(|item| (item["kind"].as_str(), item["key"].as_str())).collect();
+    if document["version"] != 2 || plan["capacity"] != memory["capacityTokens"] { return Err(invalid()); }
+    for (order, op) in list(document, "operations")?.iter().enumerate() {
+        let action = text(op, "op")?;
+        match action {
+            "insertPromotion" | "defer" => {
+                let key = text(op, "key")?;
+                let decision = approved.iter().find(|d| d["key"] == key).ok_or_else(invalid)?;
+                if !seen.insert(key) { return Err(invalid()); }
+                if skipped.contains(&(Some("promotion"), Some(key))) { continue; }
+                if action != "insertPromotion" { return Err(invalid()); }
+                let offset = if op["after"].is_null() && fragments.is_empty() { 0 } else {
+                    let target = fragments.iter().find(|f| f["id"] == op["after"]).ok_or_else(invalid)?;
+                    fragment_range(base, target)?.1
+                };
+                let mut value = text(&decision["promotion"], "text")?.to_owned();
+                if (base.is_empty() && inserted_at_root) || (!base.is_empty() && !base[..offset].ends_with(['\n','\r'])) {
+                    value.insert(0, '\n');
+                }
+                if offset < base.len() && !base[offset..].starts_with(['\n','\r']) { value.push('\n'); }
+                inserted_at_root = true;
+                edits.push((offset, offset, order, value));
+                keys.push(json!(key));
+                for evidence in list(&decision["candidate"], "evidence")? {
+                    let frozen = list(snapshot, "sources")?.iter().find(|s| s["eventId"] == evidence["eventId"]).ok_or_else(invalid)?;
+                    sources.insert(text(frozen, "sessionId")?);
+                }
+            }
+            "replaceMaintenance" | "deferMaintenance" => {
+                let id = text(op, "id")?;
+                let prefix = if guide { "M-FG-" } else { "M-VN-" };
+                let index = id.strip_prefix(prefix).and_then(|n| n.parse::<usize>().ok()).and_then(|n| n.checked_sub(1)).ok_or_else(invalid)?;
+                let item = maintenance.get(index).ok_or_else(invalid)?;
+                if !seen_edits.insert(index) { return Err(invalid()); }
+                if skipped.contains(&(Some("maintenance"), Some(id))) { continue; }
+                if action != "replaceMaintenance" || item["fragmentId"] != op["fragmentId"] { return Err(invalid()); }
+                let target = fragments.iter().find(|f| f["id"] == op["fragmentId"]).ok_or_else(invalid)?;
+                let (start, end) = fragment_range(base, target)?;
+                if !bounded(op, "text", 1200) || (base[..start].trim().is_empty() && base[end..].trim().is_empty())
+                    || (target["kind"] != "heading" && fragments.iter().filter(|f| f["kind"] != "heading").count() == 1) {
+                    return Err(invalid());
+                }
+                edits.push((start, end, order, text(op, "text")?.to_owned()));
+                for source in list(item, "sourceIds")? { sources.insert(source.as_str().ok_or_else(invalid)?); }
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    if seen.len() != approved.len() || seen_edits.len() != maintenance.len()
+        || sources.len() != list(plan, "sourceIds")?.len()
+        || list(plan, "sourceIds")?.iter().any(|id| id.as_str().is_none_or(|s| !sources.contains(s))) {
+        return Err(invalid());
+    }
+    edits.sort_by_key(|e| std::cmp::Reverse((e.0, e.1, e.2)));
+    let mut content = base.to_owned();
+    let mut boundary = base.len();
+    for (start, end, _, value) in edits {
+        if end > boundary { return Err(invalid()); }
+        content.replace_range(start..end, &value);
+        boundary = start;
+    }
+    let limit = memory["capacityTokens"].as_u64().ok_or_else(invalid)?;
+    if plan["content"] != content || digest(&content) != text(plan, "contentSha256")?
+        || (content != base && (content.len() as u64 > limit * 5 || content.encode_utf16().count() as u64 * 23 > limit * 70)) {
+        return Err(invalid());
+    }
+    let mut result = json!({"decision":"UPDATE", "promotedKeys":keys, "changeSummary":plan["changeSummary"], "sourceIds":plan["sourceIds"]});
+    result[if guide { "fieldGuide" } else { "notes" }] = json!(content);
+    Ok(result)
 }
 
 pub(crate) async fn validate_document(transaction: &mut Transaction<'_, Sqlite>, values: &[Value]) -> Result<(), String> {
@@ -450,7 +633,16 @@ pub(crate) async fn validate_document(transaction: &mut Transaction<'_, Sqlite>,
         && attempt["outcome"]["validation"]["kind"] == "accepted").ok_or_else(invalid)?;
     let analysis_text = text(&plan, "analysisCanonical")?;
     let analysis = parse(analysis_text)?;
-    if digest(analysis_text) != text(&final_analysis["outcome"]["validation"]["normalization"], "canonicalSha256")? {
+    let fragments = snapshot["preparation"]["resources"]["consolidationProtocol"] == 2;
+    if fragments {
+        let (payload, hash) = sqlx::query_as::<_, (String, String)>(
+            "SELECT payload, payload_sha256 FROM dreaming_hypothesis_settlements WHERE run_id = $1")
+            .bind(run_id).fetch_one(&mut **transaction).await.map_err(|e| e.to_string())?;
+        let settled = checked_plan(&payload, &hash)?;
+        if digest(analysis_text) != text(&settled["binding"], "decisionPlanSha256")?
+            || settled["planSha256"] != final_analysis["outcome"]["validation"]["acceptedSha256"]
+            || settled["receiptSha256"] != final_analysis["outcome"]["receipt"]["rawSha256"] { return Err(invalid()); }
+    } else if digest(analysis_text) != text(&final_analysis["outcome"]["validation"]["normalization"], "canonicalSha256")? {
         return Err(invalid());
     }
 
@@ -484,14 +676,23 @@ pub(crate) async fn validate_document(transaction: &mut Transaction<'_, Sqlite>,
     let receipt = &outcome["receipt"];
     let validation = &outcome["validation"];
     let field = if stage == "field_guide" { "fieldGuide" } else { "notes" };
-    let keys = list(&document, "promotedKeys")?;
     if canonical(&document)? != document_string || digest(document_string) != text(&plan, "acceptedSha256")?
-        || validation["acceptedSha256"] != plan["acceptedSha256"] || validation["normalization"]["canonicalSha256"] != plan["acceptedSha256"]
+        || validation["acceptedSha256"] != plan["acceptedSha256"] || (!fragments && validation["normalization"]["canonicalSha256"] != plan["acceptedSha256"])
         || receipt["rawSha256"] != plan["responseSha256"] || attempt["contractSha256"] != plan["contractSha256"]
-        || document["changeSummary"] != plan["changeSummary"] || document["sourceIds"] != plan["sourceIds"] {
+        || (!fragments && (document["changeSummary"] != plan["changeSummary"] || document["sourceIds"] != plan["sourceIds"])) {
         return Err(invalid());
     }
 
+    let document = if fragments {
+        verify_fragment_receipts(attempts, stage, &document)?;
+        let result = fragment_result(&snapshot, stage, &plan, &document, &approved, &maintenance)?;
+        if result["promotedKeys"] == json!([]) && promotions.is_empty() && journal.is_null()
+            && plan["contentSha256"] == snapshot["preparation"]["memory"][if stage == "field_guide" { "fieldGuide" } else { "viewerNotes" }]["sha256"] {
+            return Ok(());
+        }
+        result
+    } else { document };
+    let keys = list(&document, "promotedKeys")?;
     if document["decision"] == "NO_CHANGE" {
         if !document[field].is_null() || !keys.is_empty() || !promotions.is_empty() || !journal.is_null() || !plan["content"].is_null() {
             return Err(invalid());
@@ -763,6 +964,66 @@ mod tests {
             .execute(&mut *transaction).await.unwrap();
         let error = super::validate_restore_history(&mut transaction).await.unwrap_err();
         assert_eq!(error, "Incomplete Dreaming V2 hypothesis history");
+    }
+
+    #[test]
+    fn replay_fragment_repair_preserves_receipt_and_detects_reordered_sources() {
+        let first = json!({"operations":[{"op":"insertPromotion","key":"a","after":null},{"op":"bogus"}]});
+        let second = json!({"version":2,"summary":"naprawa","operations":[{"op":"insertPromotion","key":"b","after":null}]});
+        let mut plan = second.clone();
+        plan["operations"] = json!([first["operations"][0],second["operations"][0]]);
+        for stage in ["field_guide", "viewer_notes"] {
+            let hash = digest(&first.to_string());
+            let mut attempts = vec![
+                json!({"operation":stage,"slot":0,"outcome":{"receipt":{"text":first.to_string(),"rawSha256":hash},"validation":{"kind":"rejected"}}}),
+                json!({"operation":stage,"slot":1,"outcome":{"receipt":{"text":format!("```json\n{}\n```",second)},"validation":{
+                    "normalization":{"canonicalSha256":digest(&canonical(&second).unwrap())},
+                    "repair":{"firstRawSha256":hash,"refs":[-1,0]}}}}),
+            ];
+            assert!(super::verify_fragment_receipts(&attempts, stage, &plan).is_ok());
+            attempts[1]["outcome"]["validation"]["repair"]["refs"] = json!([0,-1]);
+            assert!(super::verify_fragment_receipts(&attempts, stage, &plan).is_err());
+        }
+    }
+
+    #[test]
+    fn compact_settlement_authenticates_the_resolved_decision_plan() {
+        let mut signed = json!({"evidence":[],"revisions":[],"binding":{
+            "planVersion":2,"validatorVersion":2,"analysisCanonicalSha256":digest("analysis"),
+            "decisionPlanSha256":digest("decisions")}});
+        let hash = digest(&canonical(&signed).unwrap());
+        signed["receiptSha256"] = json!(digest("response"));
+        signed["planSha256"] = json!(hash);
+        let payload = canonical(&signed).unwrap();
+        assert!(checked_plan(&payload,&digest(&payload)).is_ok());
+        signed["binding"]["decisionPlanSha256"] = json!(digest("changed"));
+        let changed = canonical(&signed).unwrap();
+        assert!(checked_plan(&changed,&digest(&changed)).is_err());
+    }
+
+    #[test]
+    fn materialization_replays_utf16_ranges_and_protects_unrelated_text() {
+        let base = "## 🧭\n\nOld\n\nKeep.";
+        let snapshot = json!({"preparation":{
+            "memory":{"fieldGuide":{"content":base,"capacityTokens":2048}},
+            "resources":{"fragmentMaps":{"field_guide":[
+                {"id":"FG-001","kind":"heading"},
+                {"id":"FG-002","kind":"paragraph","start":7,"end":10,"sha256":digest("Old")},
+                {"id":"FG-003","kind":"paragraph"}
+            ]}}
+        }});
+        let maintenance = json!({"fragmentId":"FG-002","sourceIds":["s"]});
+        let document = json!({"version":2,"operations":[
+            {"op":"replaceMaintenance","id":"M-FG-1","fragmentId":"FG-002","text":"New"}
+        ]});
+        let content = "## 🧭\n\nNew\n\nKeep.";
+        let mut plan = json!({"capacity":2048,"sourceIds":["s"],"changeSummary":"Edit","deferred":[],
+            "alreadyPresent":[],"content":content,"contentSha256":digest(content)});
+        let replay = |p: &serde_json::Value| super::fragment_result(&snapshot,"field_guide",p,&document,&[],&[&maintenance]);
+        assert!(replay(&plan).is_ok());
+        plan["content"] = json!("Test");
+        plan["contentSha256"] = json!(digest("Test"));
+        assert!(replay(&plan).is_err());
     }
 
     #[test]

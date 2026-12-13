@@ -1,8 +1,9 @@
 import { projectDreamingEvidence } from "../dreaming/v2EvidenceHistory";
 import { buildDreamingV2Messages } from "../dreaming/v2Messages";
+import { buildDreamingFragmentMap } from "../dreaming/v2Fragments";
 import { dreamingHypothesisKey } from "./browser/dreamingHypothesisKeys";
 import type { DreamingV2SettlementRow } from "./dreamingV2";
-import { canonicalDreamingJson, makeHypothesisCatalog, readCanonicalDreamingJson, type DreamingV2Attempt, type DreamingV2Snapshot, type HypothesisRevision, type HypothesisEvidence } from "../dreaming/v2StorageContract";
+import { assertDreamingV2Ledger, canonicalDreamingJson, makeHypothesisCatalog, readCanonicalDreamingJson, type DreamingV2Attempt, type DreamingV2Snapshot, type HypothesisRevision, type HypothesisEvidence } from "../dreaming/v2StorageContract";
 import { DreamingV2Repository } from "./dreamingV2";
 import { SqliteDreamingV2Store } from "./sqlite/dreamingV2Store";
 import { BrowserDreamingV2Store } from "./browser/dreamingV2Store";
@@ -1495,6 +1496,135 @@ ${guideText}`)).toBe(true);
       fixture.source.prepare("DELETE FROM dreaming_runs WHERE id = ?").run(runId);
       expect(fixture.source.prepare("SELECT COUNT(*) AS count FROM dreaming_v2_document_checkpoints WHERE run_id = ?").get(runId)?.count).toBe(0);
     }
+  }, backend === "SQLite" ? sqliteV2ReplayTimeoutMs : persistedExecutionTimeoutMs);
+
+  it.each([false, true])("runs the new V2 contract end-to-end, reopens the backend and resumes after Field Guide (partial repair %s)", async repair => {
+    const fixture = backend === "SQLite" ? sqliteV2({ skipDiskSync: true }) : browserV2();
+    if ("storage" in fixture) fixture.storage.setItem("rvh.dev.ai_identities", JSON.stringify([{ id: "v", profileId: "p", role: "viewer" }]));
+    const { open } = fixture;
+    const frozen = await v2Snapshot();
+    const capabilities: ModelCapabilities = {
+      source: "provider", contextTokens: 512_000, maxOutputTokens: 65_536, inputModalities: ["text"], outputModalities: ["text"],
+      supportsVision: false, supportsStreaming: false, reasoning: { supported: false, efforts: [], confidence: "unknown" },
+      temperature: { supported: false, confidence: "unknown" }, supportedParameters: ["max_tokens"], capturedAt: "t",
+    };
+    const config = { id: "pc", provider: "custom_openai", credentialId: "credential", credentialFingerprint: "fp", enabled: true };
+    const model = { provider: config.provider, providerConfigId: config.id, modelId: "m", route: v2Scope.modelRoute, capabilities };
+    const identity = { id: "v", profileId: "p", role: "viewer", routeStatus: "available", provider: config.provider, providerConfigId: "pc",
+      credentialFingerprint: "fp", modelId: "m", modelRoute: v2Scope.modelRoute };
+    Object.assign(frozen.preparation.route, { credentialId: config.credentialId, normalizedBaseUrl: null,
+      capabilities, streamingMode: "non_streaming", customOutputTokenField: null });
+    frozen.preparation.lexicon = { ...fieldPerceptionLexicon("pl"), mode: "full" };
+    frozen.preparation.reflectionProtocol = 3;
+    frozen.preparation.reconsiderationProtocol = 3;
+    Object.assign(frozen.preparation.resources, {
+      preparationProtocol: 1, executionProtocol: 1, consolidationProtocol: 2, promptContractVersion: 3,
+      validatorVersion: 2, decisionPlanVersion: 2, fragmentMapVersion: 1, normalizerVersion: 1, exportFormatVersion: 3,
+      fragmentMaps: {
+        field_guide: (await buildDreamingFragmentMap(frozen.preparation.memory.fieldGuide.content, "FG")).map(({ text: _text, ...item }) => item),
+        viewer_notes: (await buildDreamingFragmentMap(frozen.preparation.memory.viewerNotes.content, "VN")).map(({ text: _text, ...item }) => item),
+      },
+      lexiconIndexVersion: 1, timeoutMs: 120_000,
+    });
+    frozen.preparation.resources.budgets = dreamingV2Paths(frozen).flatMap(path => ([0, 1] as const).map(slot => {
+      const requestedOutputTokens = dreamingV2Output(frozen, path.operation, slot);
+      const measured = forecastDreamingV2Messages(frozen, path, slot);
+      return { operation: path.operation, slot, phasePath: dreamingV2PathId(path), requestedOutputTokens,
+        effectiveOutputTokens: requestedOutputTokens, inputTokens: measured.inputTokens, requestBytes: measured.requestBytes,
+        replayUnits: measured.replayUnits, requiredContext: measured.inputTokens + requestedOutputTokens + 1024, verified: true,
+        settings: resolveGenerationSettings(capabilities, { maxOutputTokens: requestedOutputTokens }),
+        timeout: resolveProviderTimeoutPolicy("analytical", 120_000) };
+    }));
+    const repository = (store: DreamingV2Repository) => ({
+      dreamingV2: store, listProfiles: async () => [{ id: "p" }], listProviderConfigs: async () => [config],
+      listProviderModels: async () => [model], listAiIdentities: async () => [identity],
+      getExistingFieldGuideBundle: async () => {
+        if ("source" in fixture) {
+          const activeVersion = fixture.source.prepare(
+            "SELECT v.id, v.content, v.content_sha256 AS contentSha256 FROM field_guide_settings s JOIN field_guide_versions v ON v.id = s.active_version_id WHERE s.ai_identity_id = 'v'",
+          ).get();
+          return activeVersion ? { settings: { activeVersionId: activeVersion.id, capacityTokens: 2048 }, activeVersion } : null;
+        }
+        return new BrowserFieldGuideRepository({ storage: new AtomicDreamingMemoryStorage(fixture.storage).storage }).getExistingFieldGuideBundle("v");
+      },
+      getExistingViewerNoteBundle: async () => {
+        if ("source" in fixture) {
+          const activeVersion = fixture.source.prepare(
+            "SELECT v.id, v.content, v.content_sha256 AS contentSha256 FROM ai_note_settings s JOIN ai_note_versions v ON v.id = s.active_version_id WHERE s.ai_identity_id = 'v'",
+          ).get();
+          return activeVersion ? { settings: { activeVersionId: activeVersion.id, capacityTokens: 1024 }, activeVersion } : null;
+        }
+        return new BrowserAiCenterRepository({ storage: new AtomicDreamingMemoryStorage(fixture.storage).storage }).getExistingViewerNoteBundle("v");
+      },
+    } as unknown as AppRepository);
+    const response = (content: string) => ({ content, finishReason: "stop", usage: {},
+      responseEvidence: { version: 1 as const, transportOutcome: "response_finished" as const, boundary: "body_read" as const } });
+    const candidate1 = { key: "new-1", title: "Guide pattern", statement: "A guide pattern.", scopeOfClaim: "Current source",
+      nextCheck: "Check again", evidence: [{ eventId: "e", stance: "support", reason: "Observed" }] };
+    const candidate2 = { ...candidate1, key: "new-2", title: "Notes pattern", statement: "A notes pattern." };
+    const attempt = vi.fn<ProviderChatAttempt>()
+      .mockResolvedValueOnce(response('{"version":1,"action":"DONE","summary":"Review","sourceIds":["s"]}'))
+      .mockResolvedValueOnce(response(JSON.stringify({ version: 3, summary: "Reflection", candidates: repair ? [candidate1, candidate2, { ...candidate1, key: "new-3" }, { ...candidate2, key: "new-4" }] : [candidate1, candidate2] })))
+      .mockResolvedValueOnce(response(JSON.stringify({ version: 3, decision: "ACCEPT", summary: "Plan", maintenance: [], decisions: [
+        { key: "new-1", action: "PROMOTE", assessment: "strengthened",
+          promotion: { destination: "field_guide", text: "Exact guide promotion.", requiresGuideKeys: [] } },
+        { key: "new-2", action: "PROMOTE", assessment: "strengthened",
+          promotion: { destination: "viewer_notes", text: "Exact notes promotion.", requiresGuideKeys: ["new-1"] } },
+        ...(repair ? [
+          { key: "new-3", action: "PROMOTE", assessment: "new", promotion: { destination: "field_guide", text: "More guide.", requiresGuideKeys: [] } },
+          { key: "new-4", action: "PROMOTE", assessment: "new", promotion: { destination: "viewer_notes", text: "More notes.", requiresGuideKeys: ["new-3"] } },
+        ] : []),
+      ] })));
+    for (const [first, second] of [["new-1", "new-3"], ["new-2", "new-4"]]) {
+      const insert = (key: string, after: string | null = null) => ({ op: "insertPromotion", key, after });
+      attempt.mockResolvedValueOnce(response(JSON.stringify({ version: 2, summary: "Placement",
+        operations: repair ? [insert(first), insert(second, "unknown")] : [insert(first)] })));
+      if (repair) attempt.mockResolvedValueOnce(response(JSON.stringify({ version: 2, summary: "Fix", operations: [insert(second)] })));
+    }
+    const guideKeys = repair ? ["new-1", "new-3"] : ["new-1"];
+    const noteKeys = repair ? ["new-2", "new-4"] : ["new-2"];
+    const runId = `fix1-new-${backend.toLowerCase()}`;
+    const initial = open();
+    await initial.create(v2Scope, runId, frozen);
+    const pause = new AbortController();
+    const originalSettle = initial.settleMemory.bind(initial);
+    vi.spyOn(initial, "settleMemory").mockImplementation(async (...args) => {
+      const result = await originalSettle(...args);
+      if (args[3] === "field_guide") pause.abort();
+      return result;
+    });
+    const input = { repository: repository(initial), scope: v2Scope, runId, attempt };
+    await expect(executeDreamingV2({ ...input, signal: pause.signal })).rejects.toMatchObject({ name: "AbortError" });
+    const afterRestart = open();
+    expect((await afterRestart.get(v2Scope, runId))?.memoryV2?.field_guide).toMatchObject({
+      status: "updated", promotedKeys: guideKeys, deferred: [],
+    });
+    const finished = await executeDreamingV2({ ...input, repository: repository(afterRestart) });
+    expect(finished).toMatchObject({ state: "completed", documents: {
+      field_guide: { status: "updated", promotedKeys: guideKeys },
+      viewer_notes: { status: "updated", promotedKeys: noteKeys },
+    } });
+    expect(attempt).toHaveBeenCalledTimes(repair ? 7 : 5);
+    const finalRun = await open().get(v2Scope, runId);
+    if (repair && finalRun) {
+      for (const stage of ["field_guide", "viewer_notes"] as const) {
+        const attempts = structuredClone(finalRun.attempts);
+        const outcome = attempts.find(entry => entry.operation === stage && entry.slot === 1)?.outcome;
+        if (outcome?.kind !== "response_received" || outcome.validation?.kind !== "accepted"
+          || !outcome.validation.repair) throw new Error("Missing partial repair checkpoint");
+        const { validation } = outcome;
+        expect(validation.acceptedSha256).not.toBe(validation.normalization?.canonicalSha256);
+        expect(validation.repair?.refs).toEqual([-1, 0]);
+        validation.repair!.refs.reverse();
+        await expect(assertDreamingV2Ledger(attempts, finalRun.ownerEpoch, finalRun.snapshot)).rejects.toThrow(/checkpoint/);
+        validation.repair!.refs = [-1, 0];
+        validation.repair!.firstRawSha256 = "0".repeat(64);
+        await expect(assertDreamingV2Ledger(attempts, finalRun.ownerEpoch, finalRun.snapshot)).rejects.toThrow(/repair binding/);
+      }
+    }
+    expect(finalRun?.attempts.map(item => item.operation)).toEqual(["review", "reflection", "reconsideration",
+      ...(repair ? ["field_guide", "field_guide", "viewer_notes", "viewer_notes"] : ["field_guide", "viewer_notes"])]);
+    expect((await open().history(v2Scope)).catalog.terminal.map(item => item.lifecycle)).toEqual(Array(repair ? 4 : 2).fill("promoted"));
   }, backend === "SQLite" ? sqliteV2ReplayTimeoutMs : persistedExecutionTimeoutMs);
 
   it("persists a preflight refusal without reserving any new attempt", async () => {

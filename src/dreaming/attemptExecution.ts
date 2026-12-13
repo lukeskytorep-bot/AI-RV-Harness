@@ -22,7 +22,8 @@ import { learningObjectOutputAllowance } from "../providers/operationResourcePro
 import { dreamingReplyFailure } from "./responseJson";
 import { buildDreamingV2Messages, DREAMING_V2_DIAGNOSTIC_UNITS, DREAMING_V2_PREPARATION_PROTOCOL,
   dreamingV2OperationKind, dreamingV2Output, dreamingV2PathId, measureDreamingV2Messages } from "./v2Messages";
-import { canonicalDreamingJson, type DreamingV2Attempt, type DreamingV2Run, type HypothesisScope } from "./v2StorageContract";
+import { canonicalDreamingJson, readCanonicalDreamingJson, type DreamingV2Attempt, type DreamingV2Run, type HypothesisScope,
+  type HypothesisSettlement } from "./v2StorageContract";
 
 
 async function currentReviewRoute(repository: AppRepository, run: DreamingReviewRun) {
@@ -306,10 +307,14 @@ export async function reservePreparedDreamingV2Attempt(input: DreamingV2Reservat
   if (stage) {
     const reconsideration = run.attempts.find(attempt => attempt.operation === "reconsideration"
       && attempt.outcome?.kind === "response_received" && attempt.outcome.validation?.kind === "accepted")?.outcome;
-    if (resources.consolidationProtocol !== 1 || !run.settlementSha256 || run.memoryV2?.[stage]
+    const analysisRow = rows.find(row => row.runId === run.id && !row.stage);
+    const frozenPlanSha256 = resources.decisionPlanVersion === 2 && analysisRow
+      ? readCanonicalDreamingJson<HypothesisSettlement>(analysisRow.payload).binding?.decisionPlanSha256
+      : reconsideration?.kind === "response_received" && reconsideration.validation?.kind === "accepted" ? reconsideration.validation.normalization?.canonicalSha256 : undefined;
+    if (![1, 2].includes(resources.consolidationProtocol ?? 0) || !run.settlementSha256 || run.memoryV2?.[stage]
       || (stage === "viewer_notes" && (!guideResult || guideResult.status === "conflict"))
       || !input.acceptedPlan || reconsideration?.kind !== "response_received" || reconsideration.validation?.kind !== "accepted"
-      || await sha256Text(input.acceptedPlan) !== reconsideration.validation.normalization?.canonicalSha256) {
+      || await sha256Text(input.acceptedPlan) !== frozenPlanSha256) {
       throw new Error("Dreaming document requires an accepted consolidation plan.");
     }
     const { task } = await readDreamingDocumentTask(run, stage, input.acceptedPlan, guideResult?.promotedKeys);

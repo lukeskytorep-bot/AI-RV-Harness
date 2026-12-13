@@ -4,7 +4,7 @@ import { matchesDreamingEvidenceHistory, projectDreamingEvidence } from "../drea
 import { sha256Text } from "../application/sha256";
 import { assertDreamingAttemptTransition, mayRetryDreamingAttempt, sameDreamingTurn, type DreamingLease } from "../dreaming/run";
 import {
-  applyHypothesisRevisions, assertDreamingV2Ledger, assertDreamingV2Snapshot, assertHypothesisEvidence, canonicalDreamingJson,
+  applyHypothesisRevisions, assertDreamingV2Ledger, assertDreamingV2Snapshot, assertHypothesisEvidence, canonicalDreamingJson, dreamingSettlementDigestPayload,
   hypothesisScope, isDreamingHash, makeHypothesisCatalog, readCanonicalDreamingJson,
   type DreamingV2Run, type HypothesisScope, type HypothesisSettlement,
 } from "../dreaming/v2StorageContract";
@@ -41,8 +41,10 @@ export async function replayHypothesisHistory(rows: DreamingV2SettlementRow[]) {
     const plan = readCanonicalDreamingJson<HypothesisSettlement>(row.payload);
     const rowKey = canonicalDreamingJson([row.runId, row.stage ?? null]);
     if (runIds.has(rowKey) || !isDreamingHash(plan.receiptSha256)
-      || !Array.isArray(plan.evidence) || !Array.isArray(plan.revisions) || Object.keys(plan).length !== 4
-      || plan.planSha256 !== await sha256Text(canonicalDreamingJson({ evidence: plan.evidence, revisions: plan.revisions }))
+      || !Array.isArray(plan.evidence) || !Array.isArray(plan.revisions) || ![4, 5].includes(Object.keys(plan).length)
+      || (plan.binding !== undefined && (Object.keys(plan).length !== 5 || plan.binding.planVersion !== 2 || plan.binding.validatorVersion !== 2
+        || !isDreamingHash(plan.binding.analysisCanonicalSha256) || !isDreamingHash(plan.binding.decisionPlanSha256)))
+      || plan.planSha256 !== await sha256Text(canonicalDreamingJson(dreamingSettlementDigestPayload(plan)))
       || await sha256Text(row.payload) !== row.sha256
       || row.baseRevision !== catalog.revision || row.baseSha256 !== catalog.sha256) {
       throw new Error("Invalid Dreaming hypothesis history.");
@@ -141,7 +143,7 @@ export class DreamingV2Repository {
     }
     const { rows, catalog } = await this.history(scope);
     const settled = rows.some(row => row.runId === id && !row.stage);
-    const canConsolidate = previous.snapshot.preparation.resources.consolidationProtocol === 1
+    const canConsolidate = [1, 2].includes(previous.snapshot.preparation.resources.consolidationProtocol ?? 0)
       && previous.memoryV2?.viewer_notes === undefined && previous.memoryV2?.field_guide?.status !== "conflict";
     if (settled ? !canConsolidate : (!matchesDreamingEvidenceHistory(previous.snapshot.hypothesisEvidence, rows)
       || catalog.revision !== previous.snapshot.hypotheses.revision || catalog.sha256 !== previous.snapshot.hypotheses.sha256)) {
@@ -183,7 +185,7 @@ export class DreamingV2Repository {
       const documents = added.operation === "field_guide" || added.operation === "viewer_notes";
       const fieldGuide = previous.memoryV2?.field_guide;
       const isAvailable = documents
-        ? previous.snapshot.preparation.resources.consolidationProtocol === 1
+        ? [1, 2].includes(previous.snapshot.preparation.resources.consolidationProtocol ?? 0)
           && ownV2MemoryHistory(previous, rows) && !previous.memoryV2?.[added.operation as DreamingV2MemoryStage]
           && (added.operation === "field_guide" || (!!fieldGuide && fieldGuide.status !== "conflict"
             && added.guideDependency?.versionId === fieldGuide.versionId
@@ -255,13 +257,18 @@ export class DreamingV2Repository {
   async settleMemory(scope: HypothesisScope, id: string, lease: DreamingLease, stage: DreamingV2MemoryStage, analysisCanonical: string,
     mode: DreamingV2MemoryWrite["mode"]) {
     const run = await this.get(scope, id);
-    if (!run || run.snapshot.preparation.resources.consolidationProtocol !== 1) throw new Error("Dreaming V2 consolidation is unavailable.");
+    if (!run || ![1, 2].includes(run.snapshot.preparation.resources.consolidationProtocol ?? 0)) throw new Error("Dreaming V2 consolidation is unavailable.");
     const { rows, catalog } = await this.history(scope);
     const reflection = run.attempts.find(attempt => attempt.operation === "reconsideration"
       && attempt.outcome?.kind === "response_received" && attempt.outcome.validation?.kind === "accepted");
+    const analysisRow = rows.find(row => row.runId === id && !row.stage);
+    const expectedPlanSha256 = run.snapshot.preparation.resources.decisionPlanVersion === 2 && analysisRow
+      ? readCanonicalDreamingJson<HypothesisSettlement>(analysisRow.payload).binding?.decisionPlanSha256
+      : reflection?.outcome?.kind === "response_received" && reflection.outcome.validation?.kind === "accepted" ? reflection.outcome.validation.normalization?.canonicalSha256 : undefined;
     if (reflection?.outcome?.kind !== "response_received" || reflection.outcome.validation?.kind !== "accepted"
-      || await sha256Text(analysisCanonical) !== reflection.outcome.validation.normalization?.canonicalSha256
-      || !rows.some(row => row.runId === id && !row.stage)) throw new Error("Dreaming document requires accepted analysis.");
+      || await sha256Text(analysisCanonical) !== expectedPlanSha256 || !analysisRow) {
+      throw new Error("Dreaming document requires accepted analysis.");
+    }
     const replay = run.memoryV2?.[stage];
     if (replay) return replay;
     assertLease(run, lease, this.clock());
@@ -283,7 +290,18 @@ export class DreamingV2Repository {
       content: null, canonicalDocument: null, contentSha256: null, estimatedTokens: 0, changeSummary: "", sourceIds: [],
       contractSha256: attempt?.contractSha256 ?? null, slot: attempt?.slot ?? 0,
       responseSha256: outcome?.kind === "response_received" ? outcome.receipt.rawSha256 : null,
-      acceptedSha256: null, analysisCanonical, promotions: [], blockedPromotionKeys: skippedPromotions, journal: null,
+      acceptedSha256: null, analysisCanonical, promotions: [], blockedPromotionKeys: skippedPromotions,
+      deferred: [
+        ...(task.preDeferred ?? []),
+        ...skippedPromotions.map(key => ({ kind: "promotion" as const, key, cause: "dependency" as const, destination: stage,
+          baseSha256: stage === "field_guide" ? expectedV2Memory(run).expectedGuideHash : expectedV2Memory(run).expectedNotesHash })),
+        ...(mode === "preserve_exhausted" ? [
+          ...task.promotions.map(item => ({ kind: "promotion" as const, key: item.key, cause: "invalidated" as const, destination: stage,
+            baseSha256: stage === "field_guide" ? expectedV2Memory(run).expectedGuideHash : expectedV2Memory(run).expectedNotesHash })),
+          ...task.maintenance.map(item => ({ kind: "maintenance" as const, key: item.id, cause: "invalidated" as const, destination: stage,
+            baseSha256: stage === "field_guide" ? expectedV2Memory(run).expectedGuideHash : expectedV2Memory(run).expectedNotesHash })),
+        ] : []),
+      ], alreadyPresent: [], journal: null,
     };
     if (!ownV2MemoryHistory(run, rows)) write.mode = "conflict";
     if (write.mode === "apply" && outcome?.kind === "response_received" && outcome.validation?.kind === "accepted") {
@@ -294,7 +312,7 @@ export class DreamingV2Repository {
         || checked.validation.acceptedSha256 !== outcome.validation.acceptedSha256) throw new Error("Invalid accepted Dreaming document.");
       const value = checked.value;
       Object.assign(write, { content: value.document, canonicalDocument: value.canonical, contentSha256: value.documentSha256, estimatedTokens: value.estimatedTokens,
-        sourceIds: value.sourceIds, changeSummary: value.changeSummary, acceptedSha256: checked.validation.acceptedSha256 });
+        sourceIds: value.sourceIds, changeSummary: value.changeSummary, deferred: [...write.deferred, ...(value.deferred ?? [])], alreadyPresent: [...write.alreadyPresent, ...("alreadyPresent" in value ? value.alreadyPresent : [])], acceptedSha256: checked.validation.acceptedSha256 });
       const baseHash = stage === "field_guide" ? write.expectedGuideHash : write.expectedNotesHash;
       if (value.document !== null && value.documentSha256 !== baseHash && value.promotedKeys.length) {
         write.promotions = value.promotedKeys.map(key => task.promotions.find(item => item.key === key)!);
@@ -339,8 +357,11 @@ export class DreamingV2Repository {
     if (accepted?.operation !== "reconsideration" || accepted.outcome?.kind !== "response_received"
       || accepted.outcome.validation?.kind !== "accepted" || plan.receiptSha256 !== accepted.outcome.receipt.rawSha256
       || plan.planSha256 !== accepted.outcome.validation.acceptedSha256 || !Array.isArray(plan.revisions) || !Array.isArray(plan.evidence)
-      || plan.planSha256 !== await sha256Text(canonicalDreamingJson({ evidence: plan.evidence, revisions: plan.revisions }))
-      || Object.keys(plan).length !== 4) throw new Error("Dreaming V2 settlement lacks an accepted plan.");
+      || plan.planSha256 !== await sha256Text(canonicalDreamingJson(dreamingSettlementDigestPayload(plan)))
+      || ![4, 5].includes(Object.keys(plan).length)
+      || (plan.binding !== undefined && (Object.keys(plan).length !== 5 || plan.binding.planVersion !== 2 || plan.binding.validatorVersion !== 2
+        || !isDreamingHash(plan.binding.analysisCanonicalSha256) || !isDreamingHash(plan.binding.decisionPlanSha256)))
+      ) throw new Error("Dreaming V2 settlement lacks an accepted plan.");
     const { catalog, knownIds } = await replayHypothesisHistory(history.rows);
     if (canonicalDreamingJson(catalog) !== canonicalDreamingJson(run.snapshot.hypotheses)) throw new Error("Dreaming V2 catalog changed.");
     if (plan.revisions.some(item => item.revision === 1 && knownIds.has(item.id))) throw new Error("Dreaming hypothesis ID was reused.");

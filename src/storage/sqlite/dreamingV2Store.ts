@@ -61,8 +61,17 @@ export class SqliteDreamingV2Store implements DreamingV2Store {
     return JSON.parse(result.rowsJson) as DreamingV2SettlementRow[];
   }
 
-  insert(run: DreamingV2Run) {
-    return this.runs.insert(run);
+  async insert(run: DreamingV2Run) {
+    try {
+      return await this.runs.insert(run);
+    } catch (error) {
+      // SQLite can run the stale-snapshot trigger before the history trigger.
+      // Report lost history consistently without ever retrying the write.
+      if (String(error).includes("Invalid or stale Dreaming V2 snapshot")) {
+        await this.history({ ...run.scope, language: run.snapshot.language, modelRoute: run.snapshot.modelRoute });
+      }
+      throw error;
+    }
   }
 
   replace(run: DreamingV2Run, previous: DreamingV2Run) {

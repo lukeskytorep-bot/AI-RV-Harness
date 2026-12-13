@@ -53,13 +53,21 @@ export async function dreamingV2Export(input: DreamingV2ExecutionInput) {
   const { preparation, ...snapshot } = run.snapshot;
   const { provider, modelId, capabilities, streamingMode, customOutputTokenField } = preparation.route;
   const { state, review, reflection, analysis, settlements, documents } = details;
+  const results = documents.flatMap(item => item.result ? [item.result] : []);
+  const outcomeSummary = {
+    hypothesesSettled: settlements.find(item => !item.stage)?.result.revisions.length ?? 0,
+    promotionsProposed: analysis?.decisions.filter(item => item.action === "PROMOTE").length ?? 0,
+    promotionsSaved: results.reduce((sum, item) => sum + item.promotedKeys.length, 0),
+    promotionsDeferred: results.reduce((sum, item) => sum + (item.deferred ?? []).filter(change => change.kind === "promotion" && change.cause !== "dependency").length, 0),
+    promotionsDependencyBlocked: results.reduce((sum, item) => sum + item.blockedPromotionKeys.length, 0),
+  };
   return { fileName: `dreaming-v2-${run.id.replace(/[^a-zA-Z0-9_-]/g, "_")}.json`, content: JSON.stringify({
-    format: "ai-rv-harness-dreaming", version: 2, id: run.id, scope, createdAt: run.createdAt,
+    format: "ai-rv-harness-dreaming", version: preparation.resources.exportFormatVersion ?? 2, id: run.id, scope, createdAt: run.createdAt,
     revision: run.revision, phase: run.phase, state, originalSnapshotSha256: run.snapshotSha256,
     snapshot: { ...snapshot, preparation: { ...preparation,
       route: { provider, modelId, capabilities, streamingMode, customOutputTokenField } } },
     attempts: run.attempts, preflightRefusal: run.preflightRefusal, memoryConflict: run.memoryConflict,
-    review: review && { ...review, suppliedSessions: [...review.suppliedSessions] }, reflection, analysis, settlements, documents,
+    review: review && { ...review, suppliedSessions: [...review.suppliedSessions] }, reflection, analysis, settlements, documents, outcomeSummary,
     attemptsUsed: run.attempts.length,
   }, null, 2) + "\n" };
 }

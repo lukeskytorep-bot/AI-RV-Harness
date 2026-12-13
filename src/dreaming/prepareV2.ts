@@ -14,8 +14,9 @@ import { customDreamingExplicitlyNonText, DREAMING_CUSTOM_CAPACITY_POLICY } from
 import { readDreamingPreparationInputs, splitDreamingSources, type DreamingPreparationInput } from "./prepare";
 import { DREAMING_MAX_REVIEW_TURNS } from "./run";
 import { classifyDreamingSourceHistory } from "./sourceHistory";
+import { buildDreamingFragmentMap } from "./v2Fragments";
 import { dreamingV2OperationKind, dreamingV2Output, dreamingV2PathId, dreamingV2Paths, DREAMING_V2_PREPARATION_PROTOCOL, forecastDreamingV2Messages } from "./v2Messages";
-import { assertDreamingV2Snapshot, canonicalDreamingJson, DREAMING_V2_EXECUTION_PROTOCOL, DREAMING_V2_LIMITS, estimateDreamingHypothesisContext, type DreamingV2PathBudget, type DreamingV2Run, type DreamingV2Snapshot } from "./v2StorageContract";
+import { assertDreamingV2Snapshot, canonicalDreamingJson, DREAMING_V2_CONSOLIDATION_PROTOCOL, DREAMING_V2_DECISION_PLAN_VERSION, DREAMING_V2_EXECUTION_PROTOCOL, DREAMING_V2_EXPORT_FORMAT_VERSION, DREAMING_V2_FRAGMENT_MAP_VERSION, DREAMING_V2_LIMITS, DREAMING_V2_PROMPT_CONTRACT_VERSION, DREAMING_V2_RECONSIDERATION_PROTOCOL, DREAMING_V2_REFLECTION_PROTOCOL, DREAMING_V2_VALIDATOR_VERSION, estimateDreamingHypothesisContext, type DreamingV2PathBudget, type DreamingV2Run, type DreamingV2Snapshot } from "./v2StorageContract";
 
 export type DreamingV2Blocker = "sources" | "capacity" | "transport" | "snapshot_size" | "hypothesis_capacity";
 
@@ -30,12 +31,15 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
   ]);
   const sourceHistory = await classifyDreamingSourceHistory(selection.sources,
     [...earlierV1.filter(run => run.snapshot.language === language && run.snapshot.modelRoute === model.route), ...earlierV2]);
+  const [fieldGuideFragments, viewerNotesFragments] = await Promise.all([
+    buildDreamingFragmentMap(memory.fieldGuide.content, "FG"), buildDreamingFragmentMap(memory.viewerNotes.content, "VN"),
+  ]);
   const snapshot: DreamingV2Snapshot = {
     version: 2, language, modelRoute: model.route, sources: selection.sources,
     fieldGuideVersionId: memory.fieldGuide.versionId, viewerNotesVersionId: memory.viewerNotes.versionId,
     hypotheses: catalog, hypothesisEvidence: projectDreamingEvidence(catalog, rows, selection.sources),
     preparation: {
-      version: 2, reflectionProtocol: 2, reconsiderationProtocol: 2,
+      version: 2, reflectionProtocol: DREAMING_V2_REFLECTION_PROTOCOL, reconsiderationProtocol: DREAMING_V2_RECONSIDERATION_PROTOCOL,
       route: {
         provider: config.provider, providerConfigId: config.id, credentialId: config.credentialId,
         credentialFingerprint: viewer.credentialFingerprint, normalizedBaseUrl: viewer.normalizedBaseUrl ?? null,
@@ -45,7 +49,12 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
       memory,
       lexicon: { mode: input.lexiconMode, id: lexicon.id, version: lexicon.version, sha256: lexicon.sha256, content: lexicon.content },
       resources: {
-        preparationProtocol: DREAMING_V2_PREPARATION_PROTOCOL, executionProtocol: DREAMING_V2_EXECUTION_PROTOCOL, consolidationProtocol: 1, promptContractVersion: 2,
+        preparationProtocol: DREAMING_V2_PREPARATION_PROTOCOL, executionProtocol: DREAMING_V2_EXECUTION_PROTOCOL, consolidationProtocol: DREAMING_V2_CONSOLIDATION_PROTOCOL, promptContractVersion: DREAMING_V2_PROMPT_CONTRACT_VERSION,
+        validatorVersion: DREAMING_V2_VALIDATOR_VERSION, decisionPlanVersion: DREAMING_V2_DECISION_PLAN_VERSION, fragmentMapVersion: DREAMING_V2_FRAGMENT_MAP_VERSION,
+        fragmentMaps: {
+          field_guide: fieldGuideFragments.map(({ text: _text, ...fragment }) => fragment),
+          viewer_notes: viewerNotesFragments.map(({ text: _text, ...fragment }) => fragment),
+        }, normalizerVersion: 1, exportFormatVersion: DREAMING_V2_EXPORT_FORMAT_VERSION,
         ...(config.provider === "custom_openai" ? { customCapacityPolicyVersion: 1 as const } : {}),
         reviewProtocol: 1, lexiconIndexVersion: DREAMING_LEXICON_INDEX_VERSION,
         timeoutMs: input.timeoutMs, sourceHistory, fullSessionRead: false, maxReviewTurns: DREAMING_MAX_REVIEW_TURNS,
