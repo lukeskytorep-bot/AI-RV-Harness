@@ -170,3 +170,23 @@ it("shows usage for failed and saved attempts separately and marks unreported va
   expect(values(attempts[1])).toEqual(["120", "50", "not reported"]);
   expect(attempts[0].textContent).toContain("Output limit reached.");
 });
+
+it("explains FIX5 evidence merging without treating a repeated session as an independent source", async () => {
+  const raw = JSON.stringify({ version: 3, summary: "Review", candidates: [{
+    key: "new-1", title: "Pattern", statement: "Claim", scopeOfClaim: "Scope", nextCheck: "Check", evidence: [
+      { eventId: "e", stance: "support", reason: "One" }, { eventId: "e", stance: "support", reason: "Two" },
+    ],
+  }] });
+  const run = { createdAt: "2026-01-01", snapshot: {
+    sources: [{ eventId: "e", sessionId: "s" }], preparation: { resources: { evidenceMergeVersion: 1 } },
+  }, attempts: [{ operation: "reflection", turn: 0, slot: 0, contractSha256: "c".repeat(64), outcome: {
+    kind: "response_received", receipt: { text: raw }, validation: { kind: "accepted", acceptedSha256: "a".repeat(64),
+      normalization: { version: 1, operations: ["evidence_merge"], rawSha256: "b".repeat(64), canonicalSha256: "d".repeat(64) } },
+  } }] } as unknown as DreamingV2Run;
+  await act(async () => root.render(<DreamingV2Results repository={{} as AppRepository} live={run} pl={false}
+    busy={false} retryReason="" setRetryReason={vi.fn()} operationLabel={value => value}
+    statusLabels={{ running: "Running" } as Parameters<typeof DreamingV2Results>[0]["statusLabels"]}
+    onResume={vi.fn()} onCancel={vi.fn()} onApprove={vi.fn()} />));
+  expect(host.textContent).toContain("Automatically combined evidence references: 1");
+  expect(host.textContent).toContain("a repeated session does not become an independent source");
+});

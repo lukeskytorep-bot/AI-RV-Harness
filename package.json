@@ -1,7 +1,7 @@
 {
   "name": "ai-rv-harness",
   "private": true,
-  "version": "0.7.14",
+  "version": "0.7.15",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,7 +13,8 @@
     "test:watch": "vitest",
     "tauri": "tauri",
     "verify:architecture": "node scripts/verify-architecture-selftest.mjs && node scripts/verify-architecture.mjs",
-    "verify:v0.7.14-release-gate": "node scripts/verify-v0.7.14-release-gate.mjs",
+    "verify:release-gate": "node scripts/verify-v0.7.14-release-gate.mjs",
+    "verify:v0.7.14-release-gate": "npm run verify:release-gate",
     "verify:openrouter-continuation-bridge": "node scripts/verify-openrouter-continuation-cross-language.mjs",
     "verify:runtime-ownership": "node scripts/verify-runtime-ownership-patch.mjs"
   },

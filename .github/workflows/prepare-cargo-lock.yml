@@ -26,10 +26,12 @@ jobs:
       - name: Show Cargo.lock diff for review
         if: always()
         run: git diff -- src-tauri/Cargo.lock || true
+      - name: Read application version
+        run: node -p "'APP_VERSION=' + require('./package.json').version" >> "$GITHUB_ENV"
       - name: Upload Cargo.lock for review and a separate commit
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: AI-RV-Harness-v0.7.14-S1-conservative-Cargo-lock
+          name: AI-RV-Harness-v${{ env.APP_VERSION }}-S1-conservative-Cargo-lock
           path: src-tauri/Cargo.lock
           if-no-files-found: error
           retention-days: 14

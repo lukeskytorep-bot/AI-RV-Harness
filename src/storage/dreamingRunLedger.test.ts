@@ -1519,7 +1519,8 @@ ${guideText}`)).toBe(true);
     frozen.preparation.reconsiderationProtocol = 3;
     Object.assign(frozen.preparation.resources, {
       preparationProtocol: 1, executionProtocol: 1, consolidationProtocol: 2, promptContractVersion: 3,
-      validatorVersion: 2, decisionPlanVersion: 2, fragmentMapVersion: 1, normalizerVersion: 1, exportFormatVersion: 3,
+      validatorVersion: 2, decisionPlanVersion: 2, fragmentMapVersion: 1, normalizerVersion: 1, evidenceMergeVersion: 1,
+      exportFormatVersion: 3,
       fragmentMaps: {
         field_guide: (await buildDreamingFragmentMap(frozen.preparation.memory.fieldGuide.content, "FG")).map(({ text: _text, ...item }) => item),
         viewer_notes: (await buildDreamingFragmentMap(frozen.preparation.memory.viewerNotes.content, "VN")).map(({ text: _text, ...item }) => item),
@@ -1560,7 +1561,10 @@ ${guideText}`)).toBe(true);
     const response = (content: string) => ({ content, finishReason: "stop", usage: {},
       responseEvidence: { version: 1 as const, transportOutcome: "response_finished" as const, boundary: "body_read" as const } });
     const candidate1 = { key: "new-1", title: "Guide pattern", statement: "A guide pattern.", scopeOfClaim: "Current source",
-      nextCheck: "Check again", evidence: [{ eventId: "e", stance: "support", reason: "Observed" }] };
+      nextCheck: "Check again", evidence: [
+        { eventId: "e", stance: "support", reason: "Observed" },
+        { eventId: "e", stance: "support", reason: "Also observed" },
+      ] };
     const candidate2 = { ...candidate1, key: "new-2", title: "Notes pattern", statement: "A notes pattern." };
     const attempt = vi.fn<ProviderChatAttempt>()
       .mockResolvedValueOnce(response('{"version":1,"action":"DONE","summary":"Review","sourceIds":["s"]}'))
@@ -1584,8 +1588,17 @@ ${guideText}`)).toBe(true);
     const guideKeys = repair ? ["new-1", "new-3"] : ["new-1"];
     const noteKeys = repair ? ["new-2", "new-4"] : ["new-2"];
     const runId = `fix1-new-${backend.toLowerCase()}`;
+    const start = open();
+    await start.create(v2Scope, runId, frozen);
+    const restart = new AbortController();
+    await expect(executeDreamingV2({ repository: repository(start), scope: v2Scope, runId, attempt,
+      signal: restart.signal, onRun: run => {
+        const last = run.attempts.at(-1);
+        if (last?.operation === "reflection" && last.outcome?.kind === "response_received"
+          && last.outcome.validation?.kind === "accepted") restart.abort();
+      } })).rejects.toMatchObject({ name: "AbortError" });
+    expect(attempt).toHaveBeenCalledTimes(2);
     const initial = open();
-    await initial.create(v2Scope, runId, frozen);
     const pause = new AbortController();
     const originalSettle = initial.settleMemory.bind(initial);
     vi.spyOn(initial, "settleMemory").mockImplementation(async (...args) => {
@@ -1606,6 +1619,19 @@ ${guideText}`)).toBe(true);
     } });
     expect(attempt).toHaveBeenCalledTimes(repair ? 7 : 5);
     const finalRun = await open().get(v2Scope, runId);
+    const { dreamingV2Export } = await import("../exports/dreaming");
+    const exported = JSON.parse((await dreamingV2Export({ ...input, repository: repository(open()) })).content);
+    expect(exported.state).toBe("complete");
+    expect(exported.attempts).toEqual(finalRun?.attempts);
+    expect(exported.attempts[1].outcome.validation.normalization.operations).toEqual(["evidence_merge"]);
+    expect(exported.settlements[0].result.evidence).toHaveLength(repair ? 4 : 2);
+    expect(exported.reflection.candidates[0].evidence).toEqual([
+      { eventId: "e", stance: "support", reason: "Observed Also observed" },
+    ]);
+    expect(attempt.mock.calls[2][0].messages.at(-1)?.content).toContain("Observed Also observed");
+    const saved = repository(open());
+    expect((await saved.getExistingFieldGuideBundle("v"))?.activeVersion?.content).toContain("Exact guide promotion.");
+    expect((await saved.getExistingViewerNoteBundle("v"))?.activeVersion?.content).toContain("Exact notes promotion.");
     if (repair && finalRun) {
       for (const stage of ["field_guide", "viewer_notes"] as const) {
         const attempts = structuredClone(finalRun.attempts);

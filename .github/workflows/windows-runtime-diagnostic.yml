@@ -41,7 +41,7 @@ jobs:
       - run: npm run verify:source
       - run: npm run verify:ux-data
       - run: npm run verify:architecture
-      - run: npm run verify:v0.7.14-release-gate
+      - run: npm run verify:release-gate
       - run: npm run typecheck
       - run: npm test
       - run: npm run build

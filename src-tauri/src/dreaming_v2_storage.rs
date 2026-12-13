@@ -73,6 +73,11 @@ pub(crate) fn validate_insert(values: &[Value]) -> Result<(), String> {
         }
     }
     let preparation = &snapshot["preparation"];
+    if preparation["resources"].get("evidenceMergeVersion").is_some_and(|version|
+        version.as_u64() != Some(1) || preparation["reflectionProtocol"] != 3
+            || preparation["reconsiderationProtocol"] != 3 || preparation["resources"]["promptContractVersion"] != 3) {
+        return Err("Unsupported Dreaming V2 evidence merge version".to_string());
+    }
     for document in [
         &preparation["memory"]["fieldGuide"],
         &preparation["memory"]["viewerNotes"],
@@ -99,6 +104,7 @@ fn invalid_normalization(normalization: &Value, receipt: &Value) -> bool {
         "trailing_commas",
         "document_alias",
         "source_alias",
+        "evidence_merge",
     ];
     let mut previous = None;
     for operation in operations {
@@ -807,6 +813,10 @@ mod tests {
         assert!(!invalid_normalization(&checkpoint, &receipt));
         checkpoint["operations"] = json!(["fence", "source_alias"]);
         assert!(!invalid_normalization(&checkpoint, &receipt));
+        checkpoint["operations"] = json!(["source_alias", "evidence_merge"]);
+        assert!(!invalid_normalization(&checkpoint, &receipt));
+        checkpoint["operations"] = json!(["evidence_merge", "source_alias"]);
+        assert!(invalid_normalization(&checkpoint, &receipt));
         checkpoint["operations"] = json!(["source_alias", "source_alias"]);
         assert!(invalid_normalization(&checkpoint, &receipt));
         checkpoint["operations"] = json!(["fence", "bom"]);

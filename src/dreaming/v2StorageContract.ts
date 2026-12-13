@@ -131,6 +131,8 @@ export interface DreamingV2Snapshot extends Omit<DreamingSnapshot, "version" | "
         viewer_notes: Array<{ id: string; start: number; end: number; sha256: string; kind: "heading" | "list_item" | "paragraph" | "code" }>;
       };
       normalizerVersion?: 1;
+      /** FIX5 evidence grouping; absent preserves the historical normalization path exactly. */
+      evidenceMergeVersion?: 1;
       exportFormatVersion?: 2 | 3;
       /** New Custom provider output ceiling; absent in historical frozen snapshots. */
       customCapacityPolicyVersion?: 1;
@@ -264,6 +266,7 @@ export async function assertDreamingV2Snapshot(snapshot: DreamingV2Snapshot) {
       || resources.executionProtocol !== DREAMING_V2_EXECUTION_PROTOCOL))
     || (resources.executionProtocol !== undefined
       && (resources.executionProtocol !== DREAMING_V2_EXECUTION_PROTOCOL || resources.preparationProtocol !== 1))
+    || (resources.evidenceMergeVersion !== undefined && (!newContract || resources.evidenceMergeVersion !== 1))
     || (newContract && (reflectionProtocol !== DREAMING_V2_REFLECTION_PROTOCOL
       || reconsiderationProtocol !== DREAMING_V2_RECONSIDERATION_PROTOCOL
       || resources.consolidationProtocol !== DREAMING_V2_CONSOLIDATION_PROTOCOL
@@ -370,7 +373,8 @@ export async function assertDreamingV2Ledger(attempts: DreamingV2Attempt[], epoc
           const decoded = operation === "field_guide" || operation === "viewer_notes"
             ? decodeDreamingV2MemoryJson(outcome.receipt.text, operation)
             : operation === "reflection" || operation === "reconsideration"
-              ? decodeDreamingV2AnalysisJson(outcome.receipt.text, operation, snapshot.sources)
+              ? decodeDreamingV2AnalysisJson(outcome.receipt.text, operation, snapshot.sources,
+                snapshot.preparation.resources.evidenceMergeVersion)
               : decodeDreamingV2Json(outcome.receipt.text);
           const canonicalSha256 = await sha256Text(canonicalDreamingJson(decoded.value));
           let expectedAccepted = canonicalSha256;

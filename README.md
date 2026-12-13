@@ -6,7 +6,9 @@ AI RV Harness is a local-first desktop application for AI conversations, blind R
 
 ## Development branch: ai-rv-2
 
-This is the working source branch, using application version **0.7.14** and SQLite schema **051**. It includes Target Code Mode for supported workflows and frozen Research conditions. Native CI, desktop acceptance and publication are separate checks; this README does not certify a release. The retained v0.7.13 internal data epoch is a compatibility identifier.
+This is the working source branch, using application version **0.7.15** and SQLite schema **053**. It includes Target Code Mode for supported workflows and frozen Research conditions. Native CI, desktop acceptance and publication are separate checks; this README does not certify a release. The retained v0.7.13 internal data epoch is a compatibility identifier.
+
+FIX5 for Dreaming V2 safely combines multiple observations of the same event within one hypothesis after validating every citation. It preserves conflicting stances for a bounded repair, keeps repeated sessions from counting as independent sources, and leaves historical frozen runs on their original normalization path.
 
 Use the Wiki links for user guides. Wiki publication is independent of this branch and may lag newer source changes. When merging into `main`, retain the public-facing README supplied for `main`; do not replace it with this branch-status introduction or with the `docs/README.md` documentation index.
 

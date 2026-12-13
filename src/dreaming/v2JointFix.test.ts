@@ -95,6 +95,18 @@ describe("Dreaming V2 joint FIX A, approved metadata and retries", () => {
     expect(result[1].content).toContain("assessment:new|unchanged|strengthened|weakened|mixed|insufficient_evidence");
     expect(result[1].content).toContain("destination:field_guide|viewer_notes");
   });
+  it("adds FIX5 evidence guidance only to snapshots that freeze evidenceMergeVersion 1", () => {
+    const fix5 = structuredClone(snapshot);
+    fix5.preparation.resources.promptContractVersion = 3;
+    fix5.preparation.resources.executionProtocol = 1;
+    fix5.preparation.resources.evidenceMergeVersion = 1;
+    const current = buildDreamingV2Messages(fix5, "reflection", 0, { review }).map(message => message.content).join("\n");
+    const historical = buildDreamingV2Messages({ ...fix5, preparation: { ...fix5.preparation,
+      resources: { ...fix5.preparation.resources, evidenceMergeVersion: undefined } } }, "reflection", 0, { review })
+      .map(message => message.content).join("\n");
+    expect(current).toContain("W jednej hipotezie użyj każdego eventId tylko raz");
+    expect(historical).not.toContain("W jednej hipotezie użyj każdego eventId tylko raz");
+  });
 });
 
 describe("Dreaming V2 joint FIX B, Custom OpenAI / Venice", () => {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { memoryCompressionTarget } from "../../aiCenter/memoryValidation";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import type { inspectDreamingV2Run } from "../../dreaming/v2History";
+import { decodeDreamingV2AnalysisJson } from "../../dreaming/v2Json";
 import {
   type DreamingV2Run, type HypothesisCatalog, type HypothesisEvidence, type HypothesisRevision, type HypothesisScope,
 } from "../../dreaming/v2StorageContract";
@@ -23,6 +24,15 @@ function changedSpan(before: string, after: string) {
   while (end < overlap - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
   const length = Math.max(before.length, after.length);
   return length ? Math.round((length - start - end) / length * 100) : 0;
+}
+
+function mergedEvidenceCount(run: DreamingV2Run, operation: string, raw?: string) {
+  if (!raw || run.snapshot.preparation.resources.evidenceMergeVersion !== 1
+    || (operation !== "reflection" && operation !== "reconsideration")) return 0;
+  try {
+    const decoded = decodeDreamingV2AnalysisJson(raw, operation, run.snapshot.sources, 1);
+    return (decoded.evidenceMergeDetails ?? []).reduce((total, item) => total + item.before - item.after, 0);
+  } catch { return 0; }
 }
 
 interface ResultProps {
@@ -165,6 +175,8 @@ export function DreamingV2Results({
         }[outcome.reason] : undefined;
         const validation = response?.validation;
         const normalization = validation?.kind === "accepted" ? validation.normalization : undefined;
+        const mergedEvidence = normalization?.operations.includes("evidence_merge")
+          ? mergedEvidenceCount(run, operation, response?.receipt.text) : 0;
         return <li key={`${operation}:${turn}:${slot}`}>
           <details className="dreaming-disclosure"><summary>{operationLabel(operation)} · {pl ? "próba" : "attempt"} {slot + 1} · {
             normalization?.operations.length ? (pl ? "Znormalizowano i przyjęto" : "Normalized and accepted")
@@ -174,6 +186,9 @@ export function DreamingV2Results({
               : response ? (pl ? "Odpowiedź zapisana" : "Response saved")
               : pl ? "Wynik niepotwierdzony" : "Outcome unconfirmed"}</summary>
             {normalization?.operations.length ? <p>{normalization.operations.join(", ")}</p> : null}
+            {mergedEvidence > 0 && <p>{pl
+              ? `Automatycznie połączone odwołania do dowodów: ${mergedEvidence}. Kilka obserwacji jednego zdarzenia w jednej hipotezie pozostaje jednym dowodem; powtórzona sesja nie staje się niezależnym źródłem.`
+              : `Automatically combined evidence references: ${mergedEvidence}. Multiple observations of one event within one hypothesis remain one item of evidence; a repeated session does not become an independent source.`}</p>}
             {outcome?.kind === "resolved_unknown" && <p>{outcome.decision?.reason}</p>}
             {validation?.kind === "rejected" && <pre>{validation.diagnostic ?? validation.reason}</pre>}
             {validation?.kind === "rejected" && validation.reason === "capacity" && (operation === "field_guide" || operation === "viewer_notes") && <p>

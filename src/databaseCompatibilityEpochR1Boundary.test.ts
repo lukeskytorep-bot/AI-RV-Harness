@@ -81,16 +81,16 @@ describe("DATABASE-COMPATIBILITY-EPOCH-1-R1 boundaries", () => {
 
   it("keeps the required PL and EN legacy database copy exact and separates incomplete initialization", () => {
     expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain("Wykryto dane z wcześniejszej wersji");
-    expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain("AI RV Harness v0.7.14 korzysta z nowego modelu danych. Automatyczna migracja danych z v0.7.12 i wcześniejszych wersji nie jest obsługiwana, ponieważ mogłaby doprowadzić do częściowej lub błędnej konwersji.");
+    expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain(`AI RV Harness v${APP_VERSION} korzysta z nowego modelu danych. Automatyczna migracja danych z v0.7.12 i wcześniejszych wersji nie jest obsługiwana, ponieważ mogłaby doprowadzić do częściowej lub błędnej konwersji.`);
     expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain("Aby nadal korzystać z dotychczasowych danych, uruchom AI RV Harness v0.7.12.");
-    expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain("Aby rozpocząć pracę w v0.7.14, możesz utworzyć nową bazę danych. Dotychczasowa baza zostanie zachowana jako kopia i nie zostanie usunięta.");
+    expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain(`Aby rozpocząć pracę w v${APP_VERSION}, możesz utworzyć nową bazę danych. Dotychczasowa baza zostanie zachowana jako kopia i nie zostanie usunięta.`);
     expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain("Data from an earlier version was detected");
-    expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain("AI RV Harness v0.7.14 uses a new data model. Automatic migration from v0.7.12 and earlier versions is not supported because it could result in partial or incorrect conversion.");
+    expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain(`AI RV Harness v${APP_VERSION} uses a new data model. Automatic migration from v0.7.12 and earlier versions is not supported because it could result in partial or incorrect conversion.`);
     expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain("To continue using your existing data, run AI RV Harness v0.7.12.");
-    expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain("To start using v0.7.14, you may create a new database. Your existing database will be preserved as a backup and will not be deleted.");
+    expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain(`To start using v${APP_VERSION}, you may create a new database. Your existing database will be preserved as a backup and will not be deleted.`);
 
-    expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain("Wykryto niedokończone tworzenie bazy v0.7.14");
-    expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain("An incomplete v0.7.14 database initialization was detected");
+    expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain(`Wykryto niedokończone tworzenie bazy v${APP_VERSION}`);
+    expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain(`An incomplete v${APP_VERSION} database initialization was detected`);
     expect(app.replaceAll("${APP_VERSION}", APP_VERSION)).toContain('status.kind === "incomplete_current_initialization"');
   });
 

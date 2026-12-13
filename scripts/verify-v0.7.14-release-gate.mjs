@@ -4,9 +4,13 @@ import path from "node:path";
 import process from "node:process";
 
 const root = process.cwd();
-const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
+const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8").replaceAll("\r\n", "\n");
 const exists = (rel) => fs.existsSync(path.join(root, rel));
 const failures = [];
+const packageManifest = JSON.parse(read("package.json"));
+const packageLock = JSON.parse(read("package-lock.json"));
+const tauriConfig = JSON.parse(read("src-tauri/tauri.conf.json"));
+const appVersion = packageManifest.version;
 const requireFile = (rel) => {
   if (!exists(rel)) failures.push(`missing required file: ${rel}`);
 };
@@ -14,6 +18,13 @@ const requireContains = (rel, marker, label = marker) => {
   requireFile(rel);
   if (exists(rel) && !read(rel).includes(marker)) failures.push(`${rel} missing release-gate marker: ${label}`);
 };
+
+if (typeof appVersion !== "string" || !/^\d+\.\d+\.\d+$/.test(appVersion)) failures.push("package.json has an invalid application version");
+if (packageLock.version !== appVersion || packageLock.packages?.[""]?.version !== appVersion) failures.push("package-lock.json version is not aligned");
+if (tauriConfig.version !== appVersion) failures.push("Tauri version is not aligned");
+requireContains("src/version.ts", `APP_VERSION = "${appVersion}"`, "frontend application version");
+requireContains("src-tauri/Cargo.toml", `version = "${appVersion}"`, "Cargo package version");
+requireContains("src-tauri/Cargo.lock", `name = "ai-rv-harness"\nversion = "${appVersion}"`, "Cargo lock package version");
 
 const migrationsDir = path.join(root, "src-tauri/migrations");
 const migrationNames = fs.readdirSync(migrationsDir)
@@ -60,7 +71,7 @@ requireContains("docs/architecture/FINAL_RUNTIME_SMOKE_v0.7.14_PL.md", "Post-Rev
 requireFile("docs/reports/STEP6_V0714_FINAL_RELEASE_GATE_PL.md");
 
 if (failures.length) {
-  console.error("v0.7.14 release gate failed:\n" + failures.map((item) => `- ${item}`).join("\n"));
+  console.error(`v${appVersion} release gate failed:\n` + failures.map((item) => `- ${item}`).join("\n"));
   process.exit(1);
 }
-console.log("v0.7.14 release-gate structure verification passed: schema 53, Steps 1-5 safety markers and Step 6 runtime evidence are present.");
+console.log(`v${appVersion} release-gate structure verification passed: aligned manifests, schema 53, Steps 1-5 safety markers and Step 6 runtime evidence are present.`);

@@ -125,6 +125,10 @@ const reflectionContract = {
   pl: "Klucze to aktywne ID lub new-1…new-8, bez duplikatów. Każdy kandydat cytuje aktualne eventId bez duplikatów. Oddziel obserwację od wyjaśnienia, uwzględnij kontrprzykłady. Nie oceniaj trafności RV.",
   en: "Use active hypothesis IDs or new-1…new-8, without duplicates. Every candidate cites current event IDs without duplicates. Separate observation from explanation and consider counterexamples. Do not score RV accuracy.",
 };
+const evidenceMergeContract = {
+  pl: "W jednej hipotezie użyj każdego eventId tylko raz. Połącz obserwacje z tego samego zdarzenia w jednym reason do 400 znaków. Używaj eventId z listy źródeł.",
+  en: "Within a hypothesis, use each eventId only once. Combine observations from the same event into one reason of up to 400 characters. Use the eventId from the supplied sources.",
+};
 const reconsiderationContract = {
   pl: "Rozstrzygnij każdy klucz Reflection dokładnie raz. KEEP starej tezy zachowuje jej tożsamość; PROMOTE używa zaakceptowanej kandydatury. REVISE podaje tylko jawnie zmieniane pola. Brak osobnego reason jest dopuszczalny dla KEEP i PROMOTE przy poprawnych dowodach. INSUFFICIENT_EVIDENCE wyklucza PROMOTE i maintenance. Maintenance wskazuje fragmentId z zamrożonej mapy i aktualne sessionId, maksymalnie jeden wpis na dokument.",
   en: "Decide every Reflection key exactly once. KEEP of an existing hypothesis preserves its identity; PROMOTE uses the accepted candidate. REVISE names only fields being changed. A separate reason is optional for KEEP and PROMOTE when evidence is valid. INSUFFICIENT_EVIDENCE forbids PROMOTE and maintenance. Maintenance references a fragmentId from the frozen map and current session IDs, at most one entry per document.",
@@ -190,6 +194,7 @@ export function buildDreamingV2Messages(
         : "",
       preparation.resources.executionProtocol && examining ? [
         (operation === "reflection" ? reflectionContract : preparation.resources.promptContractVersion === 3 ? reconsiderationContract : legacyReconsiderationContract)[language],
+        ...(preparation.resources.evidenceMergeVersion === 1 ? [evidenceMergeContract[language]] : []),
         `${pl ? "Limity znaków" : "Character limits"}: ${preparation.resources.promptContractVersion === 3 ? fieldLimits : legacyFieldLimits}`,
         `${pl ? "Limit wyniku w tokenach szacowanych" : "Estimated result token limit"}: ${operation === "reflection"
           ? DREAMING_V2_LIMITS.reflectionTokens : DREAMING_V2_LIMITS.reconsiderationTokens}`,
@@ -248,7 +253,10 @@ export function buildDreamingV2Messages(
         && (operation === "field_guide" || operation === "viewer_notes"))
         ? (pl ? "Napraw pola JSON, identyfikatory i brakujące literalne fragmenty według zatwierdzonego planu. Nie skracaj poprawnej treści, jeśli nie zgłoszono przekroczenia pojemności."
           : "Repair JSON fields, identifiers and missing exact excerpts against the approved plan. Do not shorten valid content unless capacity was exceeded.") : "",
-      (snapshot.preparation.resources.promptContractVersion === 3 ? (pl
+      snapshot.preparation.resources.evidenceMergeVersion === 1 && operation === "reflection"
+        ? (pl ? "Zwróć kompletną Reflection ze wszystkimi kandydatami i poprawionym polem."
+          : "Return the complete Reflection with every candidate and the corrected field.")
+        : (snapshot.preparation.resources.promptContractVersion === 3 ? (pl
         ? "Popraw tylko wskazane ścieżki. Nie przepisuj zaakceptowanych decyzji ani dowodów. W etapie dokumentu nie zwracaj pełnego dokumentu; popraw wyłącznie listę operacji."
         : "Repair only the reported paths. Do not rewrite accepted decisions or evidence. In a document stage, never return the full document; repair only the operations list.") : ""),
       data.previous?.diagnostic,

@@ -47,7 +47,8 @@ function reflectionCandidates(run: DreamingV2Run) {
     && item.outcome?.kind === "response_received" && item.outcome.validation?.kind === "accepted");
   if (attempt?.outcome?.kind !== "response_received") return new Map<string, { evidence?: Array<{ eventId: string }> }>();
   try {
-    const decoded = decodeDreamingV2AnalysisJson(attempt.outcome.receipt.text, "reflection", run.snapshot.sources);
+    const decoded = decodeDreamingV2AnalysisJson(attempt.outcome.receipt.text, "reflection", run.snapshot.sources,
+      run.snapshot.preparation.resources.evidenceMergeVersion);
     const candidates = Array.isArray(decoded.value.candidates) ? decoded.value.candidates : [];
     return new Map(candidates.flatMap(candidate => typeof candidate?.key === "string" ? [[candidate.key, candidate]] : []));
   } catch {

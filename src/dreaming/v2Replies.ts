@@ -161,11 +161,20 @@ function isNewContract(run: DreamingV2Run) {
   return run.snapshot.preparation.resources.promptContractVersion === DREAMING_V2_PROMPT_CONTRACT_VERSION;
 }
 
+function evidenceMergeVersion(run: DreamingV2Run) {
+  return run.snapshot.preparation.resources.evidenceMergeVersion;
+}
+
 function inspectEvidence(value: unknown, path: string, issues: Issues, run: DreamingV2Run): Citation[] {
   const sources = new Set(run.snapshot.sources.map(source => source.eventId));
   const seen = new Set<string>();
   const result: Citation[] = [];
-  issues.list(value, path, 1, sources.size).forEach((entry, index) => {
+  const entries = evidenceMergeVersion(run) === 1 && Array.isArray(value) && value.length
+    ? value : issues.list(value, path, 1, sources.size);
+  if (evidenceMergeVersion(run) === 1 && Array.isArray(value) && value.length > sources.size) {
+    issues.add(path, `expected at most ${sources.size} distinct events after grouping`);
+  }
+  entries.forEach((entry, index) => {
     const location = `${path}[${index}]`;
     const evidence = issues.object(entry, location, ["eventId", "stance", "reason"]);
     const eventId = Object.hasOwn(evidence, "eventId") ? issues.text(evidence.eventId, `${location}.eventId`, 200) : "";
@@ -425,7 +434,8 @@ async function inspectCompactReconsideration(value: Record<string, unknown>, run
       && attempt.outcome?.kind === "response_received" && attempt.outcome.validation?.kind === "rejected");
     if (first?.outcome?.kind === "response_received") {
       try {
-        const prior = decodeDreamingV2AnalysisJson(first.outcome.receipt.text, "reconsideration", run.snapshot.sources).value;
+        const prior = decodeDreamingV2AnalysisJson(first.outcome.receipt.text, "reconsideration", run.snapshot.sources,
+          evidenceMergeVersion(run)).value;
         const priorMaintenance = Array.isArray(prior.maintenance) ? prior.maintenance : [];
         for (const entry of priorMaintenance) {
           if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
@@ -451,7 +461,8 @@ async function mergeAcceptedCompactDecisionDraft(run: DreamingV2Run, current: Re
     && attempt.outcome?.kind === "response_received" && attempt.outcome.validation?.kind === "rejected");
   if (first?.outcome?.kind !== "response_received") return current;
   try {
-    const decoded = decodeDreamingV2AnalysisJson(first.outcome.receipt.text, "reconsideration", run.snapshot.sources);
+    const decoded = decodeDreamingV2AnalysisJson(first.outcome.receipt.text, "reconsideration", run.snapshot.sources,
+      evidenceMergeVersion(run));
     const priorIssues = new Issues();
     await inspectCompactReconsideration(decoded.value, run, reflection, priorIssues);
     if (priorIssues.omitted) return current;
@@ -548,7 +559,8 @@ async function preserveAcceptedCompactDecisionDraft(run: DreamingV2Run, current:
     && attempt.outcome?.kind === "response_received" && attempt.outcome.validation?.kind === "rejected");
   if (first?.outcome?.kind !== "response_received") return;
   try {
-    const decoded = decodeDreamingV2AnalysisJson(first.outcome.receipt.text, "reconsideration", run.snapshot.sources);
+    const decoded = decodeDreamingV2AnalysisJson(first.outcome.receipt.text, "reconsideration", run.snapshot.sources,
+      evidenceMergeVersion(run));
     const priorIssues = new Issues();
     await inspectCompactReconsideration(decoded.value, run, reflection, priorIssues);
     if (priorIssues.omitted) return;
@@ -646,11 +658,19 @@ export async function validateDreamingV2Reply(
 ) {
   let decoded;
   try {
-    decoded = decodeDreamingV2AnalysisJson(raw, phase, run.snapshot.sources);
+    decoded = decodeDreamingV2AnalysisJson(raw, phase, run.snapshot.sources, evidenceMergeVersion(run));
   } catch (error) {
     return { kind: "rejected", reason: "invalid_json", diagnostic: error instanceof SyntaxError ? error.message : "Invalid JSON envelope." } as const;
   }
   const issues = new Issues();
+  for (const mergeIssue of decoded.evidenceMergeIssues ?? []) {
+    const key = mergeIssue.hypothesisKey || "unknown";
+    if (mergeIssue.code === "conflicting_stance") {
+      issues.add(`${mergeIssue.path}.eventId`, `hypothesis ${String(key ?? "unknown")}, eventId ${mergeIssue.eventId}: conflicting stances ${mergeIssue.stances?.join("|")}; return one resolving entry`);
+    } else {
+      issues.add(`${mergeIssue.path}.reason`, `hypothesis ${String(key ?? "unknown")}, eventId ${mergeIssue.eventId}: combined reason has ${mergeIssue.length} Unicode characters; return one shorter reason preserving the meaning`);
+    }
+  }
   const expectedVersion = isNewContract(run) ? 3 : 2;
   let resolvedReflection: DreamingV2Reflection | undefined;
   let resolvedPlan: DreamingV2ResolvedPlan | undefined;

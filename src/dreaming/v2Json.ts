@@ -1,7 +1,24 @@
 import { assertDreamingText } from "./run";
 
 export const DREAMING_V2_NORMALIZER_VERSION = 1;
-export type DreamingV2JsonOperation = "bom" | "outer_whitespace" | "fence" | "trailing_commas" | "document_alias" | "source_alias";
+export type DreamingV2JsonOperation = "bom" | "outer_whitespace" | "fence" | "trailing_commas" | "document_alias" | "source_alias" | "evidence_merge";
+
+export interface DreamingV2EvidenceMergeDetail {
+  path: string;
+  hypothesisKey: string;
+  eventId: string;
+  before: number;
+  after: 1;
+}
+
+export interface DreamingV2EvidenceMergeIssue {
+  hypothesisKey: string;
+  path: string;
+  eventId: string;
+  code: "conflicting_stance" | "combined_reason_too_long";
+  stances?: string[];
+  length?: number;
+}
 
 const whitespace = /[\x20\t\r\n]*/y;
 const stringToken = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;
@@ -104,11 +121,16 @@ export function decodeDreamingV2AnalysisJson(
   raw: string,
   stage: "reflection" | "reconsideration",
   sources: readonly { eventId: string; sessionId: string }[],
+  evidenceMergeVersion?: 1,
 ) {
   const decoded = decodeDreamingV2Json(raw);
+  const result = decoded as typeof decoded & {
+    evidenceMergeDetails?: DreamingV2EvidenceMergeDetail[];
+    evidenceMergeIssues?: DreamingV2EvidenceMergeIssue[];
+  };
   const knownEvents = new Set(sources.map(source => source.eventId));
   const entries = stage === "reflection" ? decoded.value.candidates : decoded.value.decisions;
-  if (!Array.isArray(entries)) return decoded;
+  if (!Array.isArray(entries)) return result;
 
   let changed = false;
   for (const entry of entries) {
@@ -126,5 +148,62 @@ export function decodeDreamingV2AnalysisJson(
     }
   }
   if (changed) decoded.operations.push("source_alias");
-  return decoded;
+  if (evidenceMergeVersion !== 1 || decoded.value.version !== 3) return result;
+
+  const details: DreamingV2EvidenceMergeDetail[] = [];
+  const mergeIssues: DreamingV2EvidenceMergeIssue[] = [];
+  const allowedStances = new Set(["support", "contradict", "ambiguous"]);
+  const validReason = (value: unknown): value is string => typeof value === "string" && Boolean(value.trim())
+    && !/[\uD800-\uDFFF]/u.test(value) && Array.from(value).length <= 400;
+  entries.forEach((entry, entryIndex) => {
+    const candidate = stage === "reflection" ? entry : entry?.revise;
+    const evidence = candidate?.evidence;
+    if (!Array.isArray(evidence)) return;
+    const path = stage === "reflection" ? `$.candidates[${entryIndex}].evidence` : `$.decisions[${entryIndex}].revise.evidence`;
+    const hypothesisKey = typeof entry?.key === "string" ? entry.key : "";
+    const groups = new Map<string, { stance: string; reasons: Set<string>; original: string; count: number }>();
+    let safe = true;
+    for (const citation of evidence) {
+      if (!citation || typeof citation !== "object" || Array.isArray(citation)
+        || Object.keys(citation).length !== 3 || !Object.hasOwn(citation, "eventId")
+        || !Object.hasOwn(citation, "stance") || !Object.hasOwn(citation, "reason")
+        || typeof citation.eventId !== "string" || !knownEvents.has(citation.eventId)
+        || typeof citation.stance !== "string" || !allowedStances.has(citation.stance)
+        || !validReason(citation.reason)) {
+        safe = false;
+        continue;
+      }
+      const current = groups.get(citation.eventId);
+      if (current && current.stance !== citation.stance) {
+        mergeIssues.push({ hypothesisKey, path, eventId: citation.eventId, code: "conflicting_stance", stances: [current.stance, citation.stance] });
+        safe = false;
+        continue;
+      }
+      const group = current ?? { stance: citation.stance, reasons: new Set<string>(), original: citation.reason, count: 0 };
+      group.reasons.add(citation.reason.trim());
+      group.count++;
+      groups.set(citation.eventId, group);
+    }
+    if (!safe || groups.size === evidence.length) return;
+    const merged = [] as Array<{ eventId: string; stance: "support" | "contradict" | "ambiguous"; reason: string }>;
+    for (const [eventId, group] of groups) {
+      const reason = group.count === 1 ? group.original : [...group.reasons].join(" ");
+      const length = Array.from(reason).length;
+      if (length > 400) {
+        mergeIssues.push({ hypothesisKey, path, eventId, code: "combined_reason_too_long", length });
+        safe = false;
+        continue;
+      }
+      merged.push({ eventId, stance: group.stance as "support" | "contradict" | "ambiguous", reason });
+    }
+    if (!safe) return;
+    candidate.evidence = merged;
+    for (const [eventId, group] of groups) if (group.count > 1) {
+      details.push({ path, hypothesisKey, eventId, before: group.count, after: 1 });
+    }
+  });
+  if (details.length) decoded.operations.push("evidence_merge");
+  if (details.length) result.evidenceMergeDetails = details;
+  if (mergeIssues.length) result.evidenceMergeIssues = mergeIssues;
+  return result;
 }

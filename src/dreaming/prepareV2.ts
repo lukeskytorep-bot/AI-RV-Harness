@@ -54,7 +54,7 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
         fragmentMaps: {
           field_guide: fieldGuideFragments.map(({ text: _text, ...fragment }) => fragment),
           viewer_notes: viewerNotesFragments.map(({ text: _text, ...fragment }) => fragment),
-        }, normalizerVersion: 1, exportFormatVersion: DREAMING_V2_EXPORT_FORMAT_VERSION,
+        }, normalizerVersion: 1, evidenceMergeVersion: 1, exportFormatVersion: DREAMING_V2_EXPORT_FORMAT_VERSION,
         ...(config.provider === "custom_openai" ? { customCapacityPolicyVersion: 1 as const } : {}),
         reviewProtocol: 1, lexiconIndexVersion: DREAMING_LEXICON_INDEX_VERSION,
         timeoutMs: input.timeoutMs, sourceHistory, fullSessionRead: false, maxReviewTurns: DREAMING_MAX_REVIEW_TURNS,
