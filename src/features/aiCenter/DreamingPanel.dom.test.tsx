@@ -174,6 +174,55 @@ it("switches the preparation variant without generating and keeps V2 status dist
   }
 });
 
+it("keeps V2 form choices across Viewers while switching history and resetting choices across profiles", async () => {
+  const host = document.createElement("div");
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = environment.IS_REACT_ACT_ENVIRONMENT;
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(host);
+  const scope = { profileId: "p", viewerId: "viewer", language: "en", modelRoute: "provider/model" };
+  const history = vi.fn(async () => ({ catalog: { active: [], terminal: [] }, rows: [] }));
+  const list = vi.fn(async () => []);
+  const claim = vi.fn();
+  const repository = { dreaming: { list: async () => [] }, dreamingV2: { history, list, claim } } as unknown as AppRepository;
+  try {
+    const renderProfile = async (id: string) => {
+      await act(async () => root.render(<DreamingPanel repository={repository}
+        profile={{ id, name: "Profile", createdAt: "t", updatedAt: "t" }}
+        viewers={["viewer", "other"].map(viewerId => ({
+          id: viewerId, profileId: id, modelDisplayName: viewerId, modelRoute: scope.modelRoute,
+        } as AiIdentity))}
+        sessionLanguage="en" interfaceLanguage="en" timeoutMs={120_000} />));
+    };
+    const field = (name: string) => [...host.querySelectorAll("label")]
+      .find(label => label.textContent?.startsWith(name))!.querySelector("select")!;
+    const choose = async (name: string, value: string) => {
+      await act(async () => {
+        const select = field(name);
+        select.value = value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    };
+    const choices = () => ["Variant", "Session language", "Sessions", "Field lexicon"].map(name => field(name).value);
+    await renderProfile("p");
+    await choose("Variant", "2");
+    await choose("Session language", "pl");
+    await choose("Sessions", "20");
+    await choose("Field lexicon", "concepts");
+    await choose("Viewer", "other");
+    expect(choices()).toEqual(["2", "pl", "20", "concepts"]);
+    const next = { ...scope, viewerId: "other", language: "pl" };
+    expect(history).toHaveBeenLastCalledWith(next);
+    expect(list).toHaveBeenLastCalledWith(next);
+    await renderProfile("another-profile");
+    expect(choices()).toEqual(["1", "en", "10", "full"]);
+    expect(claim).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    environment.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
 it("opens a saved V2 run without changing the new-run variant, approves without dispatch, and stops only an active run", async () => {
   const host = document.createElement("div");
   const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };

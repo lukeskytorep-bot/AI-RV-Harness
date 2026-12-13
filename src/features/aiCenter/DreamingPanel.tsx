@@ -44,21 +44,28 @@ export function DreamingPanel(props: Props) {
   return <DreamingSelection key={JSON.stringify([props.profile.id, props.initialViewerId, props.sessionLanguage])} {...props} />;
 }
 
-function DreamingSelection(props: Props) {
-  const [id, select] = useState(props.initialViewerId ?? props.viewers[0]?.id);
-  const viewer = props.viewers.find(item => item.id === id) ?? (!id ? props.viewers[0] : undefined);
-  useEffect(() => { if (!id && viewer) select(viewer.id); }, [id, viewer]);
-  const identity = [viewer?.id, viewer?.modelRoute, viewer?.modelId, viewer?.providerConfigId, viewer?.credentialFingerprint, viewer?.routeStatus];
-  return <DreamingPanelSession key={JSON.stringify(identity)} {...props} selectedViewer={viewer} setViewerId={select} />;
-}
-
-function DreamingPanelSession({ repository, profile, viewers, selectedViewer, setViewerId, sessionLanguage, interfaceLanguage, timeoutMs }:
-  Props & { selectedViewer?: AiIdentity; setViewerId: (id: string) => void }) {
-  const pl = interfaceLanguage === "pl";
+function useDreamingSettings(sessionLanguage: Props["sessionLanguage"]) {
   const [language, setLanguage] = useState(sessionLanguage);
   const [count, setCount] = useState<DreamingSourceCount>(10);
   const [mode, setMode] = useState<"full" | "concepts">("full");
   const [variant, setVariant] = useState<1 | 2>(1);
+  return { language, setLanguage, count, setCount, mode, setMode, variant, setVariant };
+}
+
+function DreamingSelection(props: Props) {
+  // Keep form choices across Viewer changes. Run data stays in the keyed session.
+  const settings = useDreamingSettings(props.sessionLanguage);
+  const [id, select] = useState(props.initialViewerId ?? props.viewers[0]?.id);
+  const viewer = props.viewers.find(item => item.id === id) ?? (!id ? props.viewers[0] : undefined);
+  useEffect(() => { if (!id && viewer) select(viewer.id); }, [id, viewer]);
+  const identity = [viewer?.id, viewer?.modelRoute, viewer?.modelId, viewer?.providerConfigId, viewer?.credentialFingerprint, viewer?.routeStatus];
+  return <DreamingPanelSession key={JSON.stringify(identity)} {...props} settings={settings} selectedViewer={viewer} setViewerId={select} />;
+}
+
+function DreamingPanelSession({ repository, profile, viewers, selectedViewer, setViewerId, settings, interfaceLanguage, timeoutMs }:
+  Props & { settings: ReturnType<typeof useDreamingSettings>; selectedViewer?: AiIdentity; setViewerId: (id: string) => void }) {
+  const pl = interfaceLanguage === "pl";
+  const { language, setLanguage, count, setCount, mode, setMode, variant, setVariant } = settings;
   const [previewState, setPreview] = useState<Preview>();
   const preview = previewState?.data;
   const [v2Detail, setV2Detail] = useState<V2Details>();
