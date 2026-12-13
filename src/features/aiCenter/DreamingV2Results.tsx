@@ -163,6 +163,7 @@ export function DreamingV2Results({
     <details className="dreaming-disclosure">
       <summary>{pl ? "Zapisane próby i zużycie" : "Saved attempts and usage"} ({run.attempts.length}/16)</summary>
       <ol className="dreaming-evidence-list">{run.attempts.map(({ operation, turn, slot, outcome, contractSha256 }) => {
+        const d = outcome?.diagnostic;
         const response = outcome?.kind === "response_received" ? outcome : undefined;
         const usage = outcome?.kind === "failed" ? outcome.evidence?.usage : response?.receipt.evidence?.usage;
         const inputTokens = usage?.inputTokens ?? response?.receipt.inputTokens;
@@ -179,6 +180,7 @@ export function DreamingV2Results({
           ? mergedEvidenceCount(run, operation, response?.receipt.text) : 0;
         return <li key={`${operation}:${turn}:${slot}`}>
           <details className="dreaming-disclosure"><summary>{operationLabel(operation)} · {pl ? "próba" : "attempt"} {slot + 1} · {
+            d?.source === "stream_repetition_detected" ? (pl ? "Przerwano pętlę powtórzeń" : "Repetition loop interrupted") :
             normalization?.operations.length ? (pl ? "Znormalizowano i przyjęto" : "Normalized and accepted")
               : validation?.kind === "rejected" || outcome?.kind === "failed" ? (pl ? "Nieudana" : "Failed")
               : validation?.kind === "accepted" ? (pl ? "Przyjęto" : "Accepted")
@@ -197,7 +199,14 @@ export function DreamingV2Results({
             </p>}
             {normalization && <code>{normalization.rawSha256} → {normalization.canonicalSha256}</code>}
             <code>{contractSha256}</code>
-            {failure && <p>{failure}</p>}
+            {d && <p>{pl ? "Tura" : "Turn"} {turn + 1} · {d.source === "user_stop" ? (pl ? "STOP użytkownika" : "User stop")
+              : d.source === "panel_unmounted" ? (pl ? "Zamknięto panel" : "Panel closed")
+              : d.source === "provider_timeout" ? (pl ? "Upłynął czas oczekiwania" : "Provider timeout") : d.source}
+              {" · "}{d.providerOutcome} · {d.elapsedMs ?? unknown} ms · {
+              pl ? "Odnowienie" : "Renewal"} {d.renewal} · {pl ? "Ponowienie" : "Retry"} {d.retry}
+              {d.rule && ` · ${d.rule} · ${d.characters} ${pl ? "znaków" : "characters"}`}
+              {d.requestId && ` · ID ${d.requestId}`}</p>}
+            {d?.source !== "stream_repetition_detected" && failure && <p>{failure}</p>}
             <dl className="dreaming-technical">
               <dt>{pl ? "Tokeny wejścia" : "Input tokens"}</dt><dd>{inputTokens ?? unknown}</dd>
               <dt>{pl ? "Tokeny wyjścia" : "Output tokens"}</dt><dd>{outputTokens ?? unknown}</dd>

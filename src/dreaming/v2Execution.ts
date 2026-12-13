@@ -86,6 +86,7 @@ export async function executeDreamingV2Analysis(input: DreamingV2ExecutionInput)
     return { state: "settled", ...final } as const;
   }
   if (initial.preflightRefusal) return { state: "failed", reason: initial.preflightRefusal } as const;
+  let primaryFailure = false;
   const lease = await store.claim(scope, runId, crypto.randomUUID());
   try {
     for (;;) {
@@ -132,13 +133,17 @@ export async function executeDreamingV2Analysis(input: DreamingV2ExecutionInput)
       }
     }
   } catch (error) {
-    if (!(error instanceof DreamingV2PreflightRefusal)) throw error;
+    if (!(error instanceof DreamingV2PreflightRefusal)) { primaryFailure = true; throw error; }
     await store.updateLease(scope, runId, lease, "stop", error.code);
     return { state: "failed", reason: error.code } as const;
   } finally {
-    const current = await store.get(scope, runId);
-    if (current?.owner === lease.owner && current.ownerEpoch === lease.epoch && current.expiresAt > Date.now()) {
-      await store.updateLease(scope, runId, lease, "stop");
+    try {
+      const current = await store.get(scope, runId);
+      if (current?.owner === lease.owner && current.ownerEpoch === lease.epoch && current.expiresAt > Date.now()) {
+        await store.updateLease(scope, runId, lease, "stop");
+      }
+    } catch (cleanupError) {
+      if (!primaryFailure) throw cleanupError;
     }
   }
 }
@@ -174,6 +179,7 @@ export async function executeDreamingV2(input: DreamingV2ExecutionInput) {
   const existing = settled(initial);
   if (existing) return existing;
   signal?.throwIfAborted();
+  let primaryFailure = false;
   const lease = await store.claim(scope, runId, crypto.randomUUID());
   try {
     for (;;) {
@@ -225,13 +231,17 @@ export async function executeDreamingV2(input: DreamingV2ExecutionInput) {
       }
     }
   } catch (error) {
-    if (!(error instanceof DreamingV2PreflightRefusal)) throw error;
+    if (!(error instanceof DreamingV2PreflightRefusal)) { primaryFailure = true; throw error; }
     await store.updateLease(scope, runId, lease, "stop", error.code);
     return refused(await load(), error.code);
   } finally {
-    const current = await store.get(scope, runId);
-    if (current?.owner === lease.owner && current.ownerEpoch === lease.epoch && current.expiresAt > Date.now()) {
-      await store.updateLease(scope, runId, lease, "stop");
+    try {
+      const current = await store.get(scope, runId);
+      if (current?.owner === lease.owner && current.ownerEpoch === lease.epoch && current.expiresAt > Date.now()) {
+        await store.updateLease(scope, runId, lease, "stop");
+      }
+    } catch (cleanupError) {
+      if (!primaryFailure) throw cleanupError;
     }
   }
 }

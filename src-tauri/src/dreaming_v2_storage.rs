@@ -122,10 +122,46 @@ fn invalid_normalization(normalization: &Value, receipt: &Value) -> bool {
         || !is_hash(&normalization["canonicalSha256"])
 }
 
+fn valid_dispatch_diagnostic(attempt: &Value, d: &Value) -> bool {
+    let outcome = &attempt["outcome"];
+    let retry = match (outcome["kind"].as_str(), attempt["slot"].as_u64()) {
+        (Some("response_received"), _) => "validation",
+        (_, Some(1)) => "blocked",
+        (Some("failed"), _) => "eligible",
+        _ => "approval",
+    };
+    let count = |v: &Value| v.as_u64().is_some_and(|n| n <= 9_007_199_254_740_991);
+    let id = &d["requestId"];
+    d.as_object().is_some_and(|m| m.len() == 9 && ["requestId", "elapsedMs", "characters", "rule"].iter().all(|k| m.contains_key(*k)))
+        && d["version"] == 1 && d["retry"] == retry
+        && matches!(d["renewal"].as_str(), Some("ok" | "none" | "failed"))
+        && match outcome["kind"].as_str() {
+            Some("response_received") => d["providerOutcome"] == "response_finished",
+            Some("failed") if d["source"] != "stream_repetition_detected" =>
+                matches!(d["providerOutcome"].as_str(), Some("not_dispatched" | "response_finished")),
+            _ => d["providerOutcome"] == "dispatch_unknown",
+        }
+        && (d["elapsedMs"].is_null() || count(&d["elapsedMs"]))
+        && (id.is_null() || id.as_str().is_some_and(|s| s.len() == 36 && s.bytes().enumerate().all(|(i,b)|
+            if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })))
+        && match d["source"].as_str() {
+            Some("stream_repetition_detected") => outcome["kind"] == "failed" && outcome["reason"] == "provider_failure"
+                && outcome["evidence"].is_null() && count(&d["characters"])
+                && d["rule"].as_str().is_some_and(|s| (1..=64).contains(&s.len())
+                    && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')),
+            Some("user_stop" | "panel_unmounted" | "provider_timeout" | "unknown" | "provider_failure" | "response_received") =>
+                d["rule"].is_null() && d["characters"].is_null(),
+            _ => false,
+        }
+}
+
 pub(crate) fn validate_progress(values: &[Value]) -> Result<(), String> {
     let progress = parse(bind_text(values, 0)?)?;
     for attempt in list(&progress, "attempts")? {
         let outcome = &attempt["outcome"];
+        if outcome.get("diagnostic").is_some_and(|d| !valid_dispatch_diagnostic(attempt, d)) {
+            return Err("Invalid Dreaming V2 dispatch diagnostic".to_string());
+        }
         if !is_hash(&attempt["contractSha256"]) {
             return Err("Invalid Dreaming V2 request hash".to_string());
         }
@@ -784,6 +820,16 @@ mod tests {
         assert_eq!(canonical(&parse(raw).unwrap()).unwrap(), expected);
         assert!(parse(r#""\ud800""#).is_err());
         assert_ne!(canonical(&parse(r#"{"10":1,"10":2}"#).unwrap()).unwrap(), r#"{"10":1,"10":2}"#);
+    }
+
+    #[test]
+    fn loop_diagnostic_excludes_raw_stream() {
+        let attempt = json!({"slot": 0, "outcome": {"kind":"failed", "reason":"provider_failure"}});
+        let mut d = json!({"version":1,"source":"stream_repetition_detected","elapsedMs":0,"requestId":null,
+            "providerOutcome":"dispatch_unknown","renewal":"ok","retry":"eligible","rule":"repeated-tail-block","characters":240});
+        assert!(super::valid_dispatch_diagnostic(&attempt, &d));
+        d["raw"] = json!("synthetic");
+        assert!(!super::valid_dispatch_diagnostic(&attempt, &d));
     }
 
     #[test]

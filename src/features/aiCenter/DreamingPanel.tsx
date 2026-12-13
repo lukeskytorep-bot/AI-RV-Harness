@@ -1,3 +1,4 @@
+import { DreamingCancellation } from "../../dreaming/v2Diagnostic";
 import { prepareDreamingV2, startPreparedDreamingV2 } from "../../dreaming/prepareV2";
 import { dreamingV2Input, dreamingV2State, inspectDreamingV2Run } from "../../dreaming/v2History";
 import { executeDreamingV2 } from "../../dreaming/v2Execution";
@@ -40,15 +41,20 @@ type Preview = { variant: 1; data: Awaited<ReturnType<typeof prepareDreaming>> }
 
 
 export function DreamingPanel(props: Props) {
-  const identity = JSON.stringify([props.profile.id, props.initialViewerId, props.sessionLanguage,
-    props.viewers.map(viewer => JSON.stringify([viewer.id, viewer.modelRoute, viewer.routeStatus])).sort()]);
-  return <DreamingPanelSession key={identity} {...props} />;
+  return <DreamingSelection key={JSON.stringify([props.profile.id, props.initialViewerId, props.sessionLanguage])} {...props} />;
 }
 
-function DreamingPanelSession({ repository, profile, viewers, initialViewerId, sessionLanguage, interfaceLanguage, timeoutMs }: Props) {
+function DreamingSelection(props: Props) {
+  const [id, select] = useState(props.initialViewerId ?? props.viewers[0]?.id);
+  const viewer = props.viewers.find(item => item.id === id) ?? (!id ? props.viewers[0] : undefined);
+  useEffect(() => { if (!id && viewer) select(viewer.id); }, [id, viewer]);
+  const identity = [viewer?.id, viewer?.modelRoute, viewer?.modelId, viewer?.providerConfigId, viewer?.credentialFingerprint, viewer?.routeStatus];
+  return <DreamingPanelSession key={JSON.stringify(identity)} {...props} selectedViewer={viewer} setViewerId={select} />;
+}
+
+function DreamingPanelSession({ repository, profile, viewers, selectedViewer, setViewerId, sessionLanguage, interfaceLanguage, timeoutMs }:
+  Props & { selectedViewer?: AiIdentity; setViewerId: (id: string) => void }) {
   const pl = interfaceLanguage === "pl";
-  const [viewerId, setViewerId] = useState(initialViewerId ?? "");
-  const selectedViewer = viewers.find(viewer => viewer.id === viewerId) ?? (!initialViewerId && !viewerId ? viewers[0] : undefined);
   const [language, setLanguage] = useState(sessionLanguage);
   const [count, setCount] = useState<DreamingSourceCount>(10);
   const [mode, setMode] = useState<"full" | "concepts">("full");
@@ -79,7 +85,7 @@ function DreamingPanelSession({ repository, profile, viewers, initialViewerId, s
     mounted.current = true;
     return () => {
       mounted.current = false;
-      reviewAbort.current?.abort();
+      reviewAbort.current?.abort(new DreamingCancellation("panel_unmounted"));
     };
   }, []);
   const selectedViewerId = selectedViewer?.id;
@@ -500,7 +506,7 @@ function DreamingPanelSession({ repository, profile, viewers, initialViewerId, s
           </div>
           <div className="dreaming-actions">
             <button className="secondary-button" disabled={!selectedViewer || busy || running || (variant === 2 && v2Error)} onClick={() => void prepare(false)}><ScanLine size={16} aria-hidden="true" />{pl ? "Próba na sucho" : "Dry run"}</button>
-            {running ? <button className="stop-button" onClick={() => reviewAbort.current?.abort()}><Square size={15} aria-hidden="true" />STOP</button>
+            {running ? <button className="stop-button" onClick={() => reviewAbort.current?.abort(new DreamingCancellation("user_stop"))}><Square size={15} aria-hidden="true" />STOP</button>
               : <button className="primary-button" disabled={!preview || preview.blockers.length > 0 || busy || (variant === 2 && v2Error)} onClick={() => void prepare(true)}><Play size={16} aria-hidden="true" />Start</button>}
           </div>
           {!preview && !running && <p className="dreaming-hint">{pl ? "Najpierw wykonaj próbę na sucho. Start uaktywni się po sprawdzeniu warunków." : "Run a dry check first. Start becomes available after validation."}</p>}

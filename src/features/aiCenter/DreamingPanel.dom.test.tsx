@@ -230,9 +230,28 @@ it("opens a saved V2 run without changing the new-run variant, approves without 
     await click("Resume");
     expect(button("STOP")).toBeDefined();
     expect(execute).toHaveBeenCalledTimes(1);
+    const signal = execute.mock.calls[0][0].signal!;
+    await act(async () => root.render(<DreamingPanel repository={repository}
+      profile={{ id: "p", name: "Profile", createdAt: "t", updatedAt: "t" }}
+      viewers={[{ id: "other", modelRoute: "other" } as AiIdentity,
+        { id: "viewer", modelDisplayName: "Viewer", modelRoute: scope.modelRoute } as AiIdentity]}
+      sessionLanguage="en" interfaceLanguage="en" timeoutMs={120_000} />));
+    expect(signal.aborted).toBe(false);
     await click("STOP");
+    expect(signal.reason.source).toBe("user_stop");
     expect(button("STOP")).toBeUndefined();
     expect(button("Resume")).toBeDefined();
+    await click("Resume");
+    const closing = execute.mock.calls[1][0].signal!;
+    await act(async () => root.render(<DreamingPanel repository={repository}
+      profile={{ id: "p2", name: "Other", createdAt: "t", updatedAt: "t" }}
+      viewers={[]} sessionLanguage="en" interfaceLanguage="en" timeoutMs={120_000} />));
+    expect(closing.reason.source).toBe("panel_unmounted");
+    await act(async () => root.render(<DreamingPanel repository={repository}
+      profile={{ id: "p", name: "Profile", createdAt: "t", updatedAt: "t" }}
+      viewers={[{ id: "viewer", modelDisplayName: "Viewer", modelRoute: scope.modelRoute } as AiIdentity]}
+      sessionLanguage="en" interfaceLanguage="en" timeoutMs={120_000} />));
+    await click("Open");
     run = { ...run, revision: 4 };
     cancel.mockImplementationOnce(async (_scope, _id, revision) => {
       expect(revision).toBe(4);

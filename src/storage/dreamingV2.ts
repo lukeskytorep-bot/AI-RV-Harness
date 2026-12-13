@@ -164,6 +164,9 @@ export class DreamingV2Repository {
     assertDreamingAttemptTransition(previous.attempts, attempts);
     for (const [index, before] of previous.attempts.entries()) {
       const after = attempts[index];
+      if (before.outcome && canonicalDreamingJson(before.outcome.diagnostic ?? null) !== canonicalDreamingJson(after.outcome?.diagnostic ?? null)) {
+        throw new Error("Dreaming V2 diagnostic changed.");
+      }
       if (before.outcome === null && after.outcome?.kind === "response_received"
         && (after.outcome.validation || before.ownerEpoch !== lease.epoch)) {
         throw new Error("Dreaming V2 receipt is immutable or owned by another epoch.");
@@ -244,7 +247,7 @@ export class DreamingV2Repository {
       if (!owned || owned.revision !== expectedRevision + 1) throw new Error("Dreaming V2 run changed.");
       await this.saveAttempts(scope, id, lease, owned.revision, [
         ...owned.attempts.slice(0, -1),
-        { ...attempt, outcome: { kind: "resolved_unknown", decision: {
+        { ...attempt, outcome: { kind: "resolved_unknown", ...(attempt.outcome?.diagnostic ? { diagnostic: attempt.outcome.diagnostic } : {}), decision: {
           reason: explanation, at: new Date(this.clock()).toISOString(), epoch: lease.epoch,
           prior: attempt.outcome === null ? "reserved" : "dispatch_unknown",
         } } },

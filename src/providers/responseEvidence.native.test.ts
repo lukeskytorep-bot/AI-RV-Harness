@@ -57,3 +57,37 @@ for (const kind of ["ownership_lost", "database_error", "view_closed"] as const)
  expect(failure?.providerAttemptOutcomes?.[0]?.outcome).toBe("response_finished");
  expect(bridge.invoke.mock.calls.some(([command]) => command === "cancel_provider_request")).toBe(true);
 });
+
+it("Dreaming V2 cancels only the looping request on a shared provider configuration", async () => {
+  const { runWithStreamingRepetitionGuard } = await import("../sessions/streamingRepetitionGuard");
+  const calls: string[] = [];
+  const cancelled: string[] = [];
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "cancel_provider_request") {
+      cancelled.push(args.requestId);
+      return true;
+    }
+    expect(args.request.workflowOwnership).toBeUndefined();
+    calls.push(args.request.requestId);
+    if (calls.length === 1) {
+      await ready;
+      args.onStream.onmessage({event:"contentDelta",data:{content:"badanie ".repeat(100)}});
+      throw {code:"cancelled",phase:"reading_body",message:"synthetic"};
+    }
+    release();
+    return {content:"Second",usage:{},response_evidence:evidence};
+  });
+  const start = () => runWithStreamingRepetitionGuard({
+    parentSignal: new AbortController().signal,
+    execute: (signal, internalOnStreamEvent) => executeProviderChat({
+      ...request, operationId:"dreaming.v2.review", signal, internalOnStreamEvent,
+    }),
+  });
+  const results = await Promise.allSettled([start(), start()]);
+  expect(results[0]).toMatchObject({status:"rejected",reason:{name:"StreamingRepetitionRunawayError"}});
+  expect(results[1]).toMatchObject({status:"fulfilled",value:{content:"Second"}});
+  expect(new Set(calls).size).toBe(2);
+  expect(cancelled).toEqual([calls[0]]);
+});

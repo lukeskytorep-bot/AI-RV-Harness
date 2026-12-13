@@ -1,3 +1,5 @@
+import { ProviderCallError } from "../providers/providerError";
+import { DreamingCancellation } from "../dreaming/v2Diagnostic";
 import { projectDreamingEvidence } from "../dreaming/v2EvidenceHistory";
 import { buildDreamingV2Messages } from "../dreaming/v2Messages";
 import { buildDreamingFragmentMap } from "../dreaming/v2Fragments";
@@ -1190,7 +1192,7 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
     expect((await repository.history({ ...v2Scope, language: "en" })).rows).toEqual([]);
   }, persistedExecutionTimeoutMs);
 
-  it.each(["analysis", "consolidation", "no changes", "conflict", "blocked dependency", "rollback", "repair promotion", "unknown through all phases"] as const)("reopens normalized V2 checkpoints through %s", async mode => {
+  it.each(["fix6 lost","fix6 restart","fix6 15","fix6 30","fix6 60","fix6 120","fix6 reasoning","fix6 timeout","fix6 499","fix6 write","fix6 race","fix6 second","fix6 renewal","fix6 stop","fix6 loop","loop through all phases","analysis", "consolidation", "no changes", "conflict", "blocked dependency", "rollback", "repair promotion", "unknown through all phases"] as const)("reopens normalized V2 checkpoints through %s", async mode => {
     const fixture = backend === "SQLite" ? sqliteV2({ skipDiskSync: true }) : browserV2();
     const { open } = fixture;
     const analysisOnly = mode === "analysis";
@@ -1258,6 +1260,113 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
     }));
     const runId = "v2-execution";
     await store.create(v2Scope, runId, frozen);
+    if (mode.startsWith("fix6")) {
+      vi.useFakeTimers({toFake:["setInterval","clearInterval","performance",...(mode === "fix6 lost" ? ["Date" as const] : [])]});
+      const store = open();
+      const controller = new AbortController();
+      const cancelled = vi.fn();
+      const update = store.updateLease.bind(store);
+      const save = store.saveAttempts.bind(store);
+      const duration = mode === "fix6 reasoning" ? 120 : mode === "fix6 499" ? 0 : Number(mode.split(" ")[1]);
+      let renewals = 0;
+      let pending: Promise<unknown> = Promise.resolve();
+      vi.spyOn(store, "saveAttempts").mockImplementation(async (...args) => {
+        if (mode === "fix6 restart" && args[4].at(-1)?.outcome) {
+          await save(...args);
+          controller.abort(new DreamingCancellation("panel_unmounted"));
+          return;
+        }
+        if (mode === "fix6 write" && args[4].at(-1)?.outcome) throw new Error("synthetic write");
+        return save(...args);
+      });
+      vi.spyOn(store, "updateLease").mockImplementation(async (...args) => {
+        if (args[3] === "stop" && mode === "fix6 write") throw new Error("secondary");
+        if (args[3] !== "renew") return update(...args);
+        renewals++;
+        if (mode === "fix6 lost") {
+          vi.setSystemTime(Date.now()+31000);
+          throw new Error("expired");
+        }
+        if (mode === "fix6 renewal" || (mode === "fix6 second" && renewals === 2)) throw new Error("synthetic");
+        const task = update(...args);
+        pending = task;
+        return task;
+      });
+      const transport = vi.fn<ProviderChatAttempt>(async ({signal, onStreamEvent}) => {
+        signal!.addEventListener("abort", () => cancelled());
+        onStreamEvent!({event:"started",data:{}});
+        const limit = duration || (mode === "fix6 second" ? 20 : 10);
+        const content = JSON.stringify({version:1,action:"DONE",summary:"Review",sourceIds:frozen.sources.map(x=>x.sessionId)});
+        let sent = 0;
+        for (let t = 0; t < limit; t += 5) {
+          if (duration && mode !== "fix6 reasoning") {
+            const end = Math.floor(content.length * (t+5)/limit);
+            onStreamEvent!({event:"contentDelta",data:{content:content.slice(sent,end)}});
+            sent = end;
+          }
+          await vi.advanceTimersByTimeAsync(5000);
+          await pending;
+        }
+        if (duration) {
+          if (!sent) onStreamEvent!({event:"contentDelta",data:{content}});
+          onStreamEvent!({event:"finished",data:{finishReason:"stop"}});
+          signal!.throwIfAborted();
+          controller.abort(new DreamingCancellation("user_stop"));
+          return {content,finishReason:"stop",usage:{},responseEvidence:{version:1,transportOutcome:"response_finished",boundary:"body_read"}};
+        }
+        if (mode === "fix6 loop" || mode === "fix6 race" || mode === "fix6 restart") {
+          for (let n=0;n<100;n++) onStreamEvent!({event:"contentDelta",data:{content:"badanie "}});
+        }
+        if (mode === "fix6 stop" || mode === "fix6 race") controller.abort(new DreamingCancellation("user_stop"));
+        signal!.throwIfAborted();
+        throw new ProviderCallError({phase:"reading_body",code:mode === "fix6 timeout" ? "timeout":"http_status",
+          httpStatus:mode === "fix6 timeout" ? undefined : 499,message:"synthetic"});
+      });
+      let failure: unknown;
+      try {
+        await executeDreamingV2({repository:repository(store), scope:v2Scope, runId, attempt:transport, signal:controller.signal})
+          .catch(e => { failure = e; });
+      } finally { vi.useRealTimers(); }
+      const saved = (await open().get(v2Scope,runId))!;
+      const loop = mode === "fix6 loop";
+      expect(transport).toHaveBeenCalledTimes(loop ? 2 : 1);
+      if (mode === "fix6 lost") {
+        expect(String(failure)).toContain("ownership_lost");
+        expect(saved.attempts[0].outcome).toBeNull();
+        expect(saved.revision).toBe(2);
+      } else if (mode === "fix6 restart") {
+        expect(saved.attempts[0].outcome?.diagnostic?.retry).toBe("eligible");
+        const next = vi.fn<ProviderChatAttempt>().mockRejectedValue(new Error("synthetic disconnect"));
+        const resume = () => executeDreamingV2({repository:repository(open()), scope:v2Scope, runId, attempt:next});
+        expect(await resume()).toMatchObject({state:"uncertain"});
+        expect(await resume()).toMatchObject({state:"uncertain"});
+        expect(next).toHaveBeenCalledTimes(1);
+        const { dreamingV2Export } = await import("../exports/dreaming");
+        const exported = await dreamingV2Export({repository:repository(open()),scope:v2Scope,runId});
+        expect(exported.content).not.toContain("badanie ");
+        expect(JSON.parse(exported.content).attempts[0].outcome.diagnostic.source).toBe("stream_repetition_detected");
+      } else if (mode === "fix6 write") {
+        expect(String(failure)).toContain("checkpoint_write_failed");
+        expect(saved.attempts[0].outcome).toBeNull();
+      } else if (duration) {
+        expect(renewals).toBe(Math.floor(duration/10));
+        expect(saved.attempts[0].outcome).toMatchObject({kind:"response_received",diagnostic:{elapsedMs:duration*1000,renewal:"ok"}});
+      } else if (mode === "fix6 renewal" || mode === "fix6 second") {
+        expect(String(failure)).toContain("lease_renewal_failed");
+        expect(cancelled).toHaveBeenCalledTimes(1);
+        expect(saved.attempts[0].outcome).toBeNull();
+      } else {
+        expect(saved.phase).toBe("paused");
+        const source = loop ? "stream_repetition_detected" : mode === "fix6 timeout" ? "provider_timeout"
+          : mode === "fix6 499" ? "unknown" : "user_stop";
+        expect(saved.attempts.at(-1)?.outcome).toMatchObject({
+          kind:loop ? "failed" : "dispatch_unknown",
+          diagnostic:{source, renewal:"ok", retry:loop ? "blocked":"approval"},
+        });
+        if (loop) expect(cancelled).toHaveBeenCalledTimes(2);
+      }
+      return;
+    }
     const check = await store.claim(v2Scope, runId, "check");
     await store.updateLease(v2Scope, runId, check, "renew");
     await store.updateLease(v2Scope, runId, check, "stop");
@@ -1291,7 +1400,7 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
           promotion: { destination: "viewer_notes", text: notesText, requiresGuideKeys: ["new-1"] } },
       ];
     const reviewIds = JSON.stringify(frozen.sources.map(source => source.sessionId));
-    if (mode === "unknown through all phases") {
+    if (mode === "unknown through all phases" || mode === "loop through all phases") {
       const completedAnalysis = JSON.stringify({ version: 2, decision: "REVISE", summary: "After review", decisions, maintenance: [] });
       const guide = JSON.stringify({ decision: "UPDATE", fieldGuide: guideText, changeSummary: "Added",
         sourceIds: ["s", "s2"], promotedKeys: ["new-1"] });
@@ -1303,10 +1412,15 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
       ] as const;
       const transport = vi.fn<ProviderChatAttempt>();
       for (const [, receipt] of responses) {
-        transport.mockRejectedValueOnce(new Error("Connection ended after dispatch")).mockResolvedValueOnce(response(receipt));
+        if (mode === "loop through all phases") transport.mockImplementationOnce(async ({signal,onStreamEvent}) => {
+          onStreamEvent!({event:"contentDelta",data:{content:"badanie ".repeat(100)}});
+          signal!.throwIfAborted();
+          throw new Error("Missing guard abort");
+        }).mockResolvedValueOnce(response(receipt));
+        else transport.mockRejectedValueOnce(new Error("Connection ended after dispatch")).mockResolvedValueOnce(response(receipt));
       }
       const restart = () => executeDreamingV2({ repository: repository(open()), scope: v2Scope, runId, attempt: transport });
-      for (const [index, [operation]] of responses.entries()) {
+      if (mode === "unknown through all phases") for (const [index, [operation]] of responses.entries()) {
         expect(await restart()).toMatchObject({ state: "uncertain" });
         const before = (await open().get(v2Scope, runId))!;
         expect(before.attempts.at(-1)).toMatchObject({ operation, slot: 0, outcome: { kind: "dispatch_unknown" } });

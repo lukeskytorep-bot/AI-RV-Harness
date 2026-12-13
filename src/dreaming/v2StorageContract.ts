@@ -1,3 +1,4 @@
+import { assertDispatchDiagnostic, type DispatchDiagnostic } from "./v2Diagnostic";
 import type { DreamingV2MemoryResult } from "../storage/dreamingV2Memory";
 import type { DreamingEvidenceContext } from "./v2EvidenceHistory";
 import { DreamingCapacityError, DREAMING_V2_DIAGNOSTIC_UNITS } from "./v2Diagnostics";
@@ -39,11 +40,11 @@ export type DreamingV2Operation = DreamingOperation | "reflection" | "reconsider
 export type DreamingV2Attempt = Omit<DreamingAttempt, "operation" | "outcome" | "guideDependency"> & {
   operation: DreamingV2Operation;
   guideDependency?: { versionId: string | null; sha256: string };
-  outcome: Exclude<DreamingAttemptOutcome, { kind: "response_received" | "finished" }> | {
+  outcome: (Exclude<DreamingAttemptOutcome, { kind: "response_received" | "finished" }> | {
     kind: "response_received";
     receipt: DreamingResponseReceipt & { rawSha256: string };
     validation?: DreamingV2Validation;
-  } | null;
+  }) & { diagnostic?: DispatchDiagnostic } | null;
 };
 
 export interface HypothesisScope extends DreamingScope {
@@ -356,6 +357,7 @@ export async function assertDreamingV2Ledger(attempts: DreamingV2Attempt[], epoc
       throw new Error("Invalid Dreaming V2 attempt ledger.");
     }
     assertDreamingOutcome(outcome);
+    assertDispatchDiagnostic(attempt);
     if (outcome?.kind === "response_received") {
       if (/[\uD800-\uDFFF]/u.test(outcome.receipt.text) || outcome.receipt.contractSha256 !== attempt.contractSha256 || await sha256Text(outcome.receipt.text) !== outcome.receipt.rawSha256
         || (outcome.validation?.kind === "accepted" && !isDreamingHash(outcome.validation.acceptedSha256))) {
