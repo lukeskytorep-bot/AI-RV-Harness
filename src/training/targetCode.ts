@@ -26,7 +26,7 @@ export async function validateTrainingSessionTargetCode(policy: TargetCodePolicy
   validateTrainingTargetCodePolicy(frozen.policy);
   if (!frozen.policy || !policy || frozen.policy.mode !== policy.mode || frozen.policy.version !== policy.version || frozen.policy.templatesSha256 !== policy.templatesSha256) throw new Error("Training target-code policy mismatch between series and session.");
   await verifyTargetCodeTemplates();
-  const protocol = getRvLite(snapshot.sessionLanguage, snapshot.protocol.variant);
+  const protocol = getRvLite(snapshot.sessionLanguage, snapshot.protocol.variant, snapshot.protocol.contentSha256);
   if (snapshot.protocol.language !== snapshot.sessionLanguage || protocol.version !== snapshot.protocol.version || protocol.contentSha256 !== snapshot.protocol.contentSha256 || protocol.content !== snapshot.protocol.fullContent) throw new Error("Training target-code protocol snapshot drift.");
   if (frozen.renderProfileName !== null && typeof frozen.renderProfileName !== "string") throw new Error("Invalid frozen Training renderer identity.");
   const prompts = renderProfileTargetCodeSteps(protocol, frozen.renderProfileName ?? undefined, snapshot.sessionCode, policy);

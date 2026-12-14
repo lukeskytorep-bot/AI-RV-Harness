@@ -29,6 +29,7 @@ import { emptySessionRequestMetrics, recordProviderRequest, snapshotSessionMetri
 import { createSessionCode } from "./sessionCode";
 import type { RevealInput, RvSession, RvSessionState, SessionContinuationRouteSnapshot, SessionSnapshot } from "./types";
 import { withEstimatedCost } from "./costGuard";
+import { sketchPolicyFor } from "./sketchPolicy";
 import { sanitizeRepetitiveOutput } from "./repetitionGuard";
 import { callViewerWithOutputRecovery, viewerOutputAcceptedMetadata, viewerOutputAttemptMetadata, viewerDispatchOutcome, viewerFailureMetadata, VIEWER_OUTPUT_INITIAL_TOKENS, VIEWER_OUTPUT_POLICY_VERSION, VIEWER_OUTPUT_RECOVERY_TOKENS } from "./viewerOutputRecovery";
 import { buildViewerStepId, resolveViewerResumeStart, viewerRequestFingerprintInput } from "./viewerResumeLedger";
@@ -109,6 +110,17 @@ export interface AutomaticRvLiteRunInput {
 }
 
 async function runAutomaticRvLiteSessionOwned(input: AutomaticRvLiteRunInput): Promise<{ sessionId: string; sessionCode: string; state: "AwaitingReveal" | "Revealed" | "Interrupted"; transcript: string; stopReason?: string }> {
+  // Resolve a captured revision before validating the Focus fingerprint.
+  if (input.resumeSession && input.repository.getSessionSnapshot) {
+    const saved = (await input.repository.getSessionSnapshot(input.resumeSession.id))?.protocol;
+    if (saved && saved.contentSha256 !== input.protocol.contentSha256) {
+      const current = getRvLite(input.sessionLanguage, input.protocol.variant);
+      const frozen = getRvLite(input.sessionLanguage, input.protocol.variant, saved.contentSha256);
+      if (input.protocol.contentSha256 === current.contentSha256 && frozen.contentSha256 === saved.contentSha256) {
+        input = { ...input, protocol: frozen };
+      }
+    }
+  }
   const sessionFocus=await prepareSessionFocus(input);
   let currentPassIndex:1|2=1;
   const originalProgress=input.onProgress;
@@ -126,6 +138,15 @@ async function runAutomaticRvLiteSessionOwned(input: AutomaticRvLiteRunInput): P
   const storedSnapshot = (input.resumeSession || input.initializationExistingSession) && input.repository.getSessionSnapshot ? await input.repository.getSessionSnapshot(sessionId) : null;
   if (input.resumeSession && !storedSnapshot) throw new Error("RV Lite Resume requires a saved Session Snapshot.");
   if (storedSnapshot) {
+    const saved = storedSnapshot.protocol;
+    const frozen = getRvLite(input.sessionLanguage, saved.variant ?? input.protocol.variant, saved.contentSha256);
+    if (saved.id !== frozen.id || saved.version !== frozen.version || saved.contentSha256 !== frozen.contentSha256
+      || saved.fullContent !== frozen.content || frozen.variant !== input.protocol.variant
+      || input.protocol.contentSha256 !== saved.contentSha256 || input.protocol.content !== frozen.content
+      || JSON.stringify(input.protocol.steps) !== JSON.stringify(frozen.steps)) {
+      throw new Error("Frozen RV Lite protocol mismatch.");
+    }
+    input = { ...input, protocol: frozen };
     await validateSessionTargetCodeContract(storedSnapshot);
     assertSessionTargetCodeBinding(storedSnapshot, { id: sessionId, sessionCode });
   }
@@ -167,7 +188,7 @@ async function runAutomaticRvLiteSessionOwned(input: AutomaticRvLiteRunInput): P
     assertTargetCodePolicy(targetCode);
     await verifyTargetCodeTemplates();
     if (!input.researchProjectId || input.operationKind !== "research_viewer" || sessionFocus || input.specialTask || input.researchConditionInstruction) throw new Error("Target-code rendering is restricted to one-pass Research RV Lite Extended.");
-    const approved = getRvLite(input.sessionLanguage, "extended");
+    const approved = getRvLite(input.sessionLanguage, "extended", input.protocol.contentSha256);
     if (input.protocol.variant !== "extended" || input.protocol.version !== approved.version || input.protocol.contentSha256 !== approved.contentSha256 || JSON.stringify(input.protocol.steps) !== JSON.stringify(approved.steps)) throw new Error("Target-code Research protocol drift.");
     if (input.resumeSession && !storedSnapshot?.researchTargetCode) throw new Error("Target-code Resume requires its saved rendering snapshot.");
     if (storedSnapshot?.researchTargetCode && JSON.stringify(storedSnapshot.researchTargetCode.policy) !== JSON.stringify(targetCode)) throw new Error("Target-code Resume mode/template mismatch.");
@@ -218,6 +239,9 @@ async function runAutomaticRvLiteSessionOwned(input: AutomaticRvLiteRunInput): P
     const stepId = buildViewerStepId("lite", metadata);
     const durable = input.resumeSession ? await resolveViewerResumeStart({ repository: input.repository, sessionId, stepKey: stepId, requestSha256 }) : { startRecoveryLevel: 0 as const };
     const durableMetadata = { ...metadata, stepId, requestSha256, ...(durable.resumeAuthorizationId ? { resumeAuthorizationId: durable.resumeAuthorizationId } : {}) };
+    const sketchPolicy = sketchPolicyFor({ family: "rv-lite", role: "viewer", phase: "blind",
+      prompt: Number(metadata.promptNumber), task: metadata.source === undefined ? "standard" : "special",
+      variant: input.protocol.variant });
     const result = await callViewerWithOutputRecovery({
       model: input.model,
       baseSettings: effectiveSettings,
@@ -229,9 +253,10 @@ async function runAutomaticRvLiteSessionOwned(input: AutomaticRvLiteRunInput): P
       priorEffectiveMaxOutputTokens: durable.priorEffectiveMaxOutputTokens,
       priorIncompleteReason: durable.priorIncompleteReason,
       sessionLanguage: input.sessionLanguage,
-      acceptTruncatedSketch: metadata.promptNumber === 4 && metadata.source === undefined,
+      sketchPolicy,
       abortSignal: input.signal,
       call: async (settings, semanticAttempt, dispatchAttempt) => {
+        input.signal?.throwIfAborted();
         assertTargetCodeAbsent(viewerCodeMode, sessionCode, requestMessages);
         validateSessionContinuationBudget(requestMessages);
         if (input.researchContext) {
@@ -246,8 +271,18 @@ async function runAutomaticRvLiteSessionOwned(input: AutomaticRvLiteRunInput): P
         activeViewerManualRetry = Boolean(durable.resumeAuthorizationId);
         const requestStartedAt = Date.now();
         const failuresBefore=focusedPhysicalFailures;
+        let reportedUsage: ProviderChatResponse["usage"] | undefined;
         try {
-          let response = await runWithStreamingRepetitionGuard({ parentSignal: input.signal, language: input.sessionLanguage, execute: (signal, internalOnStreamEvent) => chat({ config: input.providerConfig, modelId: input.model.modelId, messages: requestMessages.map((message) => ({ ...message })), settings, timeoutMs: input.requestTimeoutMs, signal, onStreamEvent, internalOnStreamEvent }) });
+          let response = await runWithStreamingRepetitionGuard({
+            sketchPolicy, parentSignal: input.signal, language: input.sessionLanguage,
+            execute: async (signal, internalOnStreamEvent) => {
+              const reply = await chat({ config: input.providerConfig, modelId: input.model.modelId,
+                messages: requestMessages.map(message => ({ ...message })), settings,
+                timeoutMs: input.requestTimeoutMs, signal, onStreamEvent, internalOnStreamEvent });
+              reportedUsage = reply.usage;
+              return reply;
+            },
+          });
           input.onStreamPreview?.(null);
           response = { ...response, usage: withEstimatedCost(response.usage, input.model) };
           const elapsed = Date.now() - requestStartedAt;
@@ -260,7 +295,11 @@ async function runAutomaticRvLiteSessionOwned(input: AutomaticRvLiteRunInput): P
         } catch (cause) {
           input.onStreamPreview?.(null);
          
-          if (!input.signal?.aborted && (!sessionFocus || focusedPhysicalFailures===failuresBefore)) metrics = recordProviderRequest(metrics, undefined, Date.now() - requestStartedAt);
+          if (sketchPolicy && reportedUsage && isStreamingRepetitionRunawayError(cause)) {
+            cause.reportedUsage = withEstimatedCost(reportedUsage, input.model);
+          }
+          durationMs += Date.now() - requestStartedAt;
+          if (!input.signal?.aborted && (!sessionFocus || focusedPhysicalFailures===failuresBefore)) metrics = recordProviderRequest(metrics, reportedUsage, Date.now() - requestStartedAt);
           if (!isStreamingRepetitionRunawayError(cause)) {
             const dispatchOutcome = viewerDispatchOutcome(cause);
             if (dispatchOutcome === "not_dispatched") await input.repository.appendSessionEvent(sessionId, { eventType: "VIEWER_OUTPUT_ATTEMPT_NOT_DISPATCHED", role: "controller", metadata: { ...durableMetadata, ...dispatchAttempt } });
@@ -415,10 +454,14 @@ async function runAutomaticRvLiteSessionOwned(input: AutomaticRvLiteRunInput): P
         return stopRun(`AUTO-STOP: Viewer step incomplete or provider/API failure${message ? ` — ${message}` : ""}`);
       }
 
+      // A completed provider reply racing STOP must still be checkpointed.
+      // An interrupted sketch may only be accepted while this run is active.
+      const partialSketch = responseAcceptedMetadata.partial === true;
+      if (partialSketch && input.signal?.aborted) return stopRun("USER STOP");
       const rawResponseContent = response.content;
-      const sanitized = sanitizeRepetitiveOutput(rawResponseContent, input.sessionLanguage);
+      const sanitized = partialSketch ? { content: rawResponseContent, truncated: false as const } : sanitizeRepetitiveOutput(rawResponseContent, input.sessionLanguage);
       response = { ...response, content: sanitized.content };
-      const stopAfterSanitizedAnthropicTurn = requiresAnthropicContinuationStopAfterContentMutation(continuationRoute, rawResponseContent, response.content);
+      const stopAfterSanitizedAnthropicTurn = (response.finishReason === "ascii_sketch_truncated" && continuationRoute?.transport === "anthropic-native") || requiresAnthropicContinuationStopAfterContentMutation(continuationRoute, rawResponseContent, response.content);
       if (sanitized.truncated) {
         const rawOutputSha256 = await sha256Text(rawResponseContent);
         await input.repository.appendSessionEvent(sessionId, {
@@ -438,12 +481,13 @@ async function runAutomaticRvLiteSessionOwned(input: AutomaticRvLiteRunInput): P
         throw cause;
       }
       appendAssistantMessageWithContinuation(messages, response.content, continuationState);
-      transcript = appendRvLiteTranscript(transcript, promptNumber, focusTranscriptContent(prompt,sessionFocus), focusTranscriptContent(response.content,sessionFocus), input.sessionLanguage);
+      transcript = appendRvLiteTranscript(transcript, promptNumber, focusTranscriptContent(prompt,sessionFocus), focusTranscriptContent(response.content,sessionFocus, response.finishReason === "ascii_sketch_truncated"), input.sessionLanguage, response.finishReason === "ascii_sketch_truncated");
       // The Viewer response is durably saved before any next model call.
       await input.repository.updatePreRevealTranscript(sessionId, transcript);
       notify(input, sessionId, sessionCode, "BlindRunning", transcript, promptNumber, undefined, metrics, startedAtMs);
       if (stopAfterSanitizedAnthropicTurn) return stopRun(ANTHROPIC_SANITIZED_TURN_AUTO_STOP_REASON);
 
+      if (input.signal?.aborted) return stopRun("USER STOP");
       if (promptNumber === 3) {
         const specialTask = renderSpecialTask(input.specialTask, input.sessionLanguage);
         if (specialTask) {
@@ -505,6 +549,7 @@ async function runAutomaticRvLiteSessionOwned(input: AutomaticRvLiteRunInput): P
 
   if (input.signal?.aborted) return stopRun("USER STOP");
   const transcriptHash = await sha256Text(transcript);
+  if (input.signal?.aborted) return stopRun("USER STOP");
   await input.repository.sealPreReveal(sessionId, transcript, transcriptHash);
   await input.repository.appendSessionEvent(sessionId, { eventType: "PRE_REVEAL_SEALED", role: "controller", metadata: { sha256: transcriptHash, metrics: snapshotSessionMetrics(metrics, startedAtMs) } });
   notify(input, sessionId, sessionCode, "AwaitingReveal", transcript, undefined, undefined, metrics, startedAtMs);
@@ -512,6 +557,7 @@ async function runAutomaticRvLiteSessionOwned(input: AutomaticRvLiteRunInput): P
   if (!input.automaticTarget) return { sessionId, sessionCode, state: "AwaitingReveal", transcript };
 
   await input.repository.appendSessionEvent(sessionId, { eventType: "REVEAL_TRANSITION", role: "controller", content: [politeRevealTransition(input.sessionLanguage),focusFeedbackIntroduction(sessionFocus,input.sessionLanguage)].filter(Boolean).join("\n\n") });
+  if (input.signal?.aborted) return stopRun("USER STOP");
   await input.repository.acceptReveal(sessionId, automaticReveal!);
   await input.repository.recordTargetUsage({ targetId: input.automaticTarget.id, profileId: input.profileId, researchProjectId: input.researchProjectId, sessionId });
   await input.repository.appendSessionEvent(sessionId, { eventType: "REVEAL_ACCEPTED", role: "controller", metadata: { source: "automatic_target", targetId: input.automaticTarget.id } });
@@ -519,10 +565,11 @@ async function runAutomaticRvLiteSessionOwned(input: AutomaticRvLiteRunInput): P
   return { sessionId, sessionCode, state: "Revealed", transcript };
 }
 
-export function appendRvLiteTranscript(current: string, promptNumber: number, prompt: string, content: string, language: InterfaceLanguage): string {
+export function appendRvLiteTranscript(current: string, promptNumber: number, prompt: string, content: string, language: InterfaceLanguage, preserveIndent = false): string {
+  const visible = preserveIndent ? content.trimEnd() : content.trim();
   const block = language === "pl"
-    ? `## RV Lite — krok ${promptNumber}\n\n### Dokładne polecenie kontrolera\n\n${prompt.trim()}\n\n### Odpowiedź Viewera\n\n${content.trim()}`
-    : `## RV Lite — Step ${promptNumber}\n\n### Exact controller instruction\n\n${prompt.trim()}\n\n### Viewer response\n\n${content.trim()}`;
+    ? `## RV Lite — krok ${promptNumber}\n\n### Dokładne polecenie kontrolera\n\n${prompt.trim()}\n\n### Odpowiedź Viewera\n\n${visible}`
+    : `## RV Lite — Step ${promptNumber}\n\n### Exact controller instruction\n\n${prompt.trim()}\n\n### Viewer response\n\n${visible}`;
   return current ? `${current}\n\n${block}` : block;
 }
 

@@ -1,6 +1,6 @@
 import { assertSessionTargetCodeBinding, captureSessionTargetCodeContract, validateSessionTargetCodeContract } from "./targetCodeContract";
 import { assertTargetCodeAbsent, resolveTargetCodeMode, type TargetCodeMode } from "../domain/targetCodeMode";
-import { RCP_TARGET_CODE_LEGACY_VERSION, assertRcpTargetCodePolicy, assertRcpTargetCodeSnapshotMatches, freezeRcpTargetCode, rcpTargetCodePolicy } from "./rcpTargetCode";
+import { controllerVersionFor, assertRcpTargetCodePolicy, assertRcpTargetCodeSnapshotMatches, freezeRcpTargetCode, rcpTargetCodePolicy } from "./rcpTargetCode";
 import { getFullRcp } from "../resources/protocolRegistry";
 import { newRunGenerationSettings } from "../providers/customCompatibility";
 import { withAutomaticWorkflow, withRvWorkflow } from "../application/workflowOwnership";
@@ -21,7 +21,7 @@ import type { InterfaceLanguage, ViewerSystemPromptSnapshot } from "../types";
 import type { TargetRecord } from "../targets/types";
 import { evaluateMonitor, isIncompleteMonitorResponse, type MonitorDecision } from "../monitor/engine";
 import { MONITOR_PROMPT_VERSION } from "../monitor/prompt";
-import { RCP_CONTROLLER_PROMPT_ID, RCP_CONTROLLER_PROMPT_LEGACY_VERSION, RCP_CONTROLLER_PROMPT_VERSION, rcpPhasePrompt } from "./controllerPrompts";
+import { RCP_PREVIOUS_PROMPT_VERSION, RCP_CONTROLLER_PROMPT_ID, RCP_CONTROLLER_PROMPT_LEGACY_VERSION, RCP_CONTROLLER_PROMPT_VERSION, rcpPhasePrompt } from "./controllerPrompts";
 import { emptySessionRequestMetrics, recordProviderRequest, snapshotSessionMetrics, type SessionRequestMetrics, type SessionRunMetrics } from "./metrics";
 import type { RevealArtifactRecord, RevealInput, RvSession, RvSessionState, SessionContinuationRouteSnapshot, SessionSnapshot } from "./types";
 import { buildAutomaticTargetReveal, targetHasSupportedReveal } from "../targets/service";
@@ -219,10 +219,10 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
     if (input.protocol.id !== approved.id || input.protocol.version !== approved.version || input.protocol.language !== approved.language || input.protocol.contentSha256 !== approved.contentSha256 || input.protocol.content !== approved.content) throw new Error("RCP profile target-code protocol drift.");
     if (frozenCode && (storedSnapshot?.protocol.id !== approved.id || storedSnapshot.protocol.version !== approved.version || storedSnapshot.protocol.contentSha256 !== approved.contentSha256 || storedSnapshot.sessionLanguage !== input.sessionLanguage || storedSnapshot.sessionCode !== sessionCode)) throw new Error("Frozen RCP protocol or session mismatch.");
   }
-  const rcpControllerVersion = (frozenCode?.policy.version === RCP_TARGET_CODE_LEGACY_VERSION ||
-    (!frozenCode && profilePolicy?.version === RCP_TARGET_CODE_LEGACY_VERSION) ||
-    (input.resumeSession && storedSnapshot?.controllerPrompt?.version !== RCP_CONTROLLER_PROMPT_VERSION))
-    ? RCP_CONTROLLER_PROMPT_LEGACY_VERSION : RCP_CONTROLLER_PROMPT_VERSION;
+  const savedVersion = storedSnapshot?.controllerPrompt?.version;
+  const rcpControllerVersion = profilePolicy ? controllerVersionFor(profilePolicy.version)
+    : !input.resumeSession || savedVersion === RCP_CONTROLLER_PROMPT_VERSION ? RCP_CONTROLLER_PROMPT_VERSION
+    : savedVersion === RCP_PREVIOUS_PROMPT_VERSION ? RCP_PREVIOUS_PROMPT_VERSION : RCP_CONTROLLER_PROMPT_LEGACY_VERSION;
   const monitorLastBlindPhase = input.resumeSession && storedSnapshot?.monitor?.lastBlindPhase !== 5 ? 6 : 5;
   const rcpProfileTargetCode = profilePolicy ? await freezeRcpTargetCode(input.sessionLanguage, sessionCode, profilePolicy) : undefined;
   if (frozenCode) assertRcpTargetCodeSnapshotMatches(frozenCode, rcpProfileTargetCode);

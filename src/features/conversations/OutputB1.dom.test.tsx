@@ -23,7 +23,7 @@ const profile:Profile={id:"profile",name:"P",defaultViewerModelId:"m",createdAt:
 const workspace:Workspace={id:"w",profileId:"profile",name:"W",kind:"conversation",createdAt:"t",updatedAt:"t",lastOpenedAt:"t"};
 afterEach(()=>{vi.restoreAllMocks();mock.chat.mockReset();localStorage.clear();});
 
-for(const scenario of ["fresh-conversation","saved-conversation","old-conversation-upgrade","manual-send","manual-retry","manual-low-ceiling"] as const) {
+for(const scenario of ["fresh-conversation","saved-conversation","old-conversation-upgrade","manual-send","manual-retry","manual-low-ceiling","manual-core-pl","manual-core-en","manual-extended-pl","manual-extended-en"] as const) {
  it(`B1 real ChatPanel + engine + Browser persistence: ${scenario}`,async()=>{
   (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
   localStorage.clear();mock.chat.mockReset();
@@ -34,6 +34,9 @@ for(const scenario of ["fresh-conversation","saved-conversation","old-conversati
   localStorage.setItem("rvh.dev.models",JSON.stringify([selected]));
   const repository=new BrowserRepository();
   const settings=scenario==="saved-conversation"?applyStoredOutputSettings(createDefaultSettings(),{conversationMaxOutputTokens:8192,rvSessionMaxOutputTokens:8192,conversationOutputBudgetVersion:1}):scenario==="old-conversation-upgrade"?applyStoredOutputSettings(createDefaultSettings(),{conversationMaxOutputTokens:8192,rvSessionMaxOutputTokens:8192}):applyStoredOutputSettings(createDefaultSettings(),{});
+  const variant = scenario.includes("-core-") ? "core" : scenario.includes("-extended-") ? "extended" : undefined;
+  const language = scenario.endsWith("-pl") ? "pl" : "en";
+  if (variant) settings.sessionLanguage = language;
   const thread=await repository.createChatThread("w",mode,"Fixture");
   if(scenario==="manual-retry"){
    await repository.appendChatMessage(thread.id,"user","Reveal: target is a tower");
@@ -53,6 +56,11 @@ for(const scenario of ["fresh-conversation","saved-conversation","old-conversati
     await act(async()=>{button("Resume")!.click();});
    } else {
     if(mode==="manual_rv") await act(async()=>{container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();});
+    if (variant) await act(async()=>{
+      const select = container.querySelector<HTMLSelectElement>(".manual-protocol-select select")!;
+      select.value = "lite-"+variant;
+      select.dispatchEvent(new Event("change",{bubbles:true}));
+    });
     const input=container.querySelector<HTMLTextAreaElement>("textarea")!;expect(input.disabled).toBe(false);
     await act(async()=>{
      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"Reveal: target is a tower");
@@ -63,6 +71,11 @@ for(const scenario of ["fresh-conversation","saved-conversation","old-conversati
    }
    const budgets=(scenario==="fresh-conversation"||scenario==="old-conversation-upgrade"||scenario==="saved-conversation")?[16384]:scenario==="manual-low-ceiling"?[8192]:[32768,49152];
    expect(seen).toEqual(budgets.map(n=>({requested:n,effective:n})));
+   if (variant) {
+     const {getRvLite}=await import("../../resources/protocolRegistry");
+     const expected="[EXPLICITLY ATTACHED RV PROTOCOL]\n"+getRvLite(language,variant).content.trim();
+     for (const [request] of mock.chat.mock.calls) expect(request.messages).toContainEqual({role:"user",content:expected});
+   }
    const messages=await new BrowserRepository().listChatMessages(thread.id);
    expect(messages.filter(m=>m.role==="user")).toHaveLength(1);
    if(scenario==="manual-low-ceiling") {expect(messages.filter(m=>m.role==="assistant")).toHaveLength(0);expect(container.textContent).toContain("cannot provide a larger recovery budget");}

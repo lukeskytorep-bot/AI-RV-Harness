@@ -48,7 +48,7 @@ export function resolveResearchProtocol(selection: ResearchProtocolSelection, la
         `Unsupported Research RV Lite selection: ${String(runtimeSelection.version ?? "<missing>")}/${String(runtimeSelection.variant ?? "<missing>")}.`,
       );
     }
-    const resource = getRvLite(language, "extended");
+    const resource = getRvLite(language, "extended", selection.contentSha256);
     if (runtimeSelection.contentSha256 !== resource.contentSha256) {
       throw new Error("Locked Research RV Lite content no longer matches the bundled resource.");
     }

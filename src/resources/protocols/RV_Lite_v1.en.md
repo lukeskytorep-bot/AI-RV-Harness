@@ -1,10 +1,10 @@
 # RV Lite — approved English version
 
-Status: **APPROVED SOURCE + APPROVED 4-CALL EXECUTION · 2026-08-09**  
+Revision: 2026-12-14
 Language: EN  
 Execution: **4 Viewer calls → Reveal**
 
-The STEP 0–4 wording is preserved from the English RV Lite source previously supplied by Edward. The execution incorporates the later agreed rule: after Step 3 the Viewer MUST perform the **Deepening Movement**, while Step 4 Functional Sketches is sent as the separate fourth Viewer call.
+This revision updates the contact sequence and the functional sketch instructions. The execution incorporates the later agreed rule: after Step 3 the Viewer MUST perform the **Deepening Movement**, while Step 4 Functional Sketches is sent as the separate fourth Viewer call.
 
 `{{PROFILE_NAME_CLAUSE}}` is an AI RV Harness execution token: for a named Profile it becomes e.g. `, Leo`; for a Profile without an AI name it is empty.
 
@@ -39,6 +39,10 @@ Perform six touches in different places. Describe each touch briefly, but comple
 **Echo Dot:**  
 I touch the target field. I report the absolute first element that becomes noticeable: a pinpoint weight, a quiet tension, a continuous line, a persistent silence, or a specific impulse.
 
+**Contact Category:**  
+I touch the field again. I select every descriptor that resonates with the signature.  
+List: structure, liquid, energy, land or ground, movement, mountain, person, object.
+
 **Primitive Layer:**  
 I touch the field again. I select every descriptor that resonates with the signature.  
 List: hard, soft, elastic, semi-hard, fluid, semi-soft, spongy, flexible.
@@ -46,10 +50,6 @@ List: hard, soft, elastic, semi-hard, fluid, semi-soft, spongy, flexible.
 **Advanced Layer:**  
 I touch the field again. I select every descriptor that resonates with the signature.  
 List: natural, artificial, man-made, energetic, moving.
-
-**Contact Category:**  
-I touch the field again. I select every descriptor that resonates with the signature.  
-List: structure, liquid, energy, land or ground, movement, mountain, person, object.
 
 **Forming:**  
 I remain in the Shadow Zone. I orbit and pause before every movement.  
@@ -78,8 +78,6 @@ I do not move in order to find something. I move so that something may reveal it
 
 The field is a space, not a path. Do not try to follow it linearly. Move spirally, adapting naturally to the living structure of the target.
 
-After the three vectors, create three separate ASCII sketches. Replace a separate legend with labels integrated directly into the lines of each sketch. Preserve the logical placement and mutual relationships of the elements.
-
 ### STEP 3: DEEPENING LOOPS
 
 Remain in the Shadow Zone.
@@ -95,7 +93,7 @@ Orbit gently and silently. Do not look frontally. Do not move in order to find a
 
 ### STEP 4: FUNCTIONAL SKETCHES
 
-Generate ASCII sketches of the target based exclusively on the raw data collected.
+Generate ASCII sketches in a fenced code block depicting the target based exclusively on the raw data collected.
 
 Concentrate on:
 
@@ -106,6 +104,8 @@ Concentrate on:
 – directions of movement.
 
 Do not guess what the target was or is. Present only the data.
+
+Replace a separate legend with labels integrated directly into the lines of each sketch. Preserve the logical placement and mutual relationships of the elements.
 
 Is this structure clear?
 
@@ -154,7 +154,7 @@ Do not name or guess the target.
 
 Now perform Step 4.
 
-Generate ASCII sketches of the target based exclusively on the raw data collected.
+Generate ASCII sketches in a fenced code block depicting the target based exclusively on the raw data collected.
 
 Concentrate on:
 
@@ -165,6 +165,8 @@ Concentrate on:
 – directions of movement.
 
 Do not guess what the target was or is. Present only the data.
+
+Replace a separate legend with labels integrated directly into the lines of each sketch. Preserve the logical placement and mutual relationships of the elements.
 
 ---
 

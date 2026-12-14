@@ -4,6 +4,7 @@ import type { OperationKind } from "../providers/operationResourceProfiles";
 import type { EffectiveGenerationSettings, ProviderChatResponse, ProviderMessage, ProviderModel } from "../providers/types";
 import { classifyProviderFailure, providerAttemptOutcomes } from "../providers/responseEvidence";
 import type { InterfaceLanguage } from "../types";
+import { inspectStructuralSketch, usefulBeforeLoop, type SketchPolicy } from "./sketchPolicy";
 import { inspectAsciiSketch, sanitizeRepetitiveOutput } from "./repetitionGuard";
 import { isStreamingRepetitionRunawayError } from "./streamingRepetitionGuard";
 import { sha256Text } from "../application/sha256";
@@ -217,8 +218,9 @@ export async function callViewerWithOutputRecovery(input: {
   priorIncompleteReason?: "output_limit" | "repetition_runaway";
   sessionLanguage?: InterfaceLanguage;
   acceptTruncatedSketch?: boolean;
+  sketchPolicy?: SketchPolicy;
   abortSignal?: AbortSignal;
-}): Promise<{ response: ProviderChatResponse; settings: EffectiveGenerationSettings; semanticAttempt: 1 | 2; attemptId?: string; viewerOutputPolicyVersion?: number; attempts: ViewerOutputAttemptRecord[]; sketchTruncation?: Pick<ViewerOutputAttemptRecord, "rawOutputSha256" | "originalLength" | "retainedLength" | "repetitionRule"> & { originalFinishReason?: string } }> {
+}): Promise<{ response: ProviderChatResponse; settings: EffectiveGenerationSettings; semanticAttempt: 1 | 2; attemptId?: string; viewerOutputPolicyVersion?: number; attempts: ViewerOutputAttemptRecord[]; sketchTruncation?: Pick<ViewerOutputAttemptRecord, "rawOutputSha256" | "originalLength" | "retainedLength" | "repetitionRule"> & { originalFinishReason?: string; measured?: number; prompt?: number; source?: "stream" | "response" } }> {
   const kind = effectiveOperationKind(input.operationKind);
   if (!isViewerOutputRecoveryOperation(kind)) {
     const budget = input.baseSettings.effective.maxOutputTokens ?? input.baseSettings.requested.maxOutputTokens ?? 1;
@@ -272,12 +274,18 @@ export async function callViewerWithOutputRecovery(input: {
     const dispatchAttempt: ViewerOutputDispatchAttempt = { attemptId: `viewer_attempt_${crypto.randomUUID()}`, semanticAttempt, recoveryLevel, requestedMaxOutputTokens: settings.requested.maxOutputTokens ?? budget, effectiveMaxOutputTokens: budget };
     let response: ProviderChatResponse;
     let asciiSketch = false;
+    let usable = false;
+    let measured: number | undefined;
+    let streamed = false;
     let repetitionMetadata: Pick<ViewerOutputAttemptRecord, "rawOutputSha256" | "originalLength" | "retainedLength" | "repetitionRule"> = {};
     try {
       response = await input.call(settings, semanticAttempt, dispatchAttempt);
     } catch (cause) {
       if (!isStreamingRepetitionRunawayError(cause)) throw cause;
       asciiSketch = cause.finding.kind === "ascii_sketch";
+      streamed = true;
+      measured = cause.finding.measured;
+      usable = !!input.sketchPolicy && asciiSketch && usefulBeforeLoop(cause.rawContent, cause.finding, input.sketchPolicy);
       repetitionMetadata = {
         rawOutputSha256: await sha256Text(cause.rawContent),
         originalLength: cause.originalLength,
@@ -287,17 +295,22 @@ export async function callViewerWithOutputRecovery(input: {
       response = {
         content: cause.sanitizedContent,
         finishReason: "repetition_runaway",
-        usage: {},
+        usage: input.sketchPolicy ? cause.reportedUsage ?? {} : {},
         ...(cause.providerRequestId ? { providerRequestId: cause.providerRequestId } : {}),
       };
     }
     let completion = viewerResponseCompletion(response);
     const originalFinishReason = response.finishReason;
-    const asciiFinding = completion === "output_limit" ? inspectAsciiSketch(response.content) : undefined;
+    const asciiFinding = input.sketchPolicy && (completion === "complete" || completion === "output_limit")
+      ? inspectStructuralSketch(response.content) ?? inspectAsciiSketch(response.content)
+      : completion === "output_limit" ? inspectAsciiSketch(response.content) : undefined;
     if (completion === "complete" || asciiFinding) {
-      const sanitized = sanitizeRepetitiveOutput(response.content, input.sessionLanguage ?? "en", asciiFinding);
+      const sanitized = sanitizeRepetitiveOutput(response.content, input.sessionLanguage ?? "en", asciiFinding, !!input.sketchPolicy);
       if (sanitized.truncated) {
         asciiSketch = sanitized.finding?.kind === "ascii_sketch";
+        measured = sanitized.finding?.measured;
+        usable = !!input.sketchPolicy && sanitized.finding?.kind === "ascii_sketch"
+          && usefulBeforeLoop(response.content, sanitized.finding, input.sketchPolicy);
         repetitionMetadata = {
           rawOutputSha256: await sha256Text(response.content),
           originalLength: sanitized.originalLength,
@@ -308,16 +321,21 @@ export async function callViewerWithOutputRecovery(input: {
         completion = "repetition_runaway";
       }
     }
-    if (asciiSketch && input.acceptTruncatedSketch) {
+    if (asciiSketch && (input.sketchPolicy ? usable : input.acceptTruncatedSketch)) {
       input.abortSignal?.throwIfAborted();
       // Persist a resolved optional sketch under the normal step identity.
       // Never reuse opaque continuation state bound to the untrimmed reply.
       const { finalCandidate: _discarded, ...trimmed } = response;
       return {
-        response: { ...trimmed, finishReason: "ascii_sketch_truncated" },
+        response: { ...(input.sketchPolicy ? {
+          content: trimmed.content, usage: trimmed.usage, providerRequestId: trimmed.providerRequestId,
+          actualProvider: trimmed.actualProvider, actualModel: trimmed.actualModel, execution: trimmed.execution,
+          responseEvidence: trimmed.responseEvidence, transportRequestId: trimmed.transportRequestId,
+        } : trimmed), finishReason: "ascii_sketch_truncated" },
         settings, semanticAttempt, attemptId: dispatchAttempt.attemptId,
         viewerOutputPolicyVersion: input.budgetProfile?.version ?? VIEWER_OUTPUT_POLICY_VERSION, attempts,
-        sketchTruncation: { ...repetitionMetadata, originalFinishReason },
+        sketchTruncation: { ...repetitionMetadata, originalFinishReason: streamed ? undefined : originalFinishReason,
+          ...(input.sketchPolicy ? { measured, prompt: input.sketchPolicy.prompt, source: streamed ? "stream" : "response" } : {}) },
       };
     }
     if (completion === "complete") return { response, settings, semanticAttempt, attemptId: dispatchAttempt.attemptId, viewerOutputPolicyVersion: input.budgetProfile?.version ?? VIEWER_OUTPUT_POLICY_VERSION, attempts };

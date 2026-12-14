@@ -1,3 +1,4 @@
+import { inspectStructuralSketch as probe } from "./sketchPolicy";
 import { workflowTestRepository } from "../testing/workflowRepository";
 import { describe, expect, it, vi } from "vitest";
 import type { ProviderContinuationState } from "../providers/continuationContract";
@@ -526,7 +527,7 @@ for (const variant of ["core", "extended"] as const) {
     });
     expect(calls).toBe(4);
     expect(result.transcript).toContain("Useful sketch");
-    expect(result.transcript).toContain("[SKETCH TRUNCATED");
+    expect(result.transcript).not.toContain("[SKETCH TRUNCATED");
     expect(result.transcript).not.toContain("-".repeat(2048));
     expect(result.state).toBe(variant === "extended" ? "Revealed" : "AwaitingReveal");
     // A partial sketch is a durable terminal response for step 4.
@@ -614,6 +615,12 @@ describe("ordinary RV profile target-code payloads", () => {
       expect(snapshots[0].profileTargetCode?.policy.mode).toBe(mode);
       expect(snapshots[0].researchTargetCode).toBeUndefined();
       expect(snapshots[0].profileTargetCode?.renderedPrompts).toHaveLength(4);
+      const prompts = requests.map(payload => JSON.parse(payload).at(-1).content);
+      expect(prompts).toEqual(snapshots[0].profileTargetCode?.renderedPrompts.map(p=>p.content));
+      if (process.env.RV_LITE_EXAMPLES) {
+        const {writeFileSync}=await import("node:fs");
+        writeFileSync(`${process.env.RV_LITE_EXAMPLES}/${language}-${variant}-${mode}.json`, JSON.stringify({language,variant,mode,prompts},null,2));
+      }
       expect(requests.every(payload => !payload.includes("SECRET REVEAL"))).toBe(true);
       if (mode === "without_code") {
         expect(requests.every(payload => !payload.includes(code))).toBe(true);
@@ -672,3 +679,158 @@ it("refuses a self-consistent v5 snapshot with the wrong code for the actual res
     resumeSession: { id: result.sessionId, sessionCode: result.sessionCode } as never })).rejects.toThrow(/contract mismatch/);
   expect(chat).not.toHaveBeenCalled(); expect(save).not.toHaveBeenCalled();
 });
+
+for (const variant of ["core","extended"] as const) {
+  it(`continues ${variant} through spontaneous drawings, tasks and both Focus passes`, async () => {
+    const log: string[] = [];
+    const repo = repository(log);
+    const append = vi.spyOn(repo, "appendSessionEvent");
+    const requests: string[] = [];
+    const observation = "Hard angular wall above water. Centre cool, quiet traffic below. Warm moving edges.";
+    const prefix = observation+"\n```ascii\n  /\\\n  |";
+    const result = await runAutomaticRvLiteSession({
+      repository: repo, workspaceId:"w",profileId:"p",providerConfig:config,model,
+      protocol:getRvLite("en",variant),sessionLanguage:"en",requestedSettings:{},
+      specialTask:{selectedOptions:["subject_a"]}, sessionFocus:{version:1,first:"activity",second:"location"},
+      ...(variant === "extended" ? {automaticTarget:target} : {}),
+      chat: async ({messages,onStreamEvent,signal}) => {
+        requests.push(messages.at(-1)!.content);
+        const call = (requests.length-1)%5;
+        expect(JSON.stringify(messages)).not.toMatch(/SECRET REVEAL|SKETCH TRUNCATED|PRIVATE|discard/);
+        if (call === 2 || call === 3) {
+          expect(messages.at(-2)).toEqual({role:"assistant",content:prefix+"-".repeat(64)+"\n```"});
+        }
+        if (call === 2) {
+          for (const content of (prefix+"-".repeat(170)+"discard").match(/[\s\S]{1,7}/g)!) {
+            onStreamEvent!({event:"contentDelta",data:{content}});
+            if (signal?.aborted) throw signal.reason;
+          }
+          throw new Error("Missing guard abort");
+        }
+        if (call === 1 || call === 4) return {content:prefix+"-".repeat(170)+"discard",
+          finishReason:"length",usage:{outputTokens:123},reasoningContent:"PRIVATE"};
+        return {content:"Ready",usage:{}};
+      },
+    });
+    expect(result.state).toBe(variant==="extended"?"Revealed":"AwaitingReveal");
+    expect(requests).toHaveLength(10);
+    expect(requests.filter(x=>x.includes("SPECIAL VIEWER TASK"))).toHaveLength(2);
+    expect(result.transcript).not.toMatch(/SKETCH TRUNCATED|discard|PRIVATE/);
+    const partials = append.mock.calls.map(([,e])=>e).filter(e=>e.eventType==="VIEWER_RESPONSE" && e.metadata?.partial);
+    expect(partials).toHaveLength(6);
+    expect(new Set(partials.map(e=>e.metadata?.stepId)).size).toBe(6);
+    expect(partials[0].metadata).toMatchObject({usage:{outputTokens:123},sketchTruncation:{measured:128,source:"response"}});
+    expect(partials[1].metadata).toMatchObject({usageAccuracy:"unavailable",sketchTruncation:{source:"stream"}});
+    expect(log.lastIndexOf("VIEWER_RESPONSE")).toBeLessThan(log.indexOf("sealed"));
+  });
+}
+
+it.each([2,3,4])("does not accept an empty observation in prompt %i", async step=>{
+  const log:string[]=[];
+  let calls=0;
+  const result=await runAutomaticRvLiteSession({repository:repository(log),workspaceId:"w",profileId:"p",providerConfig:config,
+    model,protocol:getRvLite("pl"),sessionLanguage:"pl",requestedSettings:{},automaticTarget:target,
+    chat:async()=>({content:++calls<step?"OK":"```ascii\n"+"-".repeat(128),usage:{}})});
+  expect(result.state).toBe("Interrupted");
+  expect(calls).toBe(step+1);
+  expect(log).not.toContain("sealed");
+  expect(log).not.toContain("reveal");
+});
+
+it("resolves the captured pre-revision prompts on Resume with a new registry", async()=>{
+  const snapshots: SessionSnapshot[] = [], prompts: string[] = [];
+  const repo = repository([],snapshots);
+  const old = getRvLite("en","extended","d178a1b59ba8aba3e5c6cf70bfa1886c0629bb3143ed8b4ac67399c491489fbb");
+  const input = {repository:repo, workspaceId:"w",profileId:"p",providerConfig:config,model,
+    protocol:old,sessionLanguage:"en" as const,targetCodeMode:"without_code" as const,requestedSettings:{}};
+  const first = await runAutomaticRvLiteSession({...input,chat:async()=>{throw new Error("offline");}});
+  const saved = structuredClone(snapshots[0]);
+  expect(saved.protocol.fullContent).toContain("three separate ASCII sketches");
+  const result = await runAutomaticRvLiteSession({...input, protocol:getRvLite("en"),
+    repository:Object.assign(repo,{getSessionSnapshot:async()=>saved}),
+    resumeSession:{id:first.sessionId,sessionCode:first.sessionCode,state:"Interrupted"} as never,
+    chat:async({messages})=>{prompts.push(messages.at(-1)!.content);return {content:"Observation",usage:{}};}});
+  expect(result.state).toBe("AwaitingReveal");
+  expect(prompts).toEqual(saved.profileTargetCode?.renderedPrompts.map(p=>p.content));
+  expect(snapshots.at(-1)?.protocol).toEqual(saved.protocol);
+});
+
+it("retains reported usage if a completed transport races the sketch abort",async()=>{
+  const repo=repository([]);
+  const events=vi.spyOn(repo,"appendSessionEvent");
+  let calls=0;
+  const result=await runAutomaticRvLiteSession({repository:repo,workspaceId:"w",profileId:"p",providerConfig:config,model,
+    protocol:getRvLite("en"),sessionLanguage:"en",requestedSettings:{},chat:async request=>{
+      if (++calls!==2) return {content:"Observation",usage:{}};
+      const content="Hard smooth slope, cool water below.\n|"+ "-".repeat(150);
+      request.onStreamEvent!({event:"contentDelta",data:{content}});
+      expect(request.signal?.aborted).toBe(true);
+      return {content,finishReason:"length",usage:{totalTokens:711,outputTokens:511}};
+    }});
+  expect(result.state).toBe("AwaitingReveal");
+  expect(calls).toBe(4);
+  const event=events.mock.calls.find(([,e])=>e.eventType==="VIEWER_RESPONSE" && e.metadata?.promptNumber===2);
+  expect(event?.[1].metadata).toMatchObject({partial:true,usage:{totalTokens:711},usageAccuracy:"reported"});
+});
+
+it("persists useful data but never continues the mutated native Anthropic turn",async()=>{
+  const providerConfig:ProviderConfig={...config,id:"anthropic-p",provider:"anthropic"};
+  const signed:ProviderModel={...model,providerConfigId:providerConfig.id,provider:"anthropic",modelId:"claude-fixture",route:"anthropic:claude-fixture"};
+  const log:string[]=[];
+  const repo=repository(log);
+  const events=vi.spyOn(repo,"appendSessionEvent");
+  let calls=0;
+  const result=await runAutomaticRvLiteSession({repository:repo,workspaceId:"w",profileId:"p",providerConfig,model:signed,
+    protocol:getRvLite("en"),sessionLanguage:"en",requestedSettings:{},automaticTarget:target,chat:async()=>({
+      content:++calls===1?"Ready":"Hard smooth slope, cool water below.\n|"+ "-".repeat(150),
+      reasoningDetails:structuredClone(anthropicFixture.continuationState.blocks),reasoningSource:"anthropic_thinking_blocks",usage:{}})});
+  expect(result.stopReason).toContain("Anthropic continuation");
+  expect(calls).toBe(2);
+  expect(log).not.toContain("reveal");
+  expect(events.mock.calls.find(([,e])=>e.metadata?.partial)?.[1].metadata).toMatchObject({continuationState:{status:"suppressed"}});
+});
+
+
+const auditRows = [
+  ["water", "~".repeat(300), "ascii-long-stroke", "~".repeat(64), 128],
+  ["label", "[water] " + "-/".repeat(500), "ascii-row-width", "[water] " + "-/".repeat(128), 257],
+] as const;
+for (const [name, row, rule, kept, measured] of auditRows) {
+  const block = "\x60\x60\x60text\n" + row + "\n\x60\x60\x60";
+  it(`AUDIT ${name} line`, () => {
+    expect(probe(block)).toMatchObject({ rule, measured });
+  });
+  for (const language of ["pl", "en"] as const) {
+    for (const variant of ["core", "extended"] as const) {
+      it.each([0, 7, 53])(`AUDIT ${name} ${language} ${variant} chunk %i`, async size => {
+        const log: string[] = [];
+        const repo = repository(log);
+        const append = vi.spyOn(repo, "appendSessionEvent");
+        let calls = 0;
+        const result = await runAutomaticRvLiteSession({
+          repository: repo, workspaceId: "w", profileId: "p", providerConfig: config, model,
+          protocol: getRvLite(language, variant), sessionLanguage: language, requestedSettings: {},
+          chat: async request => {
+            if (++calls < 4) return { content: "earlier observation", finishReason: "stop", usage: {} };
+            const content = "Wide dark water\n" + block;
+            if (size) {
+              for (let i = 0; i < content.length; i += size) {
+                request.onStreamEvent?.({event: "contentDelta", data: {content: content.slice(i, i + size)}});
+                if (request.signal?.aborted) throw request.signal.reason;
+              }
+              throw new Error("expected cancellation");
+            }
+            return { content, finishReason: "stop", usage: {} };
+          },
+        });
+        expect(calls).toBe(4);
+        expect(result.state).toBe("AwaitingReveal");
+        expect(log).not.toContain("reveal");
+        expect(result.transcript).toContain(kept + "\n\x60\x60\x60");
+        const saved = append.mock.calls.map(([, event]) => event).filter(e => e.eventType === "VIEWER_RESPONSE" && e.metadata?.promptNumber === 4);
+        expect(saved).toHaveLength(1);
+        expect(saved[0].metadata).toMatchObject({partial: true, sketchTruncation: {repetitionRule: rule, measured}});
+      });
+    }
+  }
+}

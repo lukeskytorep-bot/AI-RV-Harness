@@ -92,9 +92,9 @@ export function assertFocusPassesComplete(snapshot: SessionSnapshot | null, even
 }
 
 /** Each message has its own fence, longer than any fence contained in the data. */
-export function focusTranscriptContent(content: string, plan?: SessionFocusPlan): string {
+export function focusTranscriptContent(content: string, plan?: SessionFocusPlan, preserveIndent = false): string {
   if (!plan) return content;
   const longest = Math.max(2, ...(content.match(/`+/g) ?? []).map(value => value.length));
   const fence = "`".repeat(longest + 1);
-  return `${fence}text\n${content.trim()}\n${fence}`;
+  return `${fence}text\n${preserveIndent ? content.trimEnd() : content.trim()}\n${fence}`;
 }

@@ -1,6 +1,7 @@
+import { createStructuralSketchScanner, type SketchPolicy } from "./sketchPolicy";
 import { inheritAbortOwnership } from "../application/abortOwnership";
 import type { InterfaceLanguage } from "../types";
-import type { ProviderStreamEvent } from "../providers/types";
+import type { ProviderStreamEvent, ProviderUsage } from "../providers/types";
 import {
   analyzeRepetitiveOutput,
   createAsciiSketchScanner,
@@ -14,6 +15,7 @@ const STREAM_SCAN_INTERVAL_CHARS = 384;
 const STREAM_SCAN_TAIL_CHARS = 24_000;
 
 export class StreamingRepetitionRunawayError extends Error {
+  reportedUsage?: ProviderUsage;
   readonly rawContent: string;
   readonly sanitizedContent: string;
   readonly finding: RepetitionInspection;
@@ -60,12 +62,22 @@ export interface StreamingRepetitionGuard {
  */
 export function createStreamingRepetitionGuard(input: {
   parentSignal?: AbortSignal;
+  sketchPolicy?: SketchPolicy;
   language?: InterfaceLanguage;
 } = {}): StreamingRepetitionGuard {
   const controller = new AbortController();
   inheritAbortOwnership(controller.signal,input.parentSignal);
   let content = "";
-  let ascii = createAsciiSketchScanner();
+  const scanner = () => {
+    const fallback = createAsciiSketchScanner();
+    if (!input.sketchPolicy) return fallback;
+    const structural = createStructuralSketchScanner();
+    return {
+      push: (chunk: string) => structural.push(chunk) ?? fallback.push(chunk),
+      finish: () => structural.finish() ?? fallback.finish(),
+    };
+  };
+  let ascii = scanner();
   let charsSinceScan = 0;
   let providerRequestId: string | undefined;
   let detected: StreamingRepetitionRunawayError | undefined;
@@ -85,7 +97,10 @@ export function createStreamingRepetitionGuard(input: {
     pendingLine += chunk;
     for (;;) {
       const newline = pendingLine.indexOf("\n");
-      if (newline < 0) break;
+      if (newline < 0) {
+        if (input.sketchPolicy && pendingLine.length > STREAM_SCAN_TAIL_CHARS) pendingLine = pendingLine.slice(-STREAM_SCAN_TAIL_CHARS);
+        break;
+      }
       const line = pendingLine.slice(0, newline + 1);
       pendingLine = pendingLine.slice(newline + 1);
       const result = maskRepetitionLine(line, fence);
@@ -119,7 +134,7 @@ export function createStreamingRepetitionGuard(input: {
       ...localFinding,
       ...(localFinding.cutAt !== undefined ? { cutAt: scanStart + localFinding.cutAt } : {}),
     };
-    const sanitized = sanitizeRepetitiveOutput(content, input.language ?? "en", asciiFinding);
+    const sanitized = sanitizeRepetitiveOutput(content, input.language ?? "en", asciiFinding, !!input.sketchPolicy);
     // The full-content sanitizer is authoritative. If the bounded detector and
     // full classification disagree, do not abort valid evidence.
     if (!sanitized.truncated) return;
@@ -140,7 +155,7 @@ export function createStreamingRepetitionGuard(input: {
       if (parentCancelled || cleaned || detected) return;
       if (event.event === "started") {
         content = "";
-        ascii = createAsciiSketchScanner();
+        ascii = scanner();
         charsSinceScan = 0;
         providerRequestId = event.data.providerRequestId;
         fence = null;
@@ -176,10 +191,11 @@ function parentAbortReason(signal?: AbortSignal): unknown {
 
 export async function runWithStreamingRepetitionGuard<T>(input: {
   parentSignal?: AbortSignal;
+  sketchPolicy?: SketchPolicy;
   language?: InterfaceLanguage;
   execute: (signal: AbortSignal, internalOnStreamEvent: (event: ProviderStreamEvent) => void) => Promise<T>;
 }): Promise<T> {
-  const guard = createStreamingRepetitionGuard({ parentSignal: input.parentSignal, language: input.language });
+  const guard = createStreamingRepetitionGuard({ parentSignal: input.parentSignal, language: input.language, sketchPolicy: input.sketchPolicy });
   try {
     const result = await input.execute(guard.signal, guard.onStreamEvent);
     // A resolved provider call is a definitive outcome even if parent Stop/lease

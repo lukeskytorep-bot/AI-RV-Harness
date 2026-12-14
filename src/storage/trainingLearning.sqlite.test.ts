@@ -436,9 +436,9 @@ it("Training stores the shortened step 4 sketch through the real RV Lite control
  expect(sessionId).toBeDefined();
  const events = await h.repository.listSessionEvents(sessionId!);
  expect(events.find(event => event.eventType === "VIEWER_RESPONSE" && event.metadata?.promptNumber === 4)).toMatchObject({
-  content: expect.stringContaining("[SKETCH TRUNCATED"), metadata:{partial:true,accepted:true,stepId:"lite:prompt:4:viewer"},
+  content: expect.not.stringContaining("[SKETCH TRUNCATED"), metadata:{partial:true,accepted:true,stepId:"lite:prompt:4:viewer"},
  });
- expect((await h.repository.getRvSession(sessionId!))?.preRevealTranscript).toContain("[SKETCH TRUNCATED");
+ expect((await h.repository.getRvSession(sessionId!))?.preRevealTranscript).not.toContain("[SKETCH TRUNCATED");
  expect(await h.repository.getReveal(sessionId!)).toBeTruthy();
 });
 

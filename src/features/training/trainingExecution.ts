@@ -115,7 +115,7 @@ async function frozenBlindResumeInput(input: ExecuteTrainingRunInput, checkpoint
     throw new Error("Training Resume found an incompatible frozen RV Lite protocol snapshot.");
   }
   const variant = snapshot.protocol.variant ?? input.initial.protocolVariant;
-  const protocol = getRvLite(snapshot.sessionLanguage, variant);
+  const protocol = getRvLite(snapshot.sessionLanguage, variant, snapshot.protocol.contentSha256);
   if (protocol.contentSha256 !== snapshot.protocol.contentSha256 || protocol.version !== snapshot.protocol.version) {
     throw new Error("Training Resume cannot reproduce the exact frozen RV Lite protocol from this application build.");
   }

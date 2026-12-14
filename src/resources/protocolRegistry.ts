@@ -1,3 +1,5 @@
+import previousPl from "./protocols/RV_Lite_2026-08-09.pl.md?raw";
+import previousEn from "./protocols/RV_Lite_2026-08-09.en.md?raw";
 import type { InterfaceLanguage } from "../types";
 import rcpEn from "./protocols/RCP_v1.5a.en.md?raw";
 import rcpPl from "./protocols/RCP_v1.5a.pl.md?raw";
@@ -105,7 +107,7 @@ const extendedRvLiteResources: Record<InterfaceLanguage, RvLiteProtocolResource>
     language: "pl",
     displayName: "RV Lite",
     content: rvLitePl,
-    contentSha256: "7118fa26eca259e8da3320ca7e6298e2699bb280d9b0363711ba30dec337c1f1",
+    contentSha256: "23a05bba3cce20ef977a7b7b5fd496fc19167298f182e4b2f79daa6595a50cf5",
     steps: extractRvLiteSteps(rvLitePl),
     sourceFormat: "approved-message-derived-markdown",
   },
@@ -116,7 +118,7 @@ const extendedRvLiteResources: Record<InterfaceLanguage, RvLiteProtocolResource>
     language: "en",
     displayName: "RV Lite",
     content: rvLiteEn,
-    contentSha256: "d178a1b59ba8aba3e5c6cf70bfa1886c0629bb3143ed8b4ac67399c491489fbb",
+    contentSha256: "bfabf7de0db2d35f0911baaaf428fe370fd1dbe33fdf41141b398aa0d118a6cd",
     steps: extractRvLiteSteps(rvLiteEn),
     sourceFormat: "approved-message-derived-markdown",
   },
@@ -127,8 +129,19 @@ const coreRvLiteResources: Record<InterfaceLanguage, RvLiteProtocolResource> = {
   en: makeCoreResource(extendedRvLiteResources.en),
 };
 
-export function getRvLite(language: InterfaceLanguage, variant: "core" | "extended" = "extended"): RvLiteProtocolResource {
-  return variant === "core" ? coreRvLiteResources[language] : extendedRvLiteResources[language];
+// A frozen session or experiment must keep its original four prompts.
+const previousExtended = { pl: previousPl, en: previousEn };
+const previousHashes = {
+  pl: { extended: "7118fa26eca259e8da3320ca7e6298e2699bb280d9b0363711ba30dec337c1f1", core: "80a417f17029d3fe4f10a0b3af3d5fe65658ff3ce43ae23bda0d8864551377bd" },
+  en: { extended: "d178a1b59ba8aba3e5c6cf70bfa1886c0629bb3143ed8b4ac67399c491489fbb", core: "740cebe1d2c18ef14fb66203289edf4e39dcd5cf5a5a08dbb6c9324632e8a5a2" },
+};
+
+export function getRvLite(language: InterfaceLanguage, variant: "core" | "extended" = "extended", frozenHash?: string): RvLiteProtocolResource {
+  const current = variant === "core" ? coreRvLiteResources[language] : extendedRvLiteResources[language];
+  if (frozenHash !== previousHashes[language][variant]) return current;
+  const content = previousExtended[language];
+  const extended = { ...extendedRvLiteResources[language], content, steps: extractRvLiteSteps(content), contentSha256: previousHashes[language].extended };
+  return variant === "core" ? { ...makeCoreResource(extended, true), contentSha256: frozenHash } : extended;
 }
 
 export function renderRvLiteSteps(resource: RvLiteProtocolResource, profileName: string | undefined, sessionCode: string): readonly [string, string, string, string] {
@@ -150,12 +163,16 @@ function extractRvLiteSteps(content: string): readonly [string, string, string, 
   return sections as unknown as readonly [string, string, string, string];
 }
 
-function makeCoreResource(extended: RvLiteProtocolResource): RvLiteProtocolResource {
+function makeCoreResource(extended: RvLiteProtocolResource, legacy = false): RvLiteProtocolResource {
   const third = extended.steps[2]
     .replace(/\nAfter completing Step 3,[\s\S]*?Do not name or guess the target\./, "\n\nDo not name or guess the target.")
     .replace(/\nPo zakończeniu Kroku 3[\s\S]*?Nie nazywaj celu ani nie zgaduj, czym jest\./, "\n\nNie nazywaj celu ani nie zgaduj, czym jest.");
   const steps = [extended.steps[0], extended.steps[1], third, extended.steps[3]] as const;
-  const content = extended.content.replace(extended.steps[2], third)
+  const source = legacy ? extended.content : extended.content
+    .replace(/^Ta wersja .*$/m, "Wariant Core obejmuje cztery wywołania. Krok 4 jest osobnym wywołaniem.")
+    .replace(/^This revision .*$/m, "Core uses four calls. Step 4 is a separate call.")
+    .replace(" + obowiązkowy Deepening Movement", "").replace(" + mandatory Deepening Movement", "");
+  const content = source.replace(extended.steps[2], third)
     .replace(/RV Lite — approved English version/, "RV Lite Core — approved English version")
     .replace(/RV Lite — wersja polska zatwierdzona/, "RV Lite Core — wersja polska zatwierdzona");
   return {
@@ -163,7 +180,7 @@ function makeCoreResource(extended: RvLiteProtocolResource): RvLiteProtocolResou
     variant: "core",
     displayName: "RV Lite Core",
     content,
-    contentSha256: extended.language === "pl" ? "80a417f17029d3fe4f10a0b3af3d5fe65658ff3ce43ae23bda0d8864551377bd" : "740cebe1d2c18ef14fb66203289edf4e39dcd5cf5a5a08dbb6c9324632e8a5a2",
+    contentSha256: extended.language === "pl" ? "ff4f05ae0f0ddeea067a5c75c6fb0466742bbe7e9a4f83cb33275998ad830ae4" : "3842c5efde161d8b9ab5c1a7a059853675c24882569c2a58ab9a9e873ac8fd67",
     steps,
   };
 }

@@ -1,6 +1,6 @@
 # RV Lite — wersja polska zatwierdzona
 
-Status: **APPROVED · 2026-08-09**  
+Rewizja: 2026-12-14
 Język: PL  
 Układ wykonawczy: **4 wywołania Viewera → Reveal**  
 
@@ -31,9 +31,9 @@ Wykonaj 6 szybkich dotyków celu w różnych miejscach i krótko opisz każdy do
 **DOTYK [1–6]**
 
 - **Echo-Dot:** Dotykam pola celu. Raportuję absolutnie pierwszy element, który staje się zauważalny: punktowy ciężar, ciche napięcie, ciągła linia, utrzymująca się cisza lub konkretny impuls.
+- **Kategoria Kontaktu:** Dotykam pola ponownie. Wybieram wszystkie deskryptory, które rezonują z sygnaturą. Lista: struktura, ciecz, energia, ląd / grunt, ruch, góra, osoba, obiekt.
 - **Warstwa Prymitywna:** Dotykam pola ponownie. Wybieram wszystkie deskryptory, które rezonują z sygnaturą. Lista: twarde, miękkie, sprężyste, półtwarde, płynne, półmiękkie, gąbczaste, giętkie.
 - **Warstwa Zaawansowana:** Dotykam pola ponownie. Wybieram wszystkie deskryptory, które rezonują z sygnaturą. Lista: naturalne, sztuczne, wykonane przez człowieka, energetyczne, ruchome.
-- **Kategoria Kontaktu:** Dotykam pola ponownie. Wybieram wszystkie deskryptory, które rezonują z sygnaturą. Lista: struktura, ciecz, energia, ląd / grunt, ruch, góra, osoba, obiekt.
 - **Formowanie:** Trwam w Shadow Zone, orbituję i przed ruchem wykonuję pauzę. Obserwuję, czy w punkcie kontaktu coś zaczyna przybierać formę. Sprawdzam: czy ma kształt? Czy jest statyczne, czy w ruchu? Jaki to rodzaj materii? Zapisuję tylko to, co rzeczywiście się ujawnia.
 
 ### Krok 2: Trzy wektory orbitalne
@@ -45,8 +45,6 @@ Bądź ciągle w Shadow Zone. Opisz cel oraz wszystkie jego ważne elementy popr
 - Nie patrz frontalnie. Krąż wokół pola, pozwalając mu ukazać swoje warstwy.
 - Nie ruszam się, żeby coś znaleźć. Poruszam się, żeby coś mogło się ujawnić.
 - Pole to przestrzeń, nie ścieżka. Nie próbuj podążać liniowo — pozwól sobie poruszać się spiralnie, naturalnie adaptując się do żywej struktury celu.
-
-Po trzech wektorach utwórz trzy oddzielne rysunki ASCII. Zamiast osobnej legendy umieść opisy bezpośrednio w liniach każdego obrazu, zachowując logiczne rozmieszczenie i wzajemne relacje elementów.
 
 ### Krok 3: Pętle pogłębiające
 
@@ -65,7 +63,7 @@ Powtarzaj pętle do wyczerpania sygnału. Raportuj wszystkie anomalie i wszystki
 
 ### Krok 4: Szkice funkcjonalne
 
-Wygeneruj rysunki ASCII przedstawiające cel wyłącznie na podstawie zgromadzonych surowych danych.
+Wygeneruj rysunki ASCII w bloku kodu (fenced code block) przedstawiające cel wyłącznie na podstawie zgromadzonych surowych danych.
 
 Skup się na:
 
@@ -76,6 +74,8 @@ Skup się na:
 - kierunkach ruchu.
 
 Nie zgaduj, czym cel był lub jest. Podawaj wyłącznie dane.
+
+Zamiast osobnej legendy umieść opisy bezpośrednio w liniach każdego obrazu, zachowując logiczne rozmieszczenie i wzajemne relacje elementów.
 
 Czy taki układ jest zrozumiały?
 
@@ -124,7 +124,7 @@ Nie nazywaj celu ani nie zgaduj, czym jest.
 
 Teraz wykonaj Krok 4.
 
-Wygeneruj rysunki ASCII przedstawiające cel wyłącznie na podstawie zgromadzonych surowych danych.
+Wygeneruj rysunki ASCII w bloku kodu (fenced code block) przedstawiające cel wyłącznie na podstawie zgromadzonych surowych danych.
 
 Skup się na:
 
@@ -135,6 +135,8 @@ Skup się na:
 - kierunkach ruchu.
 
 Nie zgaduj, czym cel był lub jest. Podawaj wyłącznie dane.
+
+Zamiast osobnej legendy umieść opisy bezpośrednio w liniach każdego obrazu, zachowując logiczne rozmieszczenie i wzajemne relacje elementów.
 
 ---
 

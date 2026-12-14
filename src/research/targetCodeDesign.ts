@@ -26,7 +26,7 @@ export function assertTargetCodeDesign(config: ResearchConfig): void {
     const c = config.conditions.find(item => item.key === mode);
     if (!c?.targetCode || c.targetCode.mode !== mode || c.conditionInstruction || c.practiceOrder || c.customValue) throw new Error("Target-code conditions must use structural with_code/without_code modes without extra instructions.");
     assertTargetCodePolicy(c.targetCode);
-    const resource = getRvLite(config.sessionLanguage, "extended");
+    const resource = getRvLite(config.sessionLanguage, "extended", config.protocol.contentSha256);
     if (resource.contentSha256 !== config.protocol.contentSha256) throw new Error("Target-code base protocol hash mismatch.");
     targetCodeSteps(resource.steps, config.sessionLanguage, c.targetCode);
   }

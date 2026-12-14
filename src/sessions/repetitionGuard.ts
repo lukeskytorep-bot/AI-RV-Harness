@@ -8,6 +8,8 @@ export interface RepetitionInspection {
   kind?: "ascii_sketch";
   fragment?: string;
   cutAt?: number;
+  loopStart?: number;
+  measured?: number;
 }
 
 export interface SanitizedRepetitiveOutput {
@@ -142,6 +144,7 @@ export function sanitizeRepetitiveOutput(
   content: string,
   language: InterfaceLanguage = "en",
   finding = analyzeRepetitiveOutput(content),
+  cleanSketch = false,
 ): SanitizedRepetitiveOutput {
   if (finding.severity !== "stop" || finding.cutAt === undefined) {
     return { content, truncated: false, originalLength: content.length, retainedLength: content.length };
@@ -158,6 +161,10 @@ export function sanitizeRepetitiveOutput(
     let fence: RepetitionFenceState | null = null;
     for (const line of retained.split(/(?<=\n)/)) fence = maskRepetitionLine(line, fence).nextFence;
     if (fence) closingFence = "\n" + fence.marker.repeat(fence.length);
+  }
+  if (cleanSketch && finding.kind === "ascii_sketch") {
+    const body = retained + (closingFence && retained.includes("\r\n") ? "\r" : "") + closingFence;
+    return { content: body, truncated: true, originalLength: content.length, retainedLength: body.length, finding };
   }
   const sanitized = `${retained}${closingFence}${retained ? "\n\n" : ""}${marker}`;
   return {

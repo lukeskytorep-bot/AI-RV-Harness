@@ -626,10 +626,17 @@ describe("automatic RCP controller", () => {
     expect(detectRepetitiveOutput("A concise, varied response.")).toBe(false);
   });
 
-  it("keeps the versioned ASCII-sketch instruction in the first Full RCP call in both languages", () => {
-    expect(RCP_CONTROLLER_PROMPT_VERSION).toBe("1.2.0");
-    expect(rcpPhasePrompt("en", 1, "1234 5678")).toMatch(/ASCII sketch[\s\S]*fenced code block/i);
-    expect(rcpPhasePrompt("pl", 1, "1234 5678")).toMatch(/szkic ASCII[\s\S]*bloku kodu/i);
+  it("omits only the opening sketch sentence in the new RCP revision", () => {
+    expect(RCP_CONTROLLER_PROMPT_VERSION).toBe("1.3.0");
+    for (const language of ["en", "pl"] as const) for (const mode of ["with_code", "without_code"] as const) {
+      for (let phase = 1; phase <= 6; phase++) {
+        const previous = rcpPhasePrompt(language, phase, "1234 5678", mode, "1.2.0");
+        const current = rcpPhasePrompt(language, phase, "1234 5678", mode);
+        expect(current).toBe(phase === 1 ? previous.slice(0, previous.lastIndexOf("\n")) : previous);
+      }
+    }
+    expect(rcpPhasePrompt("en", 1, "1234 5678")).not.toMatch(/ASCII sketch[\s\S]*fenced code block/i);
+    expect(rcpPhasePrompt("pl", 1, "1234 5678")).not.toMatch(/szkic ASCII[\s\S]*bloku kodu/i);
     expect(rcpPhasePrompt("en", 2, "1234 5678")).not.toMatch(/ASCII sketch/i);
     expect(rcpPhasePrompt("pl", 2, "1234 5678")).not.toMatch(/szkic ASCII/i);
   });

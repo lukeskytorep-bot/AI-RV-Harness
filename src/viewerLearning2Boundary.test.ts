@@ -108,7 +108,8 @@ describe("VIEWER-LEARNING-2 boundaries", () => {
 
   it.each([
     ["Monitor", ["src/monitor", "src/features/monitor", "src/resources/systemPrompts.ts"], "87097f8e0db0e4b4da63a382bcb5f73656a50535a854c12d8c5c09c8e33e3f47", true],
-    ["protocols", ["src/protocols", "src/resources/protocolRegistry.ts", "src/resources/protocols"], "2a324ad15de07985c968622be28174daa6e74ce4edd1442c03e86c4109211263", false],
+    // RV Lite 2026-12-14 includes both frozen 2026-08-09 resources. Keep all protocol files pinned.
+    ["protocols", ["src/protocols", "src/resources/protocolRegistry.ts", "src/resources/protocols"], "9c3e6acbeb7307b3121c0404e5f5845872e9ac8233ed133433333af139025430", false],
   ] as const)("keeps %s byte-identical to the accepted base after normalizing allowed S2 wiring", (_label, roots, expected, normalizeMonitorStreaming) => {
     expect(aggregateHash([...roots], normalizeMonitorStreaming)).toBe(expected);
   });
