@@ -30,7 +30,7 @@ export function dreamingV2State(run: DreamingV2Run, rows: DreamingV2SettlementRo
   if (!analysis && (!matchesDreamingEvidenceHistory(run.snapshot.hypothesisEvidence, rows)
     || (rows.length > 0 && rows.at(-1)?.resultSha256 !== run.snapshot.hypotheses.sha256))) return "conflict";
   if (run.phase === "running" && run.expiresAt > now) return "running";
-  if (![1, 2].includes(run.snapshot.preparation.resources.consolidationProtocol ?? 0)) return "legacy";
+  if (![1, 2, 3].includes(run.snapshot.preparation.resources.consolidationProtocol ?? 0)) return "legacy";
   if (last && (outcome === null || outcome?.kind === "dispatch_unknown")) return "uncertain";
   if (review?.state === "failed" || (last?.slot === 1 && (last.operation === "reflection" || last.operation === "reconsideration")
     && mayRetryDreamingAttempt(outcome ?? null))) return "failed";
@@ -53,7 +53,7 @@ export async function inspectDreamingV2Run(input: DreamingV2ExecutionInput, run:
     const accepted = run.attempts.find(attempt => attempt.operation === stage
       && attempt.outcome?.kind === "response_received" && attempt.outcome.validation?.kind === "accepted");
     const proposal = accepted?.outcome?.kind === "response_received"
-      ? (run.snapshot.preparation.resources.consolidationProtocol === 2
+      ? ([2, 3].includes(run.snapshot.preparation.resources.consolidationProtocol ?? 0)
         ? decodeDreamingV2Json(accepted.outcome.receipt.text).value : decodeDreamingV2MemoryJson(accepted.outcome.receipt.text, stage).value) : undefined;
     const rationale = typeof proposal?.changeSummary === "string" ? proposal.changeSummary
       : typeof proposal?.summary === "string" ? proposal.summary : undefined;

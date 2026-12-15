@@ -154,6 +154,26 @@
 .dreaming-hypothesis-grid article, .dreaming-hypothesis-grid article > div { min-width: 0; overflow-wrap: anywhere; }
 .dreaming-hypothesis-grid .dreaming-disclosure { margin-top: 8px; }
 .dreaming-result-card pre { max-height: 22rem; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.dreaming-attempts-list {
+  margin: 0;
+  padding-left: 1.35rem;
+  display: grid;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--muted-strong);
+  max-height: none;
+  overflow: visible;
+  overflow-anchor: none;
+}
+.dreaming-attempts-list > li { min-width: 0; }
+.dreaming-attempts-list .dreaming-disclosure { overflow-anchor: none; }
+.dreaming-attempts-list .dreaming-disclosure pre {
+  max-height: none;
+  overflow: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .dreaming-hypotheses button[aria-pressed="true"] { border-color: var(--color-accent, currentColor); font-weight: 600; }
 
 @container dreaming-main (min-width: 600px) {

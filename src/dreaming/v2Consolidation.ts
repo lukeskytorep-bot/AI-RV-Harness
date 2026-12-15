@@ -1,9 +1,9 @@
 import { sha256Text } from "../application/sha256";
-import { estimateFieldGuideTokens, estimateViewerNoteTokens, FieldGuideCapacityError, ViewerNoteCapacityError,
+import { estimateFieldGuideTokens, estimateViewerNoteTokens, FieldGuideCapacityError, memoryCompressionTarget, ViewerNoteCapacityError,
   validateFieldGuideUpdateContent, validateViewerNoteContent } from "../aiCenter/memoryValidation";
 import { formatDreamingV2Diagnostic, type DreamingCapacityMeasurement } from "./v2Diagnostics";
-import { decodeDreamingV2AnalysisJson, decodeDreamingV2Json, decodeDreamingV2MemoryJson, DREAMING_V2_NORMALIZER_VERSION } from "./v2Json";
-import { applyDreamingPatches, insertionText, resolveDreamingHistoricalQuote, type DreamingDocumentPatch } from "./v2Fragments";
+import { decodeDreamingV2AnalysisJson, decodeDreamingV2FragmentDocumentJson, decodeDreamingV2Json, decodeDreamingV2MemoryJson, DREAMING_V2_NORMALIZER_VERSION } from "./v2Json";
+import { applyDreamingPatches, insertionText, mergeDreamingRemovalRanges, removalRangeForMergedFragment, resolveDreamingHistoricalQuote, type DreamingDocumentPatch, type DreamingTextRange } from "./v2Fragments";
 import { canonicalDreamingJson, DREAMING_V2_CONSOLIDATION_PROTOCOL, type DreamingV2Run, type DreamingV2Validation, type HypothesisRevision } from "./v2StorageContract";
 
 export type DreamingV2MemoryStage = "field_guide" | "viewer_notes";
@@ -48,7 +48,7 @@ function reflectionCandidates(run: DreamingV2Run) {
   if (attempt?.outcome?.kind !== "response_received") return new Map<string, { evidence?: Array<{ eventId: string }> }>();
   try {
     const decoded = decodeDreamingV2AnalysisJson(attempt.outcome.receipt.text, "reflection", run.snapshot.sources,
-      run.snapshot.preparation.resources.evidenceMergeVersion);
+      run.snapshot.preparation.resources.evidenceMergeVersion, run.snapshot.preparation.resources.aliasMap);
     const candidates = Array.isArray(decoded.value.candidates) ? decoded.value.candidates : [];
     return new Map(candidates.flatMap(candidate => typeof candidate?.key === "string" ? [[candidate.key, candidate]] : []));
   } catch {
@@ -297,13 +297,83 @@ type FragmentOperation =
   | { op: "insertPromotion"; key: string; after: string | null }
   | { op: "defer"; key: string; cause: typeof deferralCauses[number] }
   | { op: "replaceMaintenance"; id: string; fragmentId: string; text: string }
-  | { op: "deferMaintenance"; id: string; cause: typeof deferralCauses[number] };
+  | { op: "deferMaintenance"; id: string; cause: typeof deferralCauses[number] }
+  | { op: "condenseFragment"; fragmentId: string; text: string }
+  | { op: "mergeFragments"; targetFragmentId: string; removeFragmentIds: string[]; text: string };
+
+function isFix7Consolidation(run: DreamingV2Run) {
+  return run.snapshot.preparation.resources.consolidationProtocol === DREAMING_V2_CONSOLIDATION_PROTOCOL;
+}
+
+/**
+ * FIX7-B: If replaceMaintenance returns the complete document with byte-identical text
+ * outside the authorized fragment range, extract the exact local replacement text.
+ * Never uses semantic similarity or global whitespace stripping.
+ */
+function extractLocalMaintenanceOperations(
+  run: DreamingV2Run, stage: DreamingV2MemoryStage, task: DreamingV2DocumentTask, value: Record<string, unknown>,
+): boolean {
+  if (!isFix7Consolidation(run) || !Array.isArray(value.operations)) return false;
+  const fragmentMap = run.snapshot.preparation.resources.fragmentMaps?.[stage] ?? [];
+  const fragmentsById = new Map(fragmentMap.map(fragment => [fragment.id, fragment]));
+  const maintenanceById = new Map(task.maintenance.map(item => [item.id, item]));
+  const base = run.snapshot.preparation.memory[stage === "field_guide" ? "fieldGuide" : "viewerNotes"].content;
+  let extractedAny = false;
+  for (const entry of value.operations) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const item = entry as Record<string, unknown>;
+    if (item.op !== "replaceMaintenance" || typeof item.id !== "string"
+      || typeof item.fragmentId !== "string" || typeof item.text !== "string") continue;
+    const taskItem = maintenanceById.get(item.id);
+    if (!taskItem || (taskItem.fragmentId && taskItem.fragmentId !== item.fragmentId)) continue;
+    const target = fragmentsById.get(item.fragmentId);
+    if (!target) continue;
+    const prefix = base.slice(0, target.start);
+    const suffix = base.slice(target.end);
+    // Require non-empty untouched surroundings so a whole-document fragment is never extracted.
+    if (!prefix.trim() && !suffix.trim()) continue;
+    const original = base.slice(target.start, target.end);
+    if (item.text.length <= original.length) continue;
+    if (item.text.length < prefix.length + suffix.length) continue;
+    if (!item.text.startsWith(prefix) || !item.text.endsWith(suffix)) continue;
+    const local = item.text.slice(prefix.length, item.text.length - suffix.length);
+    // Deterministic round-trip proof: reconstructing from base + local yields the exact received text.
+    if (`${prefix}${local}${suffix}` !== item.text || !local.trim()) continue;
+    item.text = local;
+    extractedAny = true;
+  }
+  return extractedAny;
+}
+
+function measureDocumentDetailed(run: DreamingV2Run, stage: DreamingV2MemoryStage, content: string) {
+  const memory = run.snapshot.preparation.memory;
+  const capacityTokens = stage === "field_guide" ? memory.fieldGuide.capacityTokens : memory.viewerNotes.capacityTokens;
+  const estimatedTokens = measuredTokens(stage, content);
+  const utf8Bytes = new TextEncoder().encode(content).byteLength;
+  const maxBytes = capacityTokens * 5;
+  const capacity: DreamingCapacityMeasurement[] = [];
+  const errors: string[] = [];
+  if (estimatedTokens > capacityTokens) capacity.push({ name: "result", measured: estimatedTokens, limit: capacityTokens });
+  if (utf8Bytes > maxBytes) capacity.push({ name: "bytes", measured: utf8Bytes, limit: maxBytes });
+  try {
+    if (stage === "field_guide") validateFieldGuideUpdateContent(content, capacityTokens);
+    else validateViewerNoteContent(content, capacityTokens);
+  } catch (error) {
+    if (!(error instanceof FieldGuideCapacityError) && !(error instanceof ViewerNoteCapacityError)) {
+      const msg = error instanceof Error ? error.message : "Invalid complete document.";
+      if (!/UTF-8 byte limit/i.test(msg)) errors.push(msg);
+    }
+  }
+  return { fits: !capacity.length && !errors.length, estimatedTokens, capacityTokens, utf8Bytes, maxBytes, capacity, errors };
+}
 
 function inspectFragmentOperations(run: DreamingV2Run, stage: DreamingV2MemoryStage, task: DreamingV2DocumentTask, value: Record<string, unknown>) {
+  const fix7 = isFix7Consolidation(run);
+  const expectedVersion = fix7 ? 3 : 2;
   const errors: string[] = [];
   const allowedTop = ["version", "summary", "operations"];
   if (Object.keys(value).some(key => !allowedTop.includes(key))) errors.push("$: unexpected fields");
-  if (value.version !== 2) errors.push("$.version: expected 2");
+  if (value.version !== expectedVersion) errors.push(`$.version: expected ${expectedVersion}`);
   if (!isText(value.summary) || (value.summary as string).length > 2048) errors.push("$.summary: expected 1–2048 characters");
   if (!Array.isArray(value.operations)) {
     errors.push("$.operations: expected list");
@@ -318,6 +388,8 @@ function inspectFragmentOperations(run: DreamingV2Run, stage: DreamingV2MemorySt
   const maintenanceIds = new Map(task.maintenance.map(item => [item.id, item]));
   const seenPromotions = new Set<string>();
   const seenMaintenance = new Set<string>();
+  const consumedFragments = new Set<string>();
+  const removedFragments = new Map<string, string>(); // removedId -> targetFragmentId
   const operations: FragmentOperation[] = [];
   value.operations.forEach((entry, index) => {
     const path = `$.operations[${index}]`;
@@ -365,6 +437,10 @@ function inspectFragmentOperations(run: DreamingV2Run, stage: DreamingV2MemorySt
             errors.push(`${path}.fragmentId: maintenance cannot freely replace the document's only substantive content while leaving only headings`);
           }
         }
+        if (fix7 && typeof item.fragmentId === "string" && fragmentIds.has(item.fragmentId)) {
+          if (consumedFragments.has(item.fragmentId)) errors.push(`${path}.fragmentId: fragment is already modified by another operation`);
+          consumedFragments.add(item.fragmentId);
+        }
         if (!isText(item.text) || Array.from(item.text as string).length > 1200) errors.push(`${path}.text: expected 1–1200 Unicode characters`);
         operations.push({ op: "replaceMaintenance", id: item.id as string, fragmentId: item.fragmentId as string, text: item.text as string });
       } else {
@@ -374,8 +450,69 @@ function inspectFragmentOperations(run: DreamingV2Run, stage: DreamingV2MemorySt
       }
       return;
     }
-    errors.push(`${path}.op: expected insertPromotion|defer|replaceMaintenance|deferMaintenance`);
+    if (fix7 && item.op === "condenseFragment") {
+      const allowed = ["op", "fragmentId", "text"];
+      if (Object.keys(item).some(key => !allowed.includes(key))) errors.push(`${path}: unexpected fields`);
+      const target = typeof item.fragmentId === "string" ? fragmentsById.get(item.fragmentId) : undefined;
+      if (!target) errors.push(`${path}.fragmentId: expected frozen fragment ID from this document`);
+      else {
+        if (consumedFragments.has(target.id)) errors.push(`${path}.fragmentId: fragment is already modified by another operation`);
+        consumedFragments.add(target.id);
+        const original = base.slice(target.start, target.end);
+        if (!isText(item.text) || Array.from(item.text as string).length > 1200) {
+          errors.push(`${path}.text: expected 1–1200 Unicode characters`);
+        } else if (item.text.length >= original.length) {
+          errors.push(`${path}.text: condenseFragment must shorten the original fragment`);
+        }
+      }
+      operations.push({ op: "condenseFragment", fragmentId: item.fragmentId as string, text: item.text as string });
+      return;
+    }
+    if (fix7 && item.op === "mergeFragments") {
+      const allowed = ["op", "targetFragmentId", "removeFragmentIds", "text"];
+      if (Object.keys(item).some(key => !allowed.includes(key))) errors.push(`${path}: unexpected fields`);
+      const target = typeof item.targetFragmentId === "string" ? fragmentsById.get(item.targetFragmentId) : undefined;
+      if (!target) errors.push(`${path}.targetFragmentId: expected frozen fragment ID from this document`);
+      else if (consumedFragments.has(target.id)) errors.push(`${path}.targetFragmentId: fragment is already modified by another operation`);
+      else consumedFragments.add(target.id);
+      const removeIds: string[] = [];
+      if (!Array.isArray(item.removeFragmentIds) || !item.removeFragmentIds.length) {
+        errors.push(`${path}.removeFragmentIds: expected nonempty list of frozen fragment IDs`);
+      } else {
+        const localSeen = new Set<string>();
+        let combinedLength = target ? base.slice(target.start, target.end).length : 0;
+        item.removeFragmentIds.forEach((rawId, rIndex) => {
+          const rPath = `${path}.removeFragmentIds[${rIndex}]`;
+          const removed = typeof rawId === "string" ? fragmentsById.get(rawId) : undefined;
+          if (!removed) { errors.push(`${rPath}: expected frozen fragment ID from this document`); return; }
+          if (target && removed.id === target.id) { errors.push(`${rPath}: cannot remove targetFragmentId`); return; }
+          if (localSeen.has(removed.id) || consumedFragments.has(removed.id)) {
+            errors.push(`${rPath}: fragment is already consumed by another operation`); return;
+          }
+          localSeen.add(removed.id);
+          consumedFragments.add(removed.id);
+          if (target) removedFragments.set(removed.id, target.id);
+          removeIds.push(removed.id);
+          combinedLength += base.slice(removed.start, removed.end).length;
+        });
+        if (!isText(item.text) || Array.from(item.text as string).length > 1200) {
+          errors.push(`${path}.text: expected 1–1200 Unicode characters`);
+        } else if (target && removeIds.length && item.text.length >= combinedLength) {
+          errors.push(`${path}.text: mergeFragments must be shorter than the combined source fragments`);
+        }
+      }
+      operations.push({ op: "mergeFragments", targetFragmentId: item.targetFragmentId as string, removeFragmentIds: removeIds, text: item.text as string });
+      return;
+    }
+    errors.push(`${path}.op: expected ${fix7 ? "insertPromotion|defer|replaceMaintenance|deferMaintenance|condenseFragment|mergeFragments" : "insertPromotion|defer|replaceMaintenance|deferMaintenance"}`);
   });
+  if (fix7 && removedFragments.size) {
+    operations.forEach((op, index) => {
+      if (op.op === "insertPromotion" && op.after && removedFragments.has(op.after)) {
+        errors.push(`$.operations[${index}].after: fragment ${op.after} is removed by mergeFragments; anchor after ${removedFragments.get(op.after)} instead`);
+      }
+    });
+  }
   for (const key of promotionKeys) if (!seenPromotions.has(key)) errors.push(`$.operations: missing result for promotion ${key}`);
   for (const id of maintenanceIds.keys()) if (!seenMaintenance.has(id)) errors.push(`$.operations: missing result for maintenance ${id}`);
   return { errors, operations };
@@ -386,6 +523,8 @@ function fragmentOperationIdentity(entry: unknown) {
   const item = entry as Record<string, unknown>;
   if ((item.op === "insertPromotion" || item.op === "defer") && typeof item.key === "string") return `p:${item.key}`;
   if ((item.op === "replaceMaintenance" || item.op === "deferMaintenance") && typeof item.id === "string") return `m:${item.id}`;
+  if (item.op === "condenseFragment" && typeof item.fragmentId === "string") return `c:${item.fragmentId}`;
+  if (item.op === "mergeFragments" && typeof item.targetFragmentId === "string") return `g:${item.targetFragmentId}`;
   return undefined;
 }
 
@@ -395,8 +534,11 @@ function fragmentOperationIdentity(entry: unknown) {
  * restored by Harness in their original positions and cannot be changed or reordered.
  */
 function mergeAcceptedFragmentDraft(run: DreamingV2Run, stage: DreamingV2MemoryStage, task: DreamingV2DocumentTask,
-  current: Record<string, unknown>, firstRejected: string | undefined) {
+  current: Record<string, unknown>, firstRejected: string | undefined, firstRejectedReason?: string) {
   const errors: string[] = [];
+  // FIX7-E: When slot 0 was rejected for capacity, the repair MUST be allowed to modify
+  // syntactically valid operations (e.g. shorten replaceMaintenance or add condenseFragment/mergeFragments).
+  if (isFix7Consolidation(run) && firstRejectedReason === "capacity") return { value: current, errors };
   if (!firstRejected || !Array.isArray(current.operations)) return { value: current, errors };
   try {
     // Validate identities before indexing: a Map would hide duplicate or malformed repairs.
@@ -408,7 +550,8 @@ function mergeAcceptedFragmentDraft(run: DreamingV2Run, stage: DreamingV2MemoryS
       else seen.add(key);
     });
     if (errors.length) return { value: current, errors };
-    const priorDecoded = decodeDreamingV2Json(firstRejected);
+    const priorDecoded = decodeDreamingV2FragmentDocumentJson(firstRejected, run.snapshot.preparation.resources.aliasMap);
+    extractLocalMaintenanceOperations(run, stage, task, priorDecoded.value);
     const priorInspection = inspectFragmentOperations(run, stage, task, priorDecoded.value);
     const prior = Array.isArray(priorDecoded.value.operations) ? priorDecoded.value.operations : [];
     const now = current.operations;
@@ -483,6 +626,121 @@ function mergeAcceptedFragmentDraft(run: DreamingV2Run, stage: DreamingV2MemoryS
   }
 }
 
+async function materializeFragmentOperationsV3(run: DreamingV2Run, stage: DreamingV2MemoryStage, task: DreamingV2DocumentTask,
+  operations: FragmentOperation[]) {
+  const memory = run.snapshot.preparation.memory[stage === "field_guide" ? "fieldGuide" : "viewerNotes"];
+  const base = memory.content;
+  const baseSha256 = memory.sha256;
+  const fragments = run.snapshot.preparation.resources.fragmentMaps?.[stage] ?? [];
+  const byId = new Map(fragments.map(fragment => [fragment.id, fragment]));
+  const promotions = new Map(task.promotions.map((item, idx) => [item.key, { item, planIndex: idx }]));
+  const maintenance = new Map(task.maintenance.map(item => [item.id, item]));
+  const substantivePatches: DreamingDocumentPatch[] = [];
+  const auxiliaryPatches: DreamingDocumentPatch[] = [];
+  const promotedKeys: string[] = [];
+  const sourceIds = new Set<string>();
+  const deferred: DreamingV2DeferredChange[] = [];
+  const alreadyPresent: DreamingV2DeferredChange[] = [];
+  const appliedMaintenance = new Set<string>();
+  let auxiliaryCount = 0;
+
+  const addDeferred = (kind: "promotion" | "maintenance", key: string, cause: DreamingV2DeferralCause) => {
+    deferred.push({ kind, key, cause, destination: stage, baseSha256 });
+  };
+  const addAlreadyPresent = (kind: "promotion" | "maintenance", key: string) => {
+    alreadyPresent.push({ kind, key, cause: "already_present", destination: stage, baseSha256 });
+  };
+
+  // First pass: collect all non-deferred substantive and auxiliary edits without mid-loop capacity rejection.
+  // Order insertions deterministically by approved plan order so operation ordering does not change the result.
+  const insertOps: Array<{ key: string; after: string | null; planIndex: number; text: string; sourceIds: string[] }> = [];
+  const removalRanges: DreamingTextRange[] = [];
+  for (const operation of operations) {
+    if (operation.op === "defer") {
+      if (operation.cause === "already_present") addAlreadyPresent("promotion", operation.key);
+      else addDeferred("promotion", operation.key, operation.cause);
+      continue;
+    }
+    if (operation.op === "deferMaintenance") { addDeferred("maintenance", operation.id, operation.cause); continue; }
+    if (operation.op === "insertPromotion") {
+      const entry = promotions.get(operation.key)!;
+      if (hasLineBoundedExactText(base, entry.item.text)) { addAlreadyPresent("promotion", operation.key); continue; }
+      insertOps.push({ key: operation.key, after: operation.after, planIndex: entry.planIndex, text: entry.item.text, sourceIds: entry.item.sourceIds ?? [] });
+      continue;
+    }
+    if (operation.op === "replaceMaintenance") {
+      const item = maintenance.get(operation.id)!;
+      const fragment = byId.get(operation.fragmentId)!;
+      const original = base.slice(fragment.start, fragment.end);
+      if (operation.text === original) { addAlreadyPresent("maintenance", operation.id); continue; }
+      substantivePatches.push({ start: fragment.start, end: fragment.end, text: operation.text, order: 0 });
+      appliedMaintenance.add(operation.id);
+      for (const id of item.sourceIds) sourceIds.add(id);
+      continue;
+    }
+    if (operation.op === "condenseFragment") {
+      const fragment = byId.get(operation.fragmentId)!;
+      auxiliaryPatches.push({ start: fragment.start, end: fragment.end, text: operation.text, order: 0 });
+      auxiliaryCount++;
+      continue;
+    }
+    if (operation.op === "mergeFragments") {
+      const target = byId.get(operation.targetFragmentId)!;
+      auxiliaryPatches.push({ start: target.start, end: target.end, text: operation.text, order: 0 });
+      for (const removeId of operation.removeFragmentIds) {
+        const removed = byId.get(removeId)!;
+        removalRanges.push(removalRangeForMergedFragment(base, removed.start, removed.end));
+      }
+      auxiliaryCount++;
+    }
+  }
+  for (const range of mergeDreamingRemovalRanges(removalRanges)) {
+    auxiliaryPatches.push({ start: range.start, end: range.end, text: "", order: 0 });
+  }
+
+  insertOps.sort((a, b) => a.planIndex - b.planIndex);
+  const seenInsertTexts = new Set<string>();
+  for (const ins of insertOps) {
+    if (seenInsertTexts.has(ins.text)) { addAlreadyPresent("promotion", ins.key); continue; }
+    seenInsertTexts.add(ins.text);
+    const offset = ins.after === null ? 0 : byId.get(ins.after)!.end;
+    const isRootEmpty = !base.length;
+    const text = isRootEmpty ? (promotedKeys.length ? `\n${ins.text}` : ins.text) : insertionText(base, offset, ins.text);
+    substantivePatches.push({ start: offset, end: offset, text, order: ins.planIndex + 1 });
+    promotedKeys.push(ins.key);
+    for (const id of ins.sourceIds) sourceIds.add(id);
+  }
+
+  // FIX7-C: Do not persist auxiliary condensation/merge when no substantive update is applied.
+  const hasSubstantive = promotedKeys.length > 0 || appliedMaintenance.size > 0;
+  const patches = hasSubstantive ? [...substantivePatches, ...auxiliaryPatches] : [];
+  const document = applyDreamingPatches(base, patches);
+  const measurement = measureDocumentDetailed(run, stage, document);
+
+  const finalPromotedKeys = promotedKeys.filter(key => {
+    const promotion = promotions.get(key)?.item;
+    if (promotion && hasLineBoundedExactText(document, promotion.text)) return true;
+    addDeferred("promotion", key, "invalidated");
+    return false;
+  });
+  const finalAlreadyPresent = alreadyPresent.filter(item => {
+    if (item.kind !== "promotion") return true;
+    const promotion = promotions.get(item.key)?.item;
+    if (promotion && hasLineBoundedExactText(document, promotion.text)) return true;
+    addDeferred("promotion", item.key, "invalidated");
+    return false;
+  });
+  sourceIds.clear();
+  for (const key of finalPromotedKeys) for (const id of promotions.get(key)?.item.sourceIds ?? []) sourceIds.add(id);
+  for (const id of appliedMaintenance) for (const sourceId of maintenance.get(id)?.sourceIds ?? []) sourceIds.add(sourceId);
+  return {
+    document, documentSha256: await sha256Text(document), estimatedTokens: measurement.estimatedTokens, measurement,
+    promotedKeys: finalPromotedKeys, sourceIds: [...sourceIds], deferred, alreadyPresent: finalAlreadyPresent,
+    auxiliaryApplied: hasSubstantive ? auxiliaryCount : 0,
+    changeSummary: `Applied ${patches.length} fragment operation${patches.length === 1 ? "" : "s"}${hasSubstantive && auxiliaryCount ? ` (including ${auxiliaryCount} reorganization)` : ""}; already present ${finalAlreadyPresent.length}; deferred ${deferred.length}.`,
+  };
+}
+
 async function materializeFragmentOperations(run: DreamingV2Run, stage: DreamingV2MemoryStage, task: DreamingV2DocumentTask,
   operations: FragmentOperation[]) {
   const memory = run.snapshot.preparation.memory[stage === "field_guide" ? "fieldGuide" : "viewerNotes"];
@@ -527,6 +785,7 @@ async function materializeFragmentOperations(run: DreamingV2Run, stage: Dreaming
       for (const id of promotion.sourceIds ?? []) sourceIds.add(id);
       continue;
     }
+    if (operation.op !== "replaceMaintenance") continue;
     const item = maintenance.get(operation.id)!;
     const fragment = byId.get(operation.fragmentId)!;
     if (replacementRanges.some(range => fragment.start < range.end && fragment.end > range.start)) {
@@ -566,21 +825,104 @@ async function materializeFragmentOperations(run: DreamingV2Run, stage: Dreaming
     changeSummary: `Applied ${patches.length} fragment operation${patches.length === 1 ? "" : "s"}; already present ${finalAlreadyPresent.length}; deferred ${deferred.length}.` };
 }
 
-async function validateFragmentDocument(run: DreamingV2Run, stage: DreamingV2MemoryStage, task: DreamingV2DocumentTask, raw: string, firstRejected?: string) {
-  const reject = (reason: "invalid_json" | "invalid_schema", diagnostic: string) =>
+function formatFix7CapacityGuidance(
+  language: "pl" | "en", stage: DreamingV2MemoryStage, measured: number, limit: number, utf8Bytes: number, maxBytes: number,
+  explicitCapacityDeferral: boolean,
+) {
+  const pl = language === "pl";
+  const docName = stage === "field_guide" ? "Field Guide" : "Viewer Notes";
+  const target = memoryCompressionTarget(limit);
+  const lines: string[] = [];
+  if (measured > limit) {
+    const deficit = measured - limit;
+    lines.push(pl
+      ? `Po zastosowaniu zmian dokument ${docName} ma ${measured} szacowane tokeny przy limicie ${limit}. Odzyskaj co najmniej ${deficit} tokenów (zalecany bezpieczny zapas: cel ${target} tokenów). Skróć zmieniony punkt lub skondensuj/scal inne dozwolone fragmenty (condenseFragment/mergeFragments), zachowując ich sens. Zwróć tylko operacje dla ${docName} i dozwolonych identyfikatorów. Nie zwracaj całego dokumentu.`
+      : `After applying changes, ${docName} has ${measured} estimated tokens against the ${limit} token limit. Reclaim at least ${deficit} tokens (recommended safety margin target: ${target} tokens). Shorten the edited item or condense/merge other allowed fragments (condenseFragment/mergeFragments) while preserving meaning. Return only operations for ${docName} and allowed IDs. Do not return the full document.`);
+  }
+  if (utf8Bytes > maxBytes) {
+    const byteDeficit = utf8Bytes - maxBytes;
+    lines.push(pl
+      ? `Przekroczono limit bajtów UTF-8: ${utf8Bytes} / ${maxBytes} bajtów (deficyt ${byteDeficit} bajtów). Skróć treść dokumentu.`
+      : `UTF-8 byte limit exceeded: ${utf8Bytes} / ${maxBytes} bytes (deficit ${byteDeficit} bytes). Shorten document text.`);
+  }
+  if (explicitCapacityDeferral && measured <= limit && utf8Bytes <= maxBytes) {
+    lines.push(pl
+      ? `Nie odraczaj zmian z powodu pojemności w pierwszej próbie. Dokument ${docName} ma obecnie ${measured} / ${limit} tokenów (zalecany zapas: ${target}). Zaproponuj reorganizację pamięci przez condenseFragment lub mergeFragments, aby zmieścić zatwierdzone zmiany.`
+      : `Do not defer changes for capacity on the first attempt. ${docName} currently uses ${measured} / ${limit} tokens (recommended margin target: ${target}). Propose memory reorganization via condenseFragment or mergeFragments to fit the approved changes.`);
+  }
+  return lines;
+}
+
+async function validateFragmentDocument(
+  run: DreamingV2Run, stage: DreamingV2MemoryStage, task: DreamingV2DocumentTask, raw: string,
+  firstRejected?: string, firstRejectedReason?: string, slot?: 0 | 1,
+) {
+  const fix7 = isFix7Consolidation(run);
+  const reject = (reason: "invalid_json" | "invalid_schema" | "capacity", diagnostic: string) =>
     ({ validation: { kind: "rejected", reason, diagnostic } satisfies DreamingV2Validation } as const);
   let decoded;
-  try { decoded = decodeDreamingV2Json(raw); }
+  try { decoded = decodeDreamingV2FragmentDocumentJson(raw, run.snapshot.preparation.resources.aliasMap); }
   catch { return reject("invalid_json", "Expected one complete unambiguous JSON object."); }
-  const merged = mergeAcceptedFragmentDraft(run, stage, task, decoded.value, firstRejected);
+  const extracted = extractLocalMaintenanceOperations(run, stage, task, decoded.value);
+  if (extracted) decoded.operations.push("local_maintenance_extract");
+  const effectiveSlot: 0 | 1 = slot ?? (firstRejected !== undefined ? 1 : 0);
+  const merged = mergeAcceptedFragmentDraft(run, stage, task, decoded.value, firstRejected, firstRejectedReason);
   const inspected = inspectFragmentOperations(run, stage, task, merged.value);
   inspected.errors.push(...merged.errors);
-  if (inspected.errors.length) return reject("invalid_schema", formatDreamingV2Diagnostic(run.snapshot.language, [], inspected.errors));
+  if (inspected.errors.length) {
+    if (fix7) {
+      const pl = run.snapshot.language === "pl";
+      const docName = stage === "field_guide" ? "Field Guide" : "Viewer Notes";
+      const allowedPromos = task.promotions.map(item => item.key);
+      const allowedMaint = task.maintenance.map(item => item.fragmentId ? `${item.id}->${item.fragmentId}` : item.id);
+      const extraDetails = [
+        pl ? `Dozwolone dla ${docName}: promocje=${JSON.stringify(allowedPromos)}, maintenance=${JSON.stringify(allowedMaint)}. Usuń obce operacje i nieznane identyfikatory.`
+          : `Allowed for ${docName}: promotions=${JSON.stringify(allowedPromos)}, maintenance=${JSON.stringify(allowedMaint)}. Remove foreign operations and unknown IDs.`,
+      ];
+      const extraMeasurements: DreamingCapacityMeasurement[] = [];
+      // If there are valid operations among the returned ones, check whether they also exceed capacity.
+      const validOps = inspected.operations.filter((_op, idx) => !inspected.errors.some(err => err.startsWith(`$.operations[${idx}]`)));
+      if (validOps.length) {
+        try {
+          const probe = await materializeFragmentOperationsV3(run, stage, task, validOps);
+          if (!probe.measurement.fits) {
+            extraMeasurements.push(...probe.measurement.capacity);
+            extraDetails.push(...formatFix7CapacityGuidance(
+              run.snapshot.language, stage, probe.measurement.estimatedTokens, probe.measurement.capacityTokens,
+              probe.measurement.utf8Bytes, probe.measurement.maxBytes, false,
+            ));
+          }
+        } catch { /* Non-materializable partial ops do not invent a measurement. */ }
+      }
+      return reject("invalid_schema", formatDreamingV2Diagnostic(run.snapshot.language, extraMeasurements, [...inspected.errors, ...extraDetails]));
+    }
+    return reject("invalid_schema", formatDreamingV2Diagnostic(run.snapshot.language, [], inspected.errors));
+  }
   const canonical = canonicalDreamingJson(merged.value);
   const acceptedSha256 = await sha256Text(canonical);
   const canonicalSha256 = await sha256Text(canonicalDreamingJson(decoded.value));
   const repair = acceptedSha256 !== canonicalSha256 && firstRejected && "refs" in merged && merged.refs
     ? { firstRawSha256: await sha256Text(firstRejected), refs: merged.refs } : undefined;
+  if (fix7) {
+    const materialized = await materializeFragmentOperationsV3(run, stage, task, inspected.operations);
+    const { measurement } = materialized;
+    const explicitCapacityDeferral = inspected.operations.some(op =>
+      (op.op === "defer" || op.op === "deferMaintenance") && op.cause === "capacity");
+    if (!measurement.fits || (effectiveSlot === 0 && explicitCapacityDeferral)) {
+      const guidance = formatFix7CapacityGuidance(
+        run.snapshot.language, stage, measurement.estimatedTokens, measurement.capacityTokens,
+        measurement.utf8Bytes, measurement.maxBytes, effectiveSlot === 0 && explicitCapacityDeferral,
+      );
+      return reject(
+        measurement.capacity.length || explicitCapacityDeferral ? "capacity" : "invalid_schema",
+        formatDreamingV2Diagnostic(run.snapshot.language, measurement.capacity, [...guidance, ...measurement.errors]),
+      );
+    }
+    const validation: DreamingV2Validation = { kind: "accepted", acceptedSha256, ...(repair ? { repair } : {}), normalization: {
+      version: DREAMING_V2_NORMALIZER_VERSION, operations: decoded.operations, rawSha256: await sha256Text(raw), canonicalSha256,
+    } };
+    return { validation, value: { canonical, ...materialized } } as const;
+  }
   const materialized = await materializeFragmentOperations(run, stage, task, inspected.operations);
   const validation: DreamingV2Validation = { kind: "accepted", acceptedSha256, ...(repair ? { repair } : {}), normalization: {
     version: DREAMING_V2_NORMALIZER_VERSION, operations: decoded.operations, rawSha256: await sha256Text(raw), canonicalSha256,
@@ -589,9 +931,10 @@ async function validateFragmentDocument(run: DreamingV2Run, stage: DreamingV2Mem
 }
 
 export async function validateDreamingV2Document(run: DreamingV2Run, stage: DreamingV2MemoryStage, task: DreamingV2DocumentTask,
-  raw: string, firstRejected?: string) {
-  if (run.snapshot.preparation.resources.consolidationProtocol === DREAMING_V2_CONSOLIDATION_PROTOCOL) {
-    return validateFragmentDocument(run, stage, task, raw, firstRejected);
+  raw: string, firstRejected?: string, firstRejectedReason?: string, slot?: 0 | 1) {
+  const protocol = run.snapshot.preparation.resources.consolidationProtocol;
+  if (protocol === 2 || protocol === DREAMING_V2_CONSOLIDATION_PROTOCOL) {
+    return validateFragmentDocument(run, stage, task, raw, firstRejected, firstRejectedReason, slot);
   }
   const reject = (reason: "invalid_json" | "invalid_schema" | "capacity", diagnostic: string) =>
     ({ validation: { kind: "rejected", reason, diagnostic } satisfies DreamingV2Validation } as const);

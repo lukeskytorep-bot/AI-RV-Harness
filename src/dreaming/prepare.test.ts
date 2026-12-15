@@ -483,11 +483,11 @@ describe("D2-2 Dreaming V2 preparation", () => {
     }));
     history.mockResolvedValue({ rows: [], catalog: await makeHypothesisCatalog(1, active, []) });
     const preview = await prepareDreamingV2(input);
-    expect(preview.blockers).toContain("hypothesis_capacity");
-    expect(preview.hypothesisContextTokens).toBeGreaterThan(8192);
+    expect(preview.blockers).not.toContain("hypothesis_capacity");
+    expect(preview.hypothesisContextTokens).toBeLessThanOrEqual(8192);
+    expect(preview.snapshot.preparation.resources.hypothesisView?.omittedIds.length).toBeGreaterThan(0);
     expect(preview.snapshot.hypotheses.active).toEqual(active);
-    expect(preview.snapshotSha256).toBeNull();
-    await expect(startPreparedDreamingV2(input, preview)).rejects.toThrow();
+    expect(preview.snapshotSha256).not.toBeNull();
     expect(createV2).not.toHaveBeenCalled();
   });
 

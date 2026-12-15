@@ -1,7 +1,8 @@
 import { assertDreamingText } from "./run";
+import { resolveDreamingAlias, type DreamingV2AliasMap } from "./v2Aliases";
 
 export const DREAMING_V2_NORMALIZER_VERSION = 1;
-export type DreamingV2JsonOperation = "bom" | "outer_whitespace" | "fence" | "trailing_commas" | "document_alias" | "source_alias" | "evidence_merge";
+export type DreamingV2JsonOperation = "bom" | "outer_whitespace" | "fence" | "trailing_commas" | "document_alias" | "source_alias" | "short_alias" | "evidence_merge" | "local_maintenance_extract";
 
 export interface DreamingV2EvidenceMergeDetail {
   path: string;
@@ -116,12 +117,26 @@ export function decodeDreamingV2MemoryJson(raw: string, stage: "field_guide" | "
   return decoded;
 }
 
+export function decodeDreamingV2ReviewJson(raw: string, aliasMap?: DreamingV2AliasMap) {
+  const decoded = decodeDreamingV2Json(raw);
+  if (!aliasMap || decoded.value.action !== "DONE" || !Array.isArray(decoded.value.sourceIds)) return decoded;
+  let changed = false;
+  decoded.value.sourceIds = decoded.value.sourceIds.map(item => {
+    const resolved = resolveDreamingAlias(item, "session", aliasMap);
+    if (resolved?.wasAlias) { changed = true; return resolved.resolved; }
+    return item;
+  });
+  if (changed) decoded.operations.push("short_alias");
+  return decoded;
+}
+
 /** Recover the session-prefix substitution only when it names exactly one supplied event. */
 export function decodeDreamingV2AnalysisJson(
   raw: string,
   stage: "reflection" | "reconsideration",
   sources: readonly { eventId: string; sessionId: string }[],
   evidenceMergeVersion?: 1,
+  aliasMap?: DreamingV2AliasMap,
 ) {
   const decoded = decodeDreamingV2Json(raw);
   const result = decoded as typeof decoded & {
@@ -130,7 +145,63 @@ export function decodeDreamingV2AnalysisJson(
   };
   const knownEvents = new Set(sources.map(source => source.eventId));
   const entries = stage === "reflection" ? decoded.value.candidates : decoded.value.decisions;
-  if (!Array.isArray(entries)) return result;
+
+  let shortAliasChanged = false;
+  if (aliasMap) {
+    if (Array.isArray(entries)) {
+      for (const entry of entries) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+        const record = entry as Record<string, unknown>;
+        const resolvedKey = resolveDreamingAlias(record.key, "hypothesis", aliasMap);
+        if (resolvedKey?.wasAlias) { record.key = resolvedKey.resolved; shortAliasChanged = true; }
+        const candidate = (stage === "reflection" ? record : (record.candidate ?? record.revise)) as Record<string, unknown> | undefined;
+        if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+          if (stage === "reconsideration" && typeof candidate.key === "string") {
+            const cKey = resolveDreamingAlias(candidate.key, "hypothesis", aliasMap);
+            if (cKey?.wasAlias) { candidate.key = cKey.resolved; shortAliasChanged = true; }
+          }
+          if (typeof candidate.relatedHypothesisId === "string") {
+            const rel = resolveDreamingAlias(candidate.relatedHypothesisId, "hypothesis", aliasMap);
+            if (rel?.wasAlias) { candidate.relatedHypothesisId = rel.resolved; shortAliasChanged = true; }
+          }
+          if (Array.isArray(candidate.evidence)) {
+            for (const citation of candidate.evidence) {
+              if (!citation || typeof citation !== "object" || Array.isArray(citation)) continue;
+              const ev = resolveDreamingAlias((citation as Record<string, unknown>).eventId, "event", aliasMap);
+              if (ev?.wasAlias) { (citation as Record<string, unknown>).eventId = ev.resolved; shortAliasChanged = true; }
+            }
+          }
+        }
+        if (stage === "reconsideration" && record.promotion && typeof record.promotion === "object" && !Array.isArray(record.promotion)) {
+          const promo = record.promotion as Record<string, unknown>;
+          if (Array.isArray(promo.requiresGuideKeys)) {
+            promo.requiresGuideKeys = promo.requiresGuideKeys.map(dep => {
+              const res = resolveDreamingAlias(dep, "hypothesis", aliasMap);
+              if (res?.wasAlias) { shortAliasChanged = true; return res.resolved; }
+              return dep;
+            });
+          }
+        }
+      }
+    }
+    if (stage === "reconsideration" && Array.isArray(decoded.value.maintenance)) {
+      for (const item of decoded.value.maintenance) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+        const m = item as Record<string, unknown>;
+        if (Array.isArray(m.sourceIds)) {
+          m.sourceIds = m.sourceIds.map(sid => {
+            const res = resolveDreamingAlias(sid, "session", aliasMap);
+            if (res?.wasAlias) { shortAliasChanged = true; return res.resolved; }
+            return sid;
+          });
+        }
+      }
+    }
+  }
+  if (!Array.isArray(entries)) {
+    if (shortAliasChanged) decoded.operations.push("short_alias");
+    return result;
+  }
 
   let changed = false;
   for (const entry of entries) {
@@ -148,6 +219,7 @@ export function decodeDreamingV2AnalysisJson(
     }
   }
   if (changed) decoded.operations.push("source_alias");
+  if (shortAliasChanged) decoded.operations.push("short_alias");
   if (evidenceMergeVersion !== 1 || decoded.value.version !== 3) return result;
 
   const details: DreamingV2EvidenceMergeDetail[] = [];
@@ -206,4 +278,20 @@ export function decodeDreamingV2AnalysisJson(
   if (details.length) result.evidenceMergeDetails = details;
   if (mergeIssues.length) result.evidenceMergeIssues = mergeIssues;
   return result;
+}
+
+export function decodeDreamingV2FragmentDocumentJson(raw: string, aliasMap?: DreamingV2AliasMap) {
+  const decoded = decodeDreamingV2Json(raw);
+  if (!aliasMap || !Array.isArray(decoded.value.operations)) return decoded;
+  let changed = false;
+  for (const entry of decoded.value.operations) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const item = entry as Record<string, unknown>;
+    if ((item.op === "insertPromotion" || item.op === "defer") && typeof item.key === "string") {
+      const resolved = resolveDreamingAlias(item.key, "hypothesis", aliasMap);
+      if (resolved?.wasAlias) { item.key = resolved.resolved; changed = true; }
+    }
+  }
+  if (changed) decoded.operations.push("short_alias");
+  return decoded;
 }

@@ -240,7 +240,16 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
         return;
       }
       const current = await loadV2(row.run);
-      if (action === "approve" && current.retry) await repository.dreamingV2.approveUnknown(input.scope, input.runId, current.run.revision, retryReason);
+      if (action === "approve") {
+        if (!current.retry || current.run.id !== row.run.id || current.run.revision !== row.run.revision
+          || current.run.attempts.length !== row.run.attempts.length) {
+          throw new Error(pl ? "Stan przebiegu zmienił się od chwili wyświetlenia. Odśwież i sprawdź aktualną próbę." : "Run state changed since it was displayed. Refresh and verify the current attempt.");
+        }
+        await repository.dreamingV2.approveUnknown(
+          input.scope, input.runId, row.run.revision, retryReason,
+          row.run.attempts.length > 0 ? row.run.attempts.length - 1 : undefined,
+        );
+      }
       if (action === "cancel" && current.canCancel) await repository.dreamingV2.cancel(input.scope, input.runId, current.run.revision);
       const next = action === "open" ? current : await loadV2(row.run);
       showRun();

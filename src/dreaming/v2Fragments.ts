@@ -206,7 +206,11 @@ export interface DreamingDocumentFragment extends DreamingTextRange {
   text: string;
   sha256: string;
   kind: "heading" | "list_item" | "paragraph" | "code";
+  oversized?: boolean;
 }
+
+export const DREAMING_MAX_FRAGMENT_CHARS = 1200;
+const DREAMING_SPLIT_TARGET_CHARS = 960;
 
 function lineRanges(content: string) {
   const result: Array<{ start: number; end: number; bodyEnd: number; text: string }> = [];
@@ -222,44 +226,139 @@ function lineRanges(content: string) {
   return result;
 }
 
+function unicodeLength(text: string) {
+  return Array.from(text).length;
+}
+
+/** Find safe split offsets inside a block (never inside code, Markdown links, URLs, words or surrogate pairs). */
+function safeSplitOffsets(block: string): { lines: number[]; sentences: number[] } {
+  const { protectedPositions } = compatibilityMasks(block);
+  // Also protect bare http(s) URLs from being split mid-link.
+  for (const match of block.matchAll(/https?:\/\/\S+/g)) {
+    const start = match.index ?? 0;
+    for (let i = start; i < start + match[0].length; i++) protectedPositions.add(i);
+  }
+  const lines: number[] = [];
+  const sentences: number[] = [];
+  for (let i = 0; i < block.length; i++) {
+    const code = block.charCodeAt(i);
+    if (code >= 0xD800 && code <= 0xDBFF) { i++; continue; }
+    if (protectedPositions.has(i)) continue;
+    const ch = block[i];
+    if (ch === "\n") {
+      if (i > 0 && i + 1 < block.length) lines.push(i + 1);
+      continue;
+    }
+    if ((ch === "." || ch === "!" || ch === "?" || ch === "…" || ch === ";")
+      && i + 1 < block.length && (block[i + 1] === " " || block[i + 1] === "\t")
+      && !protectedPositions.has(i + 1)) {
+      let next = i + 1;
+      while (next < block.length && (block[next] === " " || block[next] === "\t")) next++;
+      if (next < block.length && !protectedPositions.has(next)) sentences.push(next);
+    }
+  }
+  return { lines, sentences };
+}
+
+function splitLongSpan(content: string, start: number, end: number, kind: DreamingDocumentFragment["kind"]):
+  Array<{ start: number; end: number; kind: DreamingDocumentFragment["kind"]; oversized?: boolean }> {
+  const raw = content.slice(start, end);
+  if (kind === "code" || kind === "heading" || unicodeLength(raw) <= DREAMING_SPLIT_TARGET_CHARS) {
+    return [{ start, end, kind, ...(unicodeLength(raw) > DREAMING_MAX_FRAGMENT_CHARS ? { oversized: true } : {}) }];
+  }
+  const { lines, sentences } = safeSplitOffsets(raw);
+  const candidates = [...new Set([...lines, ...sentences])].sort((a, b) => a - b);
+  if (!candidates.length) {
+    return [{ start, end, kind, ...(unicodeLength(raw) > DREAMING_MAX_FRAGMENT_CHARS ? { oversized: true } : {}) }];
+  }
+  const chunks: Array<{ start: number; end: number; kind: DreamingDocumentFragment["kind"]; oversized?: boolean }> = [];
+  let cursor = 0;
+  while (cursor < raw.length) {
+    const remaining = raw.slice(cursor);
+    if (unicodeLength(remaining) <= DREAMING_SPLIT_TARGET_CHARS) {
+      let pieceEnd = raw.length;
+      while (pieceEnd > cursor && (raw[pieceEnd - 1] === "\n" || raw[pieceEnd - 1] === "\r" || raw[pieceEnd - 1] === " " || raw[pieceEnd - 1] === "\t")) pieceEnd--;
+      if (pieceEnd > cursor) chunks.push({ start: start + cursor, end: start + pieceEnd, kind });
+      break;
+    }
+    // Prefer the latest safe boundary that keeps the chunk within target, or at least <= max.
+    let chosen: number | undefined;
+    for (const boundary of candidates) {
+      if (boundary <= cursor) continue;
+      const len = unicodeLength(raw.slice(cursor, boundary).trimEnd());
+      if (len <= DREAMING_SPLIT_TARGET_CHARS) chosen = boundary;
+      else if (chosen === undefined && len <= DREAMING_MAX_FRAGMENT_CHARS) chosen = boundary;
+      else break;
+    }
+    if (chosen === undefined) {
+      // No safe boundary within limit; keep indivisible tail as oversized rather than splitting mid-word/code/link.
+      let pieceEnd = raw.length;
+      while (pieceEnd > cursor && (raw[pieceEnd - 1] === "\n" || raw[pieceEnd - 1] === "\r")) pieceEnd--;
+      if (pieceEnd > cursor) {
+        const piece = raw.slice(cursor, pieceEnd);
+        chunks.push({ start: start + cursor, end: start + pieceEnd, kind, ...(unicodeLength(piece) > DREAMING_MAX_FRAGMENT_CHARS ? { oversized: true } : {}) });
+      }
+      break;
+    }
+    let pieceEnd = chosen;
+    while (pieceEnd > cursor && (raw[pieceEnd - 1] === "\n" || raw[pieceEnd - 1] === "\r" || raw[pieceEnd - 1] === " " || raw[pieceEnd - 1] === "\t")) pieceEnd--;
+    if (pieceEnd > cursor) chunks.push({ start: start + cursor, end: start + pieceEnd, kind });
+    cursor = chosen;
+  }
+  return chunks.length ? chunks : [{ start, end, kind, ...(unicodeLength(raw) > DREAMING_MAX_FRAGMENT_CHARS ? { oversized: true } : {}) }];
+}
+
 /** Split Markdown into stable editable blocks without injecting IDs into memory. */
-export async function buildDreamingFragmentMap(content: string, prefix: "FG" | "VN") {
+export async function buildDreamingFragmentMap(content: string, prefix: "FG" | "VN", version: 1 | 2 = 2) {
   const lines = lineRanges(content);
-  const spans: Array<{ start: number; end: number; kind: DreamingDocumentFragment["kind"] }> = [];
+  const spans: Array<{ start: number; end: number; kind: DreamingDocumentFragment["kind"]; oversized?: boolean }> = [];
   let paragraphStart: number | undefined;
   let paragraphEnd: number | undefined;
   let paragraphKind: DreamingDocumentFragment["kind"] = "paragraph";
+  let fenceMarker: "```" | "~~~" | undefined;
   let fenceStart: number | undefined;
 
   const flush = () => {
     if (paragraphStart !== undefined && paragraphEnd !== undefined && paragraphEnd > paragraphStart) {
-      spans.push({ start: paragraphStart, end: paragraphEnd, kind: paragraphKind });
+      if (version === 2) spans.push(...splitLongSpan(content, paragraphStart, paragraphEnd, paragraphKind));
+      else spans.push({ start: paragraphStart, end: paragraphEnd, kind: paragraphKind });
     }
     paragraphStart = paragraphEnd = undefined;
     paragraphKind = "paragraph";
   };
 
+  const listPattern = version === 2
+    ? /^\s*(?:[•●▪◦\-+*]|\d+[.)])\s+/
+    : /^\s*(?:[-+*]|\d+[.)])\s+/;
+
   for (const line of lines) {
     const trimmed = line.text.trim();
-    const fence = /^\s*```/.test(line.text);
+    const fenceMatch = version === 2 ? /^\s*(```|~~~)/.exec(line.text) : /^\s*(```)/.exec(line.text);
+    const marker = fenceMatch?.[1] as "```" | "~~~" | undefined;
     if (fenceStart !== undefined) {
-      if (fence) {
-        spans.push({ start: fenceStart, end: line.bodyEnd, kind: "code" });
+      if (marker && marker === fenceMarker) {
+        const text = content.slice(fenceStart, line.bodyEnd);
+        spans.push({ start: fenceStart, end: line.bodyEnd, kind: "code",
+          ...(version === 2 && unicodeLength(text) > DREAMING_MAX_FRAGMENT_CHARS ? { oversized: true } : {}) });
         fenceStart = undefined;
+        fenceMarker = undefined;
       }
       continue;
     }
-    if (fence) {
+    if (marker) {
       flush();
       fenceStart = line.start;
+      fenceMarker = marker;
       continue;
     }
     if (!trimmed) { flush(); continue; }
     const heading = /^\s{0,3}#{1,6}\s+/.test(line.text);
-    const list = /^\s*(?:[-+*]|\d+[.)])\s+/.test(line.text);
+    const list = listPattern.test(line.text);
     if (heading) {
       flush();
-      spans.push({ start: line.start, end: line.bodyEnd, kind: "heading" });
+      const text = content.slice(line.start, line.bodyEnd);
+      spans.push({ start: line.start, end: line.bodyEnd, kind: "heading",
+        ...(version === 2 && unicodeLength(text) > DREAMING_MAX_FRAGMENT_CHARS ? { oversized: true } : {}) });
       continue;
     }
     if (list) {
@@ -273,13 +372,22 @@ export async function buildDreamingFragmentMap(content: string, prefix: "FG" | "
     paragraphEnd = line.bodyEnd;
   }
   flush();
-  if (fenceStart !== undefined) spans.push({ start: fenceStart, end: content.length, kind: "code" });
+  if (fenceStart !== undefined) {
+    const text = content.slice(fenceStart, content.length);
+    spans.push({ start: fenceStart, end: content.length, kind: "code",
+      ...(version === 2 && unicodeLength(text) > DREAMING_MAX_FRAGMENT_CHARS ? { oversized: true } : {}) });
+  }
 
   const fragments: DreamingDocumentFragment[] = [];
   for (let index = 0; index < spans.length; index++) {
     const span = spans[index];
     const text = content.slice(span.start, span.end);
-    fragments.push({ id: `${prefix}-${String(index + 1).padStart(3, "0")}`, ...span, text, sha256: await sha256Text(text) });
+    fragments.push({
+      id: `${prefix}-${String(index + 1).padStart(3, "0")}`,
+      start: span.start, end: span.end, kind: span.kind,
+      ...(span.oversized ? { oversized: true } : {}),
+      text, sha256: await sha256Text(text),
+    });
   }
   return fragments;
 }
@@ -307,4 +415,31 @@ export function applyDreamingPatches(base: string, patches: DreamingDocumentPatc
   let result = base;
   for (const patch of sorted) result = result.slice(0, patch.start) + patch.text + result.slice(patch.end);
   return result;
+}
+
+/** Compute the exact removal range (including one adjacent line separator) for a merged-away fragment. */
+export function removalRangeForMergedFragment(base: string, start: number, end: number): DreamingTextRange {
+  if (end < base.length && base[end] === "\r" && base[end + 1] === "\n") return { start, end: end + 2 };
+  if (end < base.length && base[end] === "\n") return { start, end: end + 1 };
+  if (start >= 2 && base[start - 2] === "\r" && base[start - 1] === "\n") return { start: start - 2, end };
+  if (start >= 1 && base[start - 1] === "\n") return { start: start - 1, end };
+  return { start, end };
+}
+
+/**
+ * Coalesce overlapping or touching removal ranges (e.g. adjacent trailing fragments
+ * whose separator ranges share the newline before the last fragment) so they never
+ * collide during patch application.
+ */
+export function mergeDreamingRemovalRanges(ranges: readonly DreamingTextRange[]): DreamingTextRange[] {
+  if (ranges.length <= 1) return ranges.map(range => ({ start: range.start, end: range.end }));
+  const sorted = [...ranges].sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: DreamingTextRange[] = [{ start: sorted[0].start, end: sorted[0].end }];
+  for (let index = 1; index < sorted.length; index++) {
+    const current = sorted[index];
+    const previous = merged[merged.length - 1];
+    if (current.start <= previous.end) previous.end = Math.max(previous.end, current.end);
+    else merged.push({ start: current.start, end: current.end });
+  }
+  return merged;
 }

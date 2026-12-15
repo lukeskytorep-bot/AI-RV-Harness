@@ -97,7 +97,7 @@ export class BrowserDreamingV2Store implements DreamingV2Store {
       const { catalog } = await replayHypothesisHistory(rows);
       const reserving = run.attempts.length > previous.attempts.length;
       const settled = rows.some(row => row.runId === run.id && !row.stage);
-      if (settled && [1, 2].includes(run.snapshot.preparation.resources.consolidationProtocol ?? 0)) {
+      if (settled && [1, 2, 3].includes(run.snapshot.preparation.resources.consolidationProtocol ?? 0)) {
         const stage = run.attempts.at(-1)?.operation;
         return !reserving || ((stage === "field_guide" || stage === "viewer_notes") && ownV2MemoryHistory(run, rows)
           && !run.memoryV2?.[stage] && await this.memoryMatches(run, this.atomic.storage, true));

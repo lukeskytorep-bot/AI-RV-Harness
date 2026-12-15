@@ -313,7 +313,7 @@ export async function reservePreparedDreamingV2Attempt(input: DreamingV2Reservat
     const frozenPlanSha256 = resources.decisionPlanVersion === 2 && analysisRow
       ? readCanonicalDreamingJson<HypothesisSettlement>(analysisRow.payload).binding?.decisionPlanSha256
       : reconsideration?.kind === "response_received" && reconsideration.validation?.kind === "accepted" ? reconsideration.validation.normalization?.canonicalSha256 : undefined;
-    if (![1, 2].includes(resources.consolidationProtocol ?? 0) || !run.settlementSha256 || run.memoryV2?.[stage]
+    if (![1, 2, 3].includes(resources.consolidationProtocol ?? 0) || !run.settlementSha256 || run.memoryV2?.[stage]
       || (stage === "viewer_notes" && (!guideResult || guideResult.status === "conflict"))
       || !input.acceptedPlan || reconsideration?.kind !== "response_received" || reconsideration.validation?.kind !== "accepted"
       || await sha256Text(input.acceptedPlan) !== frozenPlanSha256) {

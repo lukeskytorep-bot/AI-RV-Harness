@@ -152,3 +152,84 @@ export function projectDreamingEvidence(catalog: HypothesisCatalog, rows: readon
     }),
   };
 }
+
+export function projectHypothesisPromptPayload(
+  catalog: HypothesisCatalog,
+  evidence: DreamingEvidenceContext | undefined,
+  detailedIds: ReadonlySet<string>,
+  omittedIds: readonly string[],
+) {
+  const index = catalog.active.map(item => ({
+    id: item.id, revision: item.revision, title: item.title, lifecycle: item.lifecycle, assessment: item.assessment,
+    detailsIncluded: detailedIds.has(item.id),
+  }));
+  const detailedActive = catalog.active.filter(item => detailedIds.has(item.id));
+  const detailedEvidence = evidence?.entries.filter(entry => detailedIds.has(entry.hypothesisId));
+  return {
+    hypotheses: {
+      revision: catalog.revision, sha256: catalog.sha256,
+      activeIndex: index, active: detailedActive, terminal: catalog.terminal,
+      omittedDetailCount: omittedIds.length,
+    },
+    ...(detailedEvidence ? { hypothesisEvidence: detailedEvidence } : {}),
+  };
+}
+
+export function buildDreamingHypothesisView(
+  catalog: HypothesisCatalog,
+  evidence: DreamingEvidenceContext | undefined,
+  limitTokens: number,
+  estimateTokens: (payload: unknown) => number,
+): {
+  fits: boolean;
+  version: 1;
+  detailedIds: string[];
+  omittedIds: string[];
+  viewTokens: number;
+  limitTokens: number;
+} {
+  const active = catalog.active;
+  if (!active.length) {
+    const emptyTokens = estimateTokens(projectHypothesisPromptPayload(catalog, evidence, new Set(), []));
+    return { fits: emptyTokens <= limitTokens, version: 1, detailedIds: [], omittedIds: [], viewTokens: emptyTokens, limitTokens };
+  }
+  // Check if full view already fits without trimming.
+  const allSet = new Set(active.map(item => item.id));
+  const fullTokens = estimateTokens(projectHypothesisPromptPayload(catalog, evidence, allSet, []));
+  if (fullTokens <= limitTokens) {
+    return { fits: true, version: 1, detailedIds: active.map(item => item.id), omittedIds: [], viewTokens: fullTokens, limitTokens };
+  }
+
+  // Mandatory minimum: index only.
+  const minTokens = estimateTokens(projectHypothesisPromptPayload(catalog, evidence, new Set(), active.map(i => i.id)));
+  if (minTokens > limitTokens) {
+    return { fits: false, version: 1, detailedIds: [], omittedIds: active.map(i => i.id), viewTokens: minTokens, limitTokens };
+  }
+
+  const evidenceById = new Map((evidence?.entries ?? []).map(entry => [entry.hypothesisId, entry]));
+  const rotation = (catalog.revision + (evidence?.history.count ?? 0)) % active.length;
+  const ranked = active.map((item, idx) => {
+    const ev = evidenceById.get(item.id);
+    const windowLink = ev ? (ev.previouslyAssessedSources + ev.changedSources) : 0;
+    const rotatedOrder = (idx + active.length - rotation) % active.length;
+    return { id: item.id, windowLink, revision: item.revision, rotatedOrder };
+  }).sort((a, b) =>
+    (b.windowLink - a.windowLink)
+    || (b.revision - a.revision)
+    || (a.rotatedOrder - b.rotatedOrder)
+    || a.id.localeCompare(b.id),
+  );
+
+  const selected = new Set<string>();
+  let currentTokens = minTokens;
+  for (const candidate of ranked) {
+    selected.add(candidate.id);
+    const omitted = active.filter(item => !selected.has(item.id)).map(item => item.id);
+    const measured = estimateTokens(projectHypothesisPromptPayload(catalog, evidence, selected, omitted));
+    if (measured <= limitTokens) currentTokens = measured;
+    else selected.delete(candidate.id);
+  }
+  const detailedIds = active.filter(item => selected.has(item.id)).map(item => item.id);
+  const omittedIds = active.filter(item => !selected.has(item.id)).map(item => item.id);
+  return { fits: true, version: 1, detailedIds, omittedIds, viewTokens: currentTokens, limitTokens };
+}

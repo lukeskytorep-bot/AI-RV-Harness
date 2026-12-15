@@ -1,4 +1,5 @@
-import { projectDreamingEvidence } from "./v2EvidenceHistory";
+import { buildDreamingHypothesisView, projectDreamingEvidence } from "./v2EvidenceHistory";
+import { buildDreamingV2AliasMap, DREAMING_V2_ALIAS_MAP_VERSION } from "./v2Aliases";
 import { sha256Text } from "../application/sha256";
 import { profileGenerationDefaults } from "../profileViewerDefaults";
 import { resolveGenerationSettings } from "../providers/capabilities";
@@ -16,9 +17,21 @@ import { DREAMING_MAX_REVIEW_TURNS } from "./run";
 import { classifyDreamingSourceHistory } from "./sourceHistory";
 import { buildDreamingFragmentMap } from "./v2Fragments";
 import { dreamingV2OperationKind, dreamingV2Output, dreamingV2PathId, dreamingV2Paths, DREAMING_V2_PREPARATION_PROTOCOL, forecastDreamingV2Messages } from "./v2Messages";
-import { assertDreamingV2Snapshot, canonicalDreamingJson, DREAMING_V2_CONSOLIDATION_PROTOCOL, DREAMING_V2_DECISION_PLAN_VERSION, DREAMING_V2_EXECUTION_PROTOCOL, DREAMING_V2_EXPORT_FORMAT_VERSION, DREAMING_V2_FRAGMENT_MAP_VERSION, DREAMING_V2_LIMITS, DREAMING_V2_PROMPT_CONTRACT_VERSION, DREAMING_V2_RECONSIDERATION_PROTOCOL, DREAMING_V2_REFLECTION_PROTOCOL, DREAMING_V2_VALIDATOR_VERSION, estimateDreamingHypothesisContext, type DreamingV2PathBudget, type DreamingV2Run, type DreamingV2Snapshot } from "./v2StorageContract";
+import {
+  assertDreamingV2Snapshot, canonicalDreamingJson, DREAMING_V2_CONSOLIDATION_PROTOCOL, DREAMING_V2_DECISION_PLAN_VERSION,
+  DREAMING_V2_EXECUTION_PROTOCOL, DREAMING_V2_EXPORT_FORMAT_VERSION, DREAMING_V2_FRAGMENT_MAP_VERSION,
+  DREAMING_V2_LEGACY_RESULT_LIMITS, DREAMING_V2_LIMITS, DREAMING_V2_PROMPT_CONTRACT_VERSION,
+  DREAMING_V2_RECONSIDERATION_PROTOCOL, DREAMING_V2_REFLECTION_PROTOCOL, DREAMING_V2_TARGET_RESULT_LIMITS,
+  DREAMING_V2_VALIDATOR_VERSION, type DreamingV2BudgetProfile, type DreamingV2PathBudget, type DreamingV2Snapshot,
+} from "./v2StorageContract";
 
 export type DreamingV2Blocker = "sources" | "capacity" | "transport" | "snapshot_size" | "hypothesis_capacity";
+
+const RESULT_BUDGET_LADDER = [
+  { ...DREAMING_V2_TARGET_RESULT_LIMITS, calibrated: false },
+  { reviewTokens: 3072, reflectionTokens: 6144, reconsiderationTokens: 10240, calibrated: true },
+  { ...DREAMING_V2_LEGACY_RESULT_LIMITS, calibrated: true },
+] as const;
 
 export async function prepareDreamingV2(input: DreamingPreparationInput) {
   const { repository, profile, language, requestedSessions } = input;
@@ -31,13 +44,26 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
   ]);
   const sourceHistory = await classifyDreamingSourceHistory(selection.sources,
     [...earlierV1.filter(run => run.snapshot.language === language && run.snapshot.modelRoute === model.route), ...earlierV2]);
-  const [fieldGuideFragments, viewerNotesFragments] = await Promise.all([
-    buildDreamingFragmentMap(memory.fieldGuide.content, "FG"), buildDreamingFragmentMap(memory.viewerNotes.content, "VN"),
+  const [fieldGuideFragments, viewerNotesFragments, aliasMap] = await Promise.all([
+    buildDreamingFragmentMap(memory.fieldGuide.content, "FG", DREAMING_V2_FRAGMENT_MAP_VERSION),
+    buildDreamingFragmentMap(memory.viewerNotes.content, "VN", DREAMING_V2_FRAGMENT_MAP_VERSION),
+    buildDreamingV2AliasMap(selection.sources, catalog.active.map(i => i.id), catalog.terminal.map(i => i.id)),
   ]);
+  const hypothesisEvidence = projectDreamingEvidence(catalog, rows, selection.sources);
+  const estimateView = (payload: unknown) => estimateProviderInputTokens([{ role: "user", content: JSON.stringify(payload) }]).estimatedInputTokens;
+  let hypothesisViewResult = buildDreamingHypothesisView(catalog, hypothesisEvidence, DREAMING_V2_LIMITS.catalogTokens, estimateView);
+  const initialBudgetProfile: DreamingV2BudgetProfile = {
+    version: 1, estimatorVersion: "conservative-char-v1",
+    reviewTokens: DREAMING_V2_TARGET_RESULT_LIMITS.reviewTokens,
+    reflectionTokens: DREAMING_V2_TARGET_RESULT_LIMITS.reflectionTokens,
+    reconsiderationTokens: DREAMING_V2_TARGET_RESULT_LIMITS.reconsiderationTokens,
+    viewTokens: hypothesisViewResult.limitTokens,
+    calibrated: false,
+  };
   const snapshot: DreamingV2Snapshot = {
     version: 2, language, modelRoute: model.route, sources: selection.sources,
     fieldGuideVersionId: memory.fieldGuide.versionId, viewerNotesVersionId: memory.viewerNotes.versionId,
-    hypotheses: catalog, hypothesisEvidence: projectDreamingEvidence(catalog, rows, selection.sources),
+    hypotheses: catalog, hypothesisEvidence,
     preparation: {
       version: 2, reflectionProtocol: DREAMING_V2_REFLECTION_PROTOCOL, reconsiderationProtocol: DREAMING_V2_RECONSIDERATION_PROTOCOL,
       route: {
@@ -55,10 +81,16 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
           field_guide: fieldGuideFragments.map(({ text: _text, ...fragment }) => fragment),
           viewer_notes: viewerNotesFragments.map(({ text: _text, ...fragment }) => fragment),
         }, normalizerVersion: 1, evidenceMergeVersion: 1, exportFormatVersion: DREAMING_V2_EXPORT_FORMAT_VERSION,
+        aliasMapVersion: DREAMING_V2_ALIAS_MAP_VERSION, aliasMap,
+        budgetProfile: initialBudgetProfile,
+        hypothesisView: {
+          version: 1, detailedIds: hypothesisViewResult.detailedIds, omittedIds: hypothesisViewResult.omittedIds,
+          viewTokens: hypothesisViewResult.viewTokens, limitTokens: hypothesisViewResult.limitTokens,
+        },
         ...(config.provider === "custom_openai" ? { customCapacityPolicyVersion: 1 as const } : {}),
         reviewProtocol: 1, lexiconIndexVersion: DREAMING_LEXICON_INDEX_VERSION,
         timeoutMs: input.timeoutMs, sourceHistory, fullSessionRead: false, maxReviewTurns: DREAMING_MAX_REVIEW_TURNS,
-        maxDispatches: DREAMING_V2_LIMITS.slots, maxReviewResultTokens: 2048, slotsPerOperation: 2,
+        maxDispatches: DREAMING_V2_LIMITS.slots, maxReviewResultTokens: initialBudgetProfile.reviewTokens, slotsPerOperation: 2,
         sourceBatches: [], budgets: [],
         controllerInstruction: language === "pl"
           ? "Dreaming V2. Przegląd, Refleksja, Ponowne rozpatrzenie, Field Guide i Viewer Notes. Dostępne są wyłącznie zamrożone wypowiedzi po Revealu. Maksymalnie 16 slotów. Drugi slot łączy recovery, naprawę formatu i pojemności. Dokumenty mogą pozostać bez zmian."
@@ -69,17 +101,24 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
   const resources = snapshot.preparation.resources;
   const blockers: DreamingV2Blocker[] = [];
   if (selection.selected.length !== requestedSessions) blockers.push("sources");
-  const hypothesisContextTokens = estimateDreamingHypothesisContext(snapshot);
-  if (hypothesisContextTokens > DREAMING_V2_LIMITS.catalogTokens) blockers.push("hypothesis_capacity");
+  const hypothesisContextTokens = hypothesisViewResult.viewTokens;
+  if (!hypothesisViewResult.fits) blockers.push("hypothesis_capacity");
 
   let discovery: ReturnType<typeof discoverOpenRouterModelEndpoints> | undefined;
   const capabilities = config.provider === "openrouter" ? { ...model.capabilities, maxOutputTokens: undefined } : model.capabilities;
-  const forecast = async (batches: string[][]): Promise<DreamingV2PathBudget[]> => {
-    const projected = { ...snapshot, preparation: { ...snapshot.preparation, resources: { ...resources, sourceBatches: batches } } };
+  const forecast = async (batches: string[][], profileOverride?: DreamingV2BudgetProfile): Promise<DreamingV2PathBudget[]> => {
+    const activeProfile = profileOverride ?? resources.budgetProfile!;
+    const projected: DreamingV2Snapshot = {
+      ...snapshot,
+      preparation: {
+        ...snapshot.preparation,
+        resources: { ...resources, sourceBatches: batches, budgetProfile: activeProfile, maxReviewResultTokens: activeProfile.reviewTokens },
+      },
+    };
     return Promise.all(dreamingV2Paths(projected).flatMap(path => ([0, 1] as const).map(async slot => {
       const { operation } = path;
       const { inputTokens, requestBytes, replayUnits, fitsTransport } = forecastDreamingV2Messages(projected, path, slot);
-      const requestedOutputTokens = dreamingV2Output(snapshot, operation, slot);
+      const requestedOutputTokens = dreamingV2Output(projected, operation, slot);
       const requested = newRunGenerationSettings(config, { ...profileGenerationDefaults(profile, model), maxOutputTokens: requestedOutputTokens });
       const settings = resolveGenerationSettings(capabilities, requested, { provider: config.provider });
       const capacity = await preflightProviderCapacity({
@@ -110,21 +149,38 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
 
   let batches = selection.selected.length ? [selection.selected] : [];
   const fits = (budget: DreamingV2PathBudget) => budget.verified || budget.unconfirmedOutput === true;
-  let budgets = batches.length ? await forecast(batches) : [];
-  if (budgets.some(budget => budget.operation === "review" && !fits(budget))
-    && budgets.every(budget => budget.operation === "review" || fits(budget))) {
-    const inputs = selection.selected.map(id => estimateProviderInputTokens([{ role: "user", content: JSON.stringify(
-      selection.sources.filter(source => source.sessionId === id),
-    ) }]).estimatedInputTokens);
-    for (let count = 2; count < DREAMING_MAX_REVIEW_TURNS && selection.selected.length >= count; count++) {
-      const split = splitDreamingSources(selection.selected, inputs, count);
-      if (!split) continue;
-      const candidate = await forecast(split.batches);
-      if (candidate.every(fits)) {
-        batches = split.batches;
-        budgets = candidate;
-        break;
+  let budgets: DreamingV2PathBudget[] = [];
+  if (batches.length) {
+    // FIX7-I: Calibrate from target result budgets down to legacy baseline so raised defaults never block a run that legacy fit.
+    for (const step of RESULT_BUDGET_LADDER) {
+      const candidateProfile: DreamingV2BudgetProfile = {
+        version: 1, estimatorVersion: "conservative-char-v1",
+        reviewTokens: step.reviewTokens, reflectionTokens: step.reflectionTokens, reconsiderationTokens: step.reconsiderationTokens,
+        viewTokens: hypothesisViewResult.limitTokens, calibrated: step.calibrated,
+      };
+      let stepBatches = [selection.selected];
+      let stepBudgets = await forecast(stepBatches, candidateProfile);
+      if (stepBudgets.some(budget => budget.operation === "review" && !fits(budget))
+        && stepBudgets.every(budget => budget.operation === "review" || fits(budget))) {
+        const inputs = selection.selected.map(id => estimateProviderInputTokens([{ role: "user", content: JSON.stringify(
+          selection.sources.filter(source => source.sessionId === id),
+        ) }]).estimatedInputTokens);
+        for (let count = 2; count < DREAMING_MAX_REVIEW_TURNS && selection.selected.length >= count; count++) {
+          const split = splitDreamingSources(selection.selected, inputs, count);
+          if (!split) continue;
+          const candidate = await forecast(split.batches, candidateProfile);
+          if (candidate.every(fits)) {
+            stepBatches = split.batches;
+            stepBudgets = candidate;
+            break;
+          }
+        }
       }
+      batches = stepBatches;
+      budgets = stepBudgets;
+      resources.budgetProfile = candidateProfile;
+      resources.maxReviewResultTokens = candidateProfile.reviewTokens;
+      if (budgets.every(fits)) break;
     }
   }
   resources.sourceBatches = batches;

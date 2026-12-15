@@ -144,7 +144,7 @@ WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5
   AND (
     json_extract(snapshot_json, '$.preparation.resources.preparationProtocol') IS NOT 1
     OR json_array_length($1, '$.attempts') <= json_array_length(progress_json, '$.attempts')
-    OR (json_extract(snapshot_json, '$.preparation.resources.consolidationProtocol') IN (1,2)
+    OR (json_extract(snapshot_json, '$.preparation.resources.consolidationProtocol') IN (1,2,3)
       AND json_extract($1, '$.attempts[#-1].operation') IN ('field_guide', 'viewer_notes'))
     OR EXISTS (
       SELECT 1 FROM dreaming_memory_bases b

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { memoryCompressionTarget } from "../../aiCenter/memoryValidation";
+import { estimateFieldGuideTokens, estimateViewerNoteTokens, memoryCompressionTarget } from "../../aiCenter/memoryValidation";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import type { inspectDreamingV2Run } from "../../dreaming/v2History";
 import { decodeDreamingV2AnalysisJson } from "../../dreaming/v2Json";
@@ -139,16 +139,26 @@ export function DreamingV2Results({
       const content = versions?.runId === run.id && versions.revision === run.revision ? versions.documents[stage] : undefined;
       const id = `dreaming-document-${stage}`;
       const captured = run.snapshot.preparation.memory[stage === "field_guide" ? "fieldGuide" : "viewerNotes"];
+      const estimator = stage === "field_guide" ? estimateFieldGuideTokens : estimateViewerNoteTokens;
+      const beforeTokens = estimator(captured.content);
+      const afterTokens = result?.status === "updated" && content !== undefined ? estimator(content) : beforeTokens;
+      const stageAttempts = run.attempts.filter(attempt => attempt.operation === stage);
+      const hadRepair = stageAttempts.length > 1;
+      const repairSucceeded = hadRepair && stageAttempts[1]?.outcome?.kind === "response_received" && stageAttempts[1].outcome.validation?.kind === "accepted";
+      const causeLabels: Record<string, string> = pl
+        ? { capacity: "brak pojemności", overlap: "konflikt zakresów", already_present: "już obecne", dependency: "zależność Field Guide", model_deferred: "odroczone przez model", invalidated: "unieważnione" }
+        : { capacity: "capacity", overlap: "range overlap", already_present: "already present", dependency: "Field Guide dependency", model_deferred: "deferred by model", invalidated: "invalidated" };
       const change = result?.status === "updated" && content !== undefined ? changedSpan(captured.content, content) : 0;
       return <section key={stage} className="dreaming-document">
         <div><strong>{operationLabel(stage)}</strong>
           <small>{result ? statuses[result.status] : pl ? "Oczekuje na rozliczenie" : "Awaiting settlement"}</small>
+          <small>{pl ? "Zużycie pamięci" : "Memory usage"}: {beforeTokens} → {afterTokens} / {captured.capacityTokens} {pl ? "szac. tokenów" : "est. tokens"}{hadRepair ? ` · ${pl ? (repairSucceeded ? "naprawa udana (2/2)" : "naprawa nieudana (2/2)") : (repairSucceeded ? "repair succeeded (2/2)" : "repair failed (2/2)")}` : ""}</small>
           {rationale && <p>{rationale}</p>}
           {promoted.length > 0 && <p>{content !== undefined
             ? <a href={`#${id}`} onClick={() => setOpenedVersion(result?.versionId ?? undefined)}>{pl ? "Przeniesiono do pamięci" : "Consolidated into memory"}</a>
             : (pl ? "Przeniesiono do pamięci" : "Consolidated into memory")} · {promoted.map(item => item.title).join(", ")}</p>}
           {(result?.deferred?.length ?? 0) > 0 && <details className="dreaming-disclosure"><summary>{pl ? "Odroczone zmiany" : "Deferred changes"} ({result?.deferred?.length})</summary>
-            <ul className="dreaming-evidence-list">{result?.deferred?.map((item, index) => <li key={`${item.kind}:${item.key}:${index}`}><code>{item.key}</code> · {item.cause}</li>)}</ul></details>}
+            <ul className="dreaming-evidence-list">{result?.deferred?.map((item, index) => <li key={`${item.kind}:${item.key}:${index}`}><code>{item.key}</code> · {causeLabels[item.cause] ?? item.cause}</li>)}</ul></details>}
           {result && result.blockedPromotionKeys.length > 0 && <p><small>{pl ? "Zablokowane zależnością Field Guide" : "Blocked by Field Guide dependency"} · {result.blockedPromotionKeys.join(", ")}</small></p>}
           {change > 25 && <small>{pl ? "Zmieniony zakres tekstu" : "Changed text span"} · {change}%</small>}
           {content !== undefined && <details id={id} open={openedVersion !== undefined && openedVersion === result?.versionId ? true : undefined}
@@ -162,7 +172,7 @@ export function DreamingV2Results({
     })}</div>}
     <details className="dreaming-disclosure">
       <summary>{pl ? "Zapisane próby i zużycie" : "Saved attempts and usage"} ({run.attempts.length}/16)</summary>
-      <ol className="dreaming-evidence-list">{run.attempts.map(({ operation, turn, slot, outcome, contractSha256 }) => {
+      <ol className="dreaming-attempts-list">{run.attempts.map(({ operation, turn, slot, outcome, contractSha256 }) => {
         const d = outcome?.diagnostic;
         const response = outcome?.kind === "response_received" ? outcome : undefined;
         const usage = outcome?.kind === "failed" ? outcome.evidence?.usage : response?.receipt.evidence?.usage;

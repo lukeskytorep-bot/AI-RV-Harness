@@ -1,7 +1,7 @@
 export const DREAMING_V2_DIAGNOSTIC_UNITS = 2048;
 
 export interface DreamingCapacityMeasurement {
-  name: "result" | "active" | "catalog" | "terminal" | "context";
+  name: "result" | "bytes" | "active" | "catalog" | "terminal" | "context";
   field?: "fieldGuide" | "notes" | "content";
   measured: number;
   limit: number;
@@ -16,10 +16,12 @@ export class DreamingCapacityError extends Error {
 export function formatDreamingV2Diagnostic(language: "pl" | "en", mandatory: DreamingCapacityMeasurement[], details: string[], omitted = false) {
   const pl = language === "pl";
   const names = pl
-    ? { result: "Wynik", active: "Aktywne hipotezy", catalog: "Katalog", terminal: "Indeks historii", context: "Kontekst hipotez" }
-    : { result: "Result", active: "Active hypotheses", catalog: "Catalog", terminal: "History index", context: "Hypothesis context" };
+    ? { result: "Wynik", bytes: "Rozmiar UTF-8", active: "Aktywne hipotezy", catalog: "Katalog", terminal: "Indeks historii", context: "Kontekst hipotez" }
+    : { result: "Result", bytes: "UTF-8 size", active: "Active hypotheses", catalog: "Catalog", terminal: "History index", context: "Hypothesis context" };
   const lines = mandatory.map(({ name, field, measured, limit }) => {
-    const unit = name === "active" || name === "terminal" ? (pl ? "wpisy" : "entries") : (pl ? "szac. tokeny" : "estimated tokens");
+    const unit = name === "active" || name === "terminal" ? (pl ? "wpisy" : "entries")
+      : name === "bytes" ? (pl ? "bajtów" : "bytes")
+      : (pl ? "szac. tokeny" : "estimated tokens");
     const excess = Math.max(0, measured - limit);
     const label = field ? `${names[name]} ($.${field})` : names[name];
     return pl ? `${label}: ${measured} / ${limit} (${unit}), przekroczenie ${excess}.`

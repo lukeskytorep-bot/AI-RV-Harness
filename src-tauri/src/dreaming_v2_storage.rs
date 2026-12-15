@@ -55,15 +55,25 @@ fn is_hash(value: &Value) -> bool {
     })
 }
 
+const DURABLE_CATALOG_TOKENS: u64 = 65536;
+const LEGACY_CATALOG_TOKENS: u64 = 8192;
+
+fn is_fix7_snapshot(snapshot: &Value) -> bool {
+    snapshot["preparation"]["resources"]["promptContractVersion"] == 4
+        || snapshot["preparation"]["resources"]["consolidationProtocol"] == 3
+}
+
 pub(crate) fn validate_insert(values: &[Value]) -> Result<(), String> {
     let source = bind_text(values, 3)?;
     let snapshot = parse(source)?;
     if snapshot["version"] != 2 {
         return Ok(());
     }
+    let is_fix7 = is_fix7_snapshot(&snapshot);
     let catalog = &snapshot["hypotheses"];
+    let max_catalog_tokens = if is_fix7 { DURABLE_CATALOG_TOKENS } else { LEGACY_CATALOG_TOKENS };
     if source.len() > 2_000_000 || digest(source) != bind_text(values, 4)?
-        || catalog_hash(list(catalog, "active")?, list(catalog, "terminal")?)? != text(catalog, "sha256")?
+        || catalog_hash_with_limit(list(catalog, "active")?, list(catalog, "terminal")?, max_catalog_tokens)? != text(catalog, "sha256")?
     {
         return Err("Invalid Dreaming V2 snapshot hash".to_string());
     }
@@ -75,8 +85,18 @@ pub(crate) fn validate_insert(values: &[Value]) -> Result<(), String> {
     let preparation = &snapshot["preparation"];
     if preparation["resources"].get("evidenceMergeVersion").is_some_and(|version|
         version.as_u64() != Some(1) || preparation["reflectionProtocol"] != 3
-            || preparation["reconsiderationProtocol"] != 3 || preparation["resources"]["promptContractVersion"] != 3) {
+            || preparation["reconsiderationProtocol"] != 3
+            || !matches!(preparation["resources"]["promptContractVersion"].as_u64(), Some(3 | 4))) {
         return Err("Unsupported Dreaming V2 evidence merge version".to_string());
+    }
+    if is_fix7 {
+        if let Some(view) = preparation["resources"].get("hypothesisView").filter(|v| !v.is_null()) {
+            let limit = view["limitTokens"].as_u64().ok_or_else(|| "Invalid Dreaming V2 hypothesis view".to_string())?;
+            let measured = view["viewTokens"].as_u64().ok_or_else(|| "Invalid Dreaming V2 hypothesis view".to_string())?;
+            if limit == 0 || limit > LEGACY_CATALOG_TOKENS || measured > limit {
+                return Err("Dreaming V2 hypothesis view capacity exceeded".to_string());
+            }
+        }
     }
     for document in [
         &preparation["memory"]["fieldGuide"],
@@ -104,7 +124,9 @@ fn invalid_normalization(normalization: &Value, receipt: &Value) -> bool {
         "trailing_commas",
         "document_alias",
         "source_alias",
+        "short_alias",
         "evidence_merge",
+        "local_maintenance_extract",
     ];
     let mut previous = None;
     for operation in operations {
@@ -187,14 +209,18 @@ pub(crate) fn validate_progress(values: &[Value]) -> Result<(), String> {
     Ok(())
 }
 
-fn catalog_hash(active: &[Value], terminal: &[Value]) -> Result<String, String> {
+fn catalog_hash_with_limit(active: &[Value], terminal: &[Value], max_tokens: u64) -> Result<String, String> {
     let payload = canonical(&json!({ "active": active, "terminal": terminal }))?;
-    let units = payload.encode_utf16().count();
-    // Equivalent to ceil((units / 3.5 + 6) * 1.15) <= 8192.
-    if active.len() > 32 || terminal.len() > 16 || (units * 2 + 42) * 23 > 8192 * 140 {
+    let units = payload.encode_utf16().count() as u64;
+    // Equivalent to ceil((units / 3.5 + 6) * 1.15) <= max_tokens.
+    if active.len() > 32 || terminal.len() > 16 || (units * 2 + 42) * 23 > max_tokens * 140 {
         return Err("Dreaming V2 catalogue capacity exceeded".to_string());
     }
     Ok(digest(&payload))
+}
+
+fn catalog_hash(active: &[Value], terminal: &[Value]) -> Result<String, String> {
+    catalog_hash_with_limit(active, terminal, DURABLE_CATALOG_TOKENS)
 }
 
 fn checked_plan(payload: &str, hash: &str) -> Result<Value, String> {
@@ -308,6 +334,10 @@ struct Catalog {
 impl Catalog {
     fn hash(&self) -> Result<String, String> {
         catalog_hash(&self.active, &self.terminal)
+    }
+
+    fn hash_with_limit(&self, max_tokens: u64) -> Result<String, String> {
+        catalog_hash_with_limit(&self.active, &self.terminal, max_tokens)
     }
 
     fn apply(&mut self, plan: &Value) -> Result<(), String> {
@@ -466,7 +496,9 @@ pub(crate) async fn validate_settlement(transaction: &mut Transaction<'_, Sqlite
     if digest(&snapshot) != snapshot_sha256 {
         return Err("Invalid persisted Dreaming V2 snapshot".to_string());
     }
-    let compact = parse(&snapshot)?["preparation"]["resources"]["decisionPlanVersion"] == 2;
+    let parsed_snapshot = parse(&snapshot)?;
+    let is_fix7 = is_fix7_snapshot(&parsed_snapshot);
+    let compact = parsed_snapshot["preparation"]["resources"]["decisionPlanVersion"] == 2;
     if compact != plan.get("binding").is_some() { return Err("Dreaming V2 settlement contract mismatch".into()); }
     if compact {
         let state = parse(&progress)?;
@@ -483,7 +515,8 @@ pub(crate) async fn validate_settlement(transaction: &mut Transaction<'_, Sqlite
         return Err("Stale Dreaming V2 catalogue".to_string());
     }
     catalog.apply(&plan)?;
-    if values[8].as_i64() != Some(catalog.revision) || bind_text(values, 9)? != catalog.hash()? {
+    let result_hash = if is_fix7 { catalog.hash()? } else { catalog.hash_with_limit(LEGACY_CATALOG_TOKENS)? };
+    if values[8].as_i64() != Some(catalog.revision) || bind_text(values, 9)? != result_hash {
         return Err("Invalid Dreaming V2 resulting catalogue".to_string());
     }
     Ok(())
@@ -515,13 +548,69 @@ fn fragment_json(raw: &str) -> Result<Value, String> {
     parse(&clean)
 }
 
-fn verify_fragment_receipts(attempts: &[Value], stage: &str, document: &Value) -> Result<(), String> {
+fn resolve_fragment_aliases(decoded: &mut Value, alias_map: &Value) {
+    let Some(hypotheses) = alias_map.get("hypotheses").and_then(Value::as_object) else { return; };
+    let Some(ops) = decoded.get_mut("operations").and_then(Value::as_array_mut) else { return; };
+    for entry in ops {
+        let Some(obj) = entry.as_object_mut() else { continue; };
+        let op = obj.get("op").and_then(Value::as_str);
+        if matches!(op, Some("insertPromotion" | "defer")) {
+            if let Some(key) = obj.get("key").and_then(Value::as_str) {
+                if let Some(real) = hypotheses.get(key).and_then(Value::as_str) {
+                    obj.insert("key".to_string(), Value::String(real.to_string()));
+                }
+            }
+        }
+    }
+}
+
+fn extract_local_maintenance_rust(decoded: &mut Value, base: &str, fragments: &[Value]) {
+    let Some(ops) = decoded.get_mut("operations").and_then(Value::as_array_mut) else { return; };
+    for entry in ops {
+        let Some(obj) = entry.as_object_mut() else { continue; };
+        if obj.get("op").and_then(Value::as_str) != Some("replaceMaintenance") { continue; }
+        let (Some(fid), Some(raw_text)) = (
+            obj.get("fragmentId").and_then(Value::as_str).map(str::to_owned),
+            obj.get("text").and_then(Value::as_str).map(str::to_owned),
+        ) else { continue; };
+        let Some(target) = fragments.iter().find(|f| f["id"] == fid) else { continue; };
+        let Ok((start, end)) = fragment_range(base, target) else { continue; };
+        let prefix = &base[..start];
+        let suffix = &base[end..];
+        if prefix.trim().is_empty() && suffix.trim().is_empty() { continue; }
+        let original = &base[start..end];
+        if raw_text.len() <= original.len() || raw_text.len() < prefix.len() + suffix.len() { continue; }
+        if !raw_text.starts_with(prefix) || !raw_text.ends_with(suffix) { continue; }
+        let local = &raw_text[prefix.len()..raw_text.len() - suffix.len()];
+        if !empty_js_text(local) {
+            obj.insert("text".to_string(), Value::String(local.to_string()));
+        }
+    }
+}
+
+fn removal_range_for_merged_fragment(base: &str, start: usize, end: usize) -> (usize, usize) {
+    let bytes = base.as_bytes();
+    if end + 1 < bytes.len() && bytes[end] == b'\r' && bytes[end + 1] == b'\n' { return (start, end + 2); }
+    if end < bytes.len() && bytes[end] == b'\n' { return (start, end + 1); }
+    if start >= 2 && bytes[start - 2] == b'\r' && bytes[start - 1] == b'\n' { return (start - 2, end); }
+    if start >= 1 && bytes[start - 1] == b'\n' { return (start - 1, end); }
+    (start, end)
+}
+
+fn verify_fragment_receipts(snapshot: &Value, attempts: &[Value], stage: &str, document: &Value) -> Result<(), String> {
     let invalid = || "Invalid Dreaming fragment repair".to_string();
     let mut matching = attempts.iter().rev().filter(|a| a["operation"] == stage);
     let attempt = matching.next().ok_or_else(invalid)?;
     let validation = &attempt["outcome"]["validation"];
     let receipt = &attempt["outcome"]["receipt"];
+    let alias_map = &snapshot["preparation"]["resources"]["aliasMap"];
+    let guide = stage == "field_guide";
+    let base = text(&snapshot["preparation"]["memory"][if guide { "fieldGuide" } else { "viewerNotes" }], "content")?;
+    let fragments = list(&snapshot["preparation"]["resources"]["fragmentMaps"], stage)?;
+    let is_fix7 = snapshot["preparation"]["resources"]["consolidationProtocol"] == 3;
     let mut decoded = fragment_json(text(receipt, "text")?)?;
+    if !alias_map.is_null() { resolve_fragment_aliases(&mut decoded, alias_map); }
+    if is_fix7 { extract_local_maintenance_rust(&mut decoded, base, fragments); }
     if digest(&canonical(&decoded)?) != text(&validation["normalization"], "canonicalSha256")? {
         return Err(invalid());
     }
@@ -530,7 +619,9 @@ fn verify_fragment_receipts(attempts: &[Value], stage: &str, document: &Value) -
         let prior = &first["outcome"]["receipt"];
         if attempt["slot"] != 1 || first["slot"] != 0 || first["outcome"]["validation"]["kind"] != "rejected"
             || prior["rawSha256"] != repair["firstRawSha256"] { return Err(invalid()); }
-        let original = fragment_json(text(prior, "text")?)?;
+        let mut original = fragment_json(text(prior, "text")?)?;
+        if !alias_map.is_null() { resolve_fragment_aliases(&mut original, alias_map); }
+        if is_fix7 { extract_local_maintenance_rust(&mut original, base, fragments); }
         let current = list(&decoded, "operations")?;
         let mut used = HashSet::new();
         let mut merged = Vec::new();
@@ -569,43 +660,55 @@ fn fragment_result(snapshot: &Value, stage: &str, plan: &Value, document: &Value
     let invalid = || "Invalid Dreaming fragment materialization".to_string();
     let guide = stage == "field_guide";
     let preparation = &snapshot["preparation"];
+    let protocol = preparation["resources"]["consolidationProtocol"].as_u64().unwrap_or(2);
+    let is_fix7 = protocol == 3;
     let memory = &preparation["memory"][if guide { "fieldGuide" } else { "viewerNotes" }];
     let base = text(memory, "content")?;
     let fragments = list(&preparation["resources"]["fragmentMaps"], stage)?;
-    let mut edits = Vec::new();
+    let mut substantive_edits = Vec::new();
+    let mut auxiliary_edits = Vec::new();
     let mut keys = Vec::new();
     let mut seen = HashSet::new();
     let mut seen_edits = HashSet::new();
+    let mut consumed_fragments = HashSet::new();
     let mut sources = HashSet::new();
     let mut inserted_at_root = false;
+    let mut applied_maintenance = false;
     let skipped: HashSet<_> = list(plan, "deferred")?.iter().chain(list(plan, "alreadyPresent")?)
         .filter(|item| item["destination"] == stage)
         .map(|item| (item["kind"].as_str(), item["key"].as_str())).collect();
-    if document["version"] != 2 || plan["capacity"] != memory["capacityTokens"] { return Err(invalid()); }
+    let expected_doc_version = if is_fix7 { 3 } else { 2 };
+    if document["version"] != expected_doc_version || plan["capacity"] != memory["capacityTokens"] { return Err(invalid()); }
+    let mut pending_inserts: Vec<(usize, &str, &Value, &Value)> = Vec::new();
+    let mut removal_ranges: Vec<(usize, usize)> = Vec::new();
     for (order, op) in list(document, "operations")?.iter().enumerate() {
         let action = text(op, "op")?;
         match action {
             "insertPromotion" | "defer" => {
                 let key = text(op, "key")?;
-                let decision = approved.iter().find(|d| d["key"] == key).ok_or_else(invalid)?;
+                let (plan_idx, decision) = approved.iter().enumerate().find(|(_, d)| d["key"] == key).ok_or_else(invalid)?;
                 if !seen.insert(key) { return Err(invalid()); }
                 if skipped.contains(&(Some("promotion"), Some(key))) { continue; }
                 if action != "insertPromotion" { return Err(invalid()); }
-                let offset = if op["after"].is_null() && fragments.is_empty() { 0 } else {
-                    let target = fragments.iter().find(|f| f["id"] == op["after"]).ok_or_else(invalid)?;
-                    fragment_range(base, target)?.1
-                };
-                let mut value = text(&decision["promotion"], "text")?.to_owned();
-                if (base.is_empty() && inserted_at_root) || (!base.is_empty() && !base[..offset].ends_with(['\n','\r'])) {
-                    value.insert(0, '\n');
-                }
-                if offset < base.len() && !base[offset..].starts_with(['\n','\r']) { value.push('\n'); }
-                inserted_at_root = true;
-                edits.push((offset, offset, order, value));
-                keys.push(json!(key));
-                for evidence in list(&decision["candidate"], "evidence")? {
-                    let frozen = list(snapshot, "sources")?.iter().find(|s| s["eventId"] == evidence["eventId"]).ok_or_else(invalid)?;
-                    sources.insert(text(frozen, "sessionId")?);
+                if is_fix7 {
+                    pending_inserts.push((plan_idx, key, op, decision));
+                } else {
+                    let offset = if op["after"].is_null() && fragments.is_empty() { 0 } else {
+                        let target = fragments.iter().find(|f| f["id"] == op["after"]).ok_or_else(invalid)?;
+                        fragment_range(base, target)?.1
+                    };
+                    let mut value = text(&decision["promotion"], "text")?.to_owned();
+                    if (base.is_empty() && inserted_at_root) || (!base.is_empty() && !base[..offset].ends_with(['\n','\r'])) {
+                        value.insert(0, '\n');
+                    }
+                    if offset < base.len() && !base[offset..].starts_with(['\n','\r']) { value.push('\n'); }
+                    inserted_at_root = true;
+                    substantive_edits.push((offset, offset, order, value));
+                    keys.push(json!(key));
+                    for evidence in list(&decision["candidate"], "evidence")? {
+                        let frozen = list(snapshot, "sources")?.iter().find(|s| s["eventId"] == evidence["eventId"]).ok_or_else(invalid)?;
+                        sources.insert(text(frozen, "sessionId")?);
+                    }
                 }
             }
             "replaceMaintenance" | "deferMaintenance" => {
@@ -616,16 +719,92 @@ fn fragment_result(snapshot: &Value, stage: &str, plan: &Value, document: &Value
                 if !seen_edits.insert(index) { return Err(invalid()); }
                 if skipped.contains(&(Some("maintenance"), Some(id))) { continue; }
                 if action != "replaceMaintenance" || item["fragmentId"] != op["fragmentId"] { return Err(invalid()); }
+                let fid = text(op, "fragmentId")?;
+                if is_fix7 && !consumed_fragments.insert(fid) { return Err(invalid()); }
                 let target = fragments.iter().find(|f| f["id"] == op["fragmentId"]).ok_or_else(invalid)?;
                 let (start, end) = fragment_range(base, target)?;
                 if !bounded(op, "text", 1200) || (base[..start].trim().is_empty() && base[end..].trim().is_empty())
                     || (target["kind"] != "heading" && fragments.iter().filter(|f| f["kind"] != "heading").count() == 1) {
                     return Err(invalid());
                 }
-                edits.push((start, end, order, text(op, "text")?.to_owned()));
+                substantive_edits.push((start, end, if is_fix7 { 0 } else { order }, text(op, "text")?.to_owned()));
+                applied_maintenance = true;
                 for source in list(item, "sourceIds")? { sources.insert(source.as_str().ok_or_else(invalid)?); }
             }
+            "condenseFragment" if is_fix7 => {
+                let fid = text(op, "fragmentId")?;
+                if !consumed_fragments.insert(fid) { return Err(invalid()); }
+                let target = fragments.iter().find(|f| f["id"] == fid).ok_or_else(invalid)?;
+                let (start, end) = fragment_range(base, target)?;
+                let replacement = text(op, "text")?;
+                if !bounded(op, "text", 1200) || replacement.encode_utf16().count() >= base[start..end].encode_utf16().count() {
+                    return Err(invalid());
+                }
+                auxiliary_edits.push((start, end, 0usize, replacement.to_owned()));
+            }
+            "mergeFragments" if is_fix7 => {
+                let target_id = text(op, "targetFragmentId")?;
+                if !consumed_fragments.insert(target_id) { return Err(invalid()); }
+                let target = fragments.iter().find(|f| f["id"] == target_id).ok_or_else(invalid)?;
+                let (t_start, t_end) = fragment_range(base, target)?;
+                let remove_ids = list(op, "removeFragmentIds")?;
+                if remove_ids.is_empty() { return Err(invalid()); }
+                let mut combined_utf16 = base[t_start..t_end].encode_utf16().count();
+                let mut removals = Vec::new();
+                for raw_id in remove_ids {
+                    let rid = raw_id.as_str().ok_or_else(invalid)?;
+                    if !consumed_fragments.insert(rid) { return Err(invalid()); }
+                    let removed = fragments.iter().find(|f| f["id"] == rid).ok_or_else(invalid)?;
+                    let (r_start, r_end) = fragment_range(base, removed)?;
+                    combined_utf16 += base[r_start..r_end].encode_utf16().count();
+                    let (del_start, del_end) = removal_range_for_merged_fragment(base, r_start, r_end);
+                    removals.push((del_start, del_end));
+                }
+                let replacement = text(op, "text")?;
+                if !bounded(op, "text", 1200) || replacement.encode_utf16().count() >= combined_utf16 {
+                    return Err(invalid());
+                }
+                auxiliary_edits.push((t_start, t_end, 0usize, replacement.to_owned()));
+                removal_ranges.extend(removals);
+            }
             _ => return Err(invalid()),
+        }
+    }
+    if !removal_ranges.is_empty() {
+        removal_ranges.sort_unstable();
+        let mut coalesced: Vec<(usize, usize)> = Vec::with_capacity(removal_ranges.len());
+        for (start, end) in removal_ranges {
+            if let Some(last) = coalesced.last_mut() {
+                if start <= last.1 {
+                    last.1 = last.1.max(end);
+                    continue;
+                }
+            }
+            coalesced.push((start, end));
+        }
+        for (start, end) in coalesced {
+            auxiliary_edits.push((start, end, 0usize, String::new()));
+        }
+    }
+    if is_fix7 {
+        pending_inserts.sort_by_key(|(plan_idx, _, _, _)| *plan_idx);
+        for (plan_idx, key, op, decision) in pending_inserts {
+            let offset = if op["after"].is_null() && fragments.is_empty() { 0 } else {
+                let target = fragments.iter().find(|f| f["id"] == op["after"]).ok_or_else(invalid)?;
+                fragment_range(base, target)?.1
+            };
+            let mut value = text(&decision["promotion"], "text")?.to_owned();
+            if (base.is_empty() && inserted_at_root) || (!base.is_empty() && !base[..offset].ends_with(['\n','\r'])) {
+                value.insert(0, '\n');
+            }
+            if offset < base.len() && !base[offset..].starts_with(['\n','\r']) { value.push('\n'); }
+            inserted_at_root = true;
+            substantive_edits.push((offset, offset, plan_idx + 1, value));
+            keys.push(json!(key));
+            for evidence in list(&decision["candidate"], "evidence")? {
+                let frozen = list(snapshot, "sources")?.iter().find(|s| s["eventId"] == evidence["eventId"]).ok_or_else(invalid)?;
+                sources.insert(text(frozen, "sessionId")?);
+            }
         }
     }
     if seen.len() != approved.len() || seen_edits.len() != maintenance.len()
@@ -633,6 +812,14 @@ fn fragment_result(snapshot: &Value, stage: &str, plan: &Value, document: &Value
         || list(plan, "sourceIds")?.iter().any(|id| id.as_str().is_none_or(|s| !sources.contains(s))) {
         return Err(invalid());
     }
+    let has_substantive = !keys.is_empty() || applied_maintenance;
+    let mut edits = if has_substantive {
+        let mut all = substantive_edits;
+        all.extend(auxiliary_edits);
+        all
+    } else {
+        Vec::new()
+    };
     edits.sort_by_key(|e| std::cmp::Reverse((e.0, e.1, e.2)));
     let mut content = base.to_owned();
     let mut boundary = base.len();
@@ -675,7 +862,7 @@ pub(crate) async fn validate_document(transaction: &mut Transaction<'_, Sqlite>,
         && attempt["outcome"]["validation"]["kind"] == "accepted").ok_or_else(invalid)?;
     let analysis_text = text(&plan, "analysisCanonical")?;
     let analysis = parse(analysis_text)?;
-    let fragments = snapshot["preparation"]["resources"]["consolidationProtocol"] == 2;
+    let fragments = matches!(snapshot["preparation"]["resources"]["consolidationProtocol"].as_u64(), Some(2 | 3));
     if fragments {
         let (payload, hash) = sqlx::query_as::<_, (String, String)>(
             "SELECT payload, payload_sha256 FROM dreaming_hypothesis_settlements WHERE run_id = $1")
@@ -726,7 +913,7 @@ pub(crate) async fn validate_document(transaction: &mut Transaction<'_, Sqlite>,
     }
 
     let document = if fragments {
-        verify_fragment_receipts(attempts, stage, &document)?;
+        verify_fragment_receipts(&snapshot, attempts, stage, &document)?;
         let result = fragment_result(&snapshot, stage, &plan, &document, &approved, &maintenance)?;
         if result["promotedKeys"] == json!([]) && promotions.is_empty() && journal.is_null()
             && plan["contentSha256"] == snapshot["preparation"]["memory"][if stage == "field_guide" { "fieldGuide" } else { "viewerNotes" }]["sha256"] {
@@ -1028,6 +1215,10 @@ mod tests {
         let second = json!({"version":2,"summary":"naprawa","operations":[{"op":"insertPromotion","key":"b","after":null}]});
         let mut plan = second.clone();
         plan["operations"] = json!([first["operations"][0],second["operations"][0]]);
+        let snapshot = json!({"preparation":{
+            "memory":{"fieldGuide":{"content":""},"viewerNotes":{"content":""}},
+            "resources":{"consolidationProtocol":2,"fragmentMaps":{"field_guide":[],"viewer_notes":[]}}
+        }});
         for stage in ["field_guide", "viewer_notes"] {
             let hash = digest(&first.to_string());
             let mut attempts = vec![
@@ -1036,9 +1227,9 @@ mod tests {
                     "normalization":{"canonicalSha256":digest(&canonical(&second).unwrap())},
                     "repair":{"firstRawSha256":hash,"refs":[-1,0]}}}}),
             ];
-            assert!(super::verify_fragment_receipts(&attempts, stage, &plan).is_ok());
+            assert!(super::verify_fragment_receipts(&snapshot, &attempts, stage, &plan).is_ok());
             attempts[1]["outcome"]["validation"]["repair"]["refs"] = json!([0,-1]);
-            assert!(super::verify_fragment_receipts(&attempts, stage, &plan).is_err());
+            assert!(super::verify_fragment_receipts(&snapshot, &attempts, stage, &plan).is_err());
         }
     }
 
@@ -1086,5 +1277,282 @@ mod tests {
     fn invalid_plan_hash_never_authorizes_a_settlement() {
         let payload = r#"{"evidence":[],"planSha256":"wrong","receiptSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","revisions":[]}"#;
         assert!(checked_plan(payload, &digest(payload)).is_err());
+    }
+
+    #[test]
+    fn fix7_condense_and_merge_materialization_matches_contract() {
+        let base = "• First long bullet point text.\n• Second long bullet point text.\n• Third bullet.";
+        let f1 = "• First long bullet point text.";
+        let f2 = "• Second long bullet point text.";
+        let f3 = "• Third bullet.";
+        let f1_end = f1.encode_utf16().count();
+        let f2_start = f1_end + 1;
+        let f2_end = f2_start + f2.encode_utf16().count();
+        let f3_start = f2_end + 1;
+        let f3_end = f3_start + f3.encode_utf16().count();
+        let snapshot = json!({"preparation":{
+            "memory":{"viewerNotes":{"content":base,"capacityTokens":512}},
+            "resources":{"consolidationProtocol":3,"fragmentMaps":{"viewer_notes":[
+                {"id":"VN-001","kind":"list_item","start":0,"end":f1_end,"sha256":digest(f1)},
+                {"id":"VN-002","kind":"list_item","start":f2_start,"end":f2_end,"sha256":digest(f2)},
+                {"id":"VN-003","kind":"list_item","start":f3_start,"end":f3_end,"sha256":digest(f3)}
+            ]}}
+        }});
+        let maintenance = json!({"fragmentId":"VN-003","sourceIds":["s1"]});
+        let document = json!({"version":3,"operations":[
+            {"op":"replaceMaintenance","id":"M-VN-1","fragmentId":"VN-003","text":"• Third updated."},
+            {"op":"mergeFragments","targetFragmentId":"VN-001","removeFragmentIds":["VN-002"],"text":"• Merged 1+2."}
+        ]});
+        let content = "• Merged 1+2.\n• Third updated.";
+        let plan = json!({"capacity":512,"content":content,"contentSha256":digest(content),
+            "changeSummary":"ok","sourceIds":["s1"],"deferred":[],"alreadyPresent":[]});
+        assert!(super::fragment_result(&snapshot, "viewer_notes", &plan, &document, &[], &[&maintenance]).is_ok());
+    }
+
+    #[test]
+    fn fix7_adjacent_trailing_merge_coalesces_removal_ranges() {
+        let bullets: Vec<String> = (1..=9)
+            .map(|i| format!("• Bullet {i}: repeated sensory observation details."))
+            .collect();
+        let base = bullets.join("\n");
+        let mut frags = Vec::new();
+        let mut offset = 0usize;
+        for (idx, b) in bullets.iter().enumerate() {
+            let len = b.encode_utf16().count();
+            frags.push(json!({
+                "id": format!("VN-{:03}", idx + 1),
+                "kind": "list_item",
+                "start": offset,
+                "end": offset + len,
+                "sha256": digest(b),
+            }));
+            offset += len + 1;
+        }
+        let promo_text = "• Bullet 10: newly promoted insight.";
+        let snapshot = json!({
+            "sources": [{"sessionId": "s1", "eventId": "e1"}],
+            "preparation": {
+                "memory": {"viewerNotes": {"content": base, "capacityTokens": 512}},
+                "resources": {"consolidationProtocol": 3, "fragmentMaps": {"viewer_notes": frags}}
+            }
+        });
+        let approved = json!({
+            "key": "new-1",
+            "action": "PROMOTE",
+            "promotion": {"destination": "viewer_notes", "text": promo_text, "requiresGuideKeys": []},
+            "candidate": {"evidence": [{"eventId": "e1", "stance": "support", "reason": "ok"}]}
+        });
+        let document = json!({
+            "version": 3,
+            "operations": [
+                {"op": "mergeFragments", "targetFragmentId": "VN-007", "removeFragmentIds": ["VN-008", "VN-009"], "text": "• Bullets 7-9 merged."},
+                {"op": "insertPromotion", "key": "new-1", "after": "VN-007"}
+            ]
+        });
+        let expected_lines: Vec<String> = (1..=6)
+            .map(|i| format!("• Bullet {i}: repeated sensory observation details."))
+            .chain(std::iter::once("• Bullets 7-9 merged.".to_string()))
+            .chain(std::iter::once(promo_text.to_string()))
+            .collect();
+        let expected = format!("{}\n", expected_lines.join("\n"));
+        let plan = json!({
+            "capacity": 512,
+            "content": expected,
+            "contentSha256": digest(&expected),
+            "changeSummary": "ok",
+            "sourceIds": ["s1"],
+            "deferred": [],
+            "alreadyPresent": []
+        });
+        let result = super::fragment_result(&snapshot, "viewer_notes", &plan, &document, &[&approved], &[]);
+        assert!(result.is_ok(), "Expected adjacent trailing merge to succeed, got: {result:?}");
+    }
+
+    #[tokio::test]
+    async fn fix7_durable_24_hypothesis_catalog_persists_reopens_and_prepares_next_run() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE dreaming_runs (id TEXT, profile_id TEXT, viewer_id TEXT, snapshot_json TEXT, snapshot_sha256 TEXT, progress_json TEXT);
+             CREATE TABLE dreaming_v2_incomplete_history (profile_id TEXT, viewer_id TEXT, model_route TEXT, language TEXT);
+             CREATE TABLE dreaming_hypothesis_history (sequence INTEGER, profile_id TEXT, viewer_id TEXT, model_route TEXT, language TEXT,
+               payload TEXT, payload_sha256 TEXT, base_revision INTEGER, base_sha256 TEXT, result_revision INTEGER, result_sha256 TEXT);",
+        ).execute(&pool).await.unwrap();
+
+        let make_snapshot = |active: &[serde_json::Value], revision: i64, catalog_sha: &str, fix7: bool, view_limit: u64, view_tokens: u64| {
+            let fg = "Field guide content.";
+            let vn = "Viewer notes content.";
+            let lex = "Lexicon content.";
+            let src_text = "Post-reveal text.";
+            let mut resources = json!({
+                "decisionPlanVersion": 2,
+                "evidenceMergeVersion": 1,
+                "promptContractVersion": if fix7 { 4 } else { 3 },
+                "consolidationProtocol": if fix7 { 3 } else { 2 },
+            });
+            if fix7 {
+                resources["hypothesisView"] = json!({
+                    "version": 1,
+                    "detailedIds": [],
+                    "omittedIds": [],
+                    "viewTokens": view_tokens,
+                    "limitTokens": view_limit,
+                });
+            }
+            json!({
+                "version": 2,
+                "modelRoute": "route-1",
+                "language": "pl",
+                "sources": [{"sessionId": "s1", "eventId": "e1", "text": src_text, "sha256": digest(src_text)}],
+                "hypotheses": {
+                    "revision": revision,
+                    "sha256": catalog_sha,
+                    "active": active,
+                    "terminal": [],
+                },
+                "preparation": {
+                    "version": 2,
+                    "reflectionProtocol": 3,
+                    "reconsiderationProtocol": 3,
+                    "memory": {
+                        "fieldGuide": {"content": fg, "sha256": digest(fg)},
+                        "viewerNotes": {"content": vn, "sha256": digest(vn)},
+                    },
+                    "lexicon": {"content": lex, "sha256": digest(lex)},
+                    "resources": resources,
+                },
+            })
+        };
+
+        let mut catalog = Catalog::default();
+        // Persist 3 consecutive FIX7 runs x 8 detailed hypotheses = 24 hypotheses (~13,356+ tokens > 8,192).
+        for batch in 0..3usize {
+            let run_id = format!("run-fix7-{}", batch + 1);
+            let base_rev = catalog.revision;
+            let base_hash = catalog.hash().unwrap();
+            let snap_val = make_snapshot(&catalog.active, base_rev, &base_hash, true, 8192, 7500);
+            let snap_str = canonical(&snap_val).unwrap();
+            let snap_sha = digest(&snap_str);
+
+            let insert_vals = vec![json!(&run_id), json!("p"), json!("v"), json!(&snap_str), json!(&snap_sha)];
+            super::validate_insert(&insert_vals).expect("FIX7 snapshot insert should pass");
+            {
+                let mut tx = pool.begin().await.unwrap();
+                super::validate_new_catalog(&mut tx, &insert_vals).await.expect("FIX7 new catalog should pass");
+                tx.commit().await.unwrap();
+            }
+
+            let revisions: Vec<serde_json::Value> = (0..8usize).map(|j| {
+                let idx = batch * 8 + j + 1;
+                json!({
+                    "id": format!("hyp-{idx:02}"),
+                    "revision": 1,
+                    "title": format!("Hypothesis {idx} recurring perceptual boundary"),
+                    "statement": format!("Detailed statement {idx}: {}", "perceptual texture and structural geometry ".repeat(18)),
+                    "scopeOfClaim": "Observed across repeated blind sessions with clear boundary transitions. ".repeat(4),
+                    "nextCheck": "Verify whether secondary impressions persist under varied target classes. ".repeat(5),
+                    "reason": "Synthesized from multiple post-reveal notes preserving exceptions. ".repeat(5),
+                    "reasonSource": "model_decision",
+                    "lifecycle": "open",
+                    "assessment": "new",
+                })
+            }).collect();
+
+            let raw_receipt = format!("reconsideration-raw-{batch}");
+            let raw_sha = digest(&raw_receipt);
+            let binding = json!({
+                "analysisCanonicalSha256": digest("analysis"),
+                "decisionPlanSha256": digest("decisions"),
+                "planVersion": 2,
+                "validatorVersion": 2,
+            });
+            let signed = json!({"evidence": [], "revisions": revisions, "binding": binding});
+            let plan_sha = digest(&canonical(&signed).unwrap());
+            let plan_payload = canonical(&json!({
+                "evidence": [],
+                "revisions": revisions,
+                "binding": binding,
+                "receiptSha256": raw_sha,
+                "planSha256": plan_sha,
+            })).unwrap();
+            let plan_payload_sha = digest(&plan_payload);
+
+            let progress = json!({"attempts": [{
+                "operation": "reconsideration",
+                "contractSha256": digest("contract"),
+                "outcome": {
+                    "kind": "response_received",
+                    "receipt": {"text": raw_receipt, "contractSha256": digest("contract"), "rawSha256": raw_sha},
+                    "validation": {
+                        "kind": "accepted",
+                        "acceptedSha256": plan_sha,
+                        "normalization": {"version": 1, "operations": [], "rawSha256": raw_sha, "canonicalSha256": raw_sha},
+                    }
+                }
+            }]}).to_string();
+
+            sqlx::query("INSERT INTO dreaming_runs VALUES ($1,'p','v',$2,$3,$4)")
+                .bind(&run_id).bind(&snap_str).bind(&snap_sha).bind(&progress)
+                .execute(&pool).await.unwrap();
+
+            catalog.apply(&parse(&plan_payload).unwrap()).unwrap();
+            let result_rev = catalog.revision;
+            let result_hash = catalog.hash().unwrap();
+
+            let settle_vals = vec![
+                json!(&run_id), json!(0), json!(0), json!(0),
+                json!(&plan_payload), json!(&plan_payload_sha),
+                json!(base_rev), json!(&base_hash),
+                json!(result_rev), json!(&result_hash),
+                json!("t"), json!("p"), json!("v"), json!("route-1"), json!("pl"),
+            ];
+            {
+                let mut tx = pool.begin().await.unwrap();
+                super::validate_settlement(&mut tx, &settle_vals).await.expect("FIX7 settlement should pass");
+                sqlx::query("INSERT INTO dreaming_hypothesis_history VALUES ($1,'p','v','route-1','pl',$2,$3,$4,$5,$6,$7)")
+                    .bind((batch + 1) as i64)
+                    .bind(&plan_payload).bind(&plan_payload_sha)
+                    .bind(base_rev).bind(&base_hash)
+                    .bind(result_rev).bind(&result_hash)
+                    .execute(&mut *tx).await.unwrap();
+                tx.commit().await.unwrap();
+            }
+        }
+
+        // Verify the 24-hypothesis durable catalog genuinely exceeds the 8,192 legacy limit (~13,356+ tokens).
+        assert_eq!(catalog.active.len(), 24);
+        let payload_str = canonical(&json!({"active": catalog.active, "terminal": catalog.terminal})).unwrap();
+        let units = payload_str.encode_utf16().count() as u64;
+        let estimated_tokens = ((units * 2 + 42) * 23).div_ceil(140);
+        assert!(estimated_tokens > 8192 && estimated_tokens <= 65536, "Expected >8192 and <=65536 tokens, got {estimated_tokens}");
+
+        // Reopen existing run & restore full history from SQLite.
+        {
+            let mut tx = pool.begin().await.unwrap();
+            super::validate_existing_run(&mut tx, &[json!("progress"), json!("run-fix7-3"), json!("p"), json!("v")]).await
+                .expect("Reopening existing run with 24-hypothesis history must pass");
+            super::validate_restore_history(&mut tx).await
+                .expect("Restoring history with 24-hypothesis catalog must pass");
+        }
+
+        // Prepare and insert a 4th FIX7 run referencing the 24-hypothesis catalog with an 8,192-bounded prompt view.
+        let final_hash = catalog.hash().unwrap();
+        let next_snap = canonical(&make_snapshot(&catalog.active, catalog.revision, &final_hash, true, 8192, 7800)).unwrap();
+        let next_vals = vec![json!("run-fix7-4"), json!("p"), json!("v"), json!(&next_snap), json!(digest(&next_snap))];
+        super::validate_insert(&next_vals).expect("Preparing 4th FIX7 run on 24-hypothesis catalog must pass");
+        {
+            let mut tx = pool.begin().await.unwrap();
+            super::validate_new_catalog(&mut tx, &next_vals).await
+                .expect("Validating new catalog for 4th FIX7 run must pass");
+        }
+
+        // Prompt view limit > 8,192 is still rejected on FIX7.
+        let bad_view_snap = canonical(&make_snapshot(&catalog.active, catalog.revision, &final_hash, true, 9000, 8500)).unwrap();
+        let bad_view_vals = vec![json!("run-fix7-badview"), json!("p"), json!("v"), json!(&bad_view_snap), json!(digest(&bad_view_snap))];
+        assert!(super::validate_insert(&bad_view_vals).is_err(), "View limit above 8192 must be rejected");
+
+        // Legacy (non-FIX7) snapshot with >8,192 catalog tokens remains rejected for backward compatibility.
+        let legacy_snap = canonical(&make_snapshot(&catalog.active, catalog.revision, &final_hash, false, 8192, 7800)).unwrap();
+        let legacy_vals = vec![json!("run-legacy"), json!("p"), json!("v"), json!(&legacy_snap), json!(digest(&legacy_snap))];
+        assert!(super::validate_insert(&legacy_vals).is_err(), "Legacy snapshot >8192 catalog tokens must still be rejected");
     }
 }

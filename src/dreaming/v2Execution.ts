@@ -4,7 +4,7 @@ import { sha256Text } from "../application/sha256";
 import { dispatchDreamingV2Attempt, DreamingV2MemoryConflict, DreamingV2PreflightRefusal, type DreamingV2ExecutionInput } from "./attemptExecution";
 import { dreamingReviewProgress, nextDreamingReviewTurn, parseDreamingReviewReply } from "./review";
 import { mayRetryDreamingAttempt, type DreamingLease } from "./run";
-import { decodeDreamingV2Json, DREAMING_V2_NORMALIZER_VERSION } from "./v2Json";
+import { decodeDreamingV2ReviewJson, DREAMING_V2_NORMALIZER_VERSION } from "./v2Json";
 import { validateDreamingV2Reply } from "./v2Replies";
 import {
   canonicalDreamingJson, DREAMING_V2_EXECUTION_PROTOCOL,
@@ -26,8 +26,9 @@ function rejectionDiagnostic(attempt?: DreamingV2Attempt) {
 
 async function validateReview(run: DreamingV2Run, progress: ReturnType<typeof dreamingReviewProgress>, raw: string): Promise<DreamingV2Validation> {
   try {
-    const decoded = decodeDreamingV2Json(raw);
-    parseDreamingReviewReply(raw, nextDreamingReviewTurn(run, progress), true);
+    const aliasMap = run.snapshot.preparation.resources.aliasMap;
+    const decoded = decodeDreamingV2ReviewJson(raw, aliasMap);
+    parseDreamingReviewReply(raw, nextDreamingReviewTurn(run, progress), true, aliasMap);
     const canonicalSha256 = await sha256Text(canonicalDreamingJson(decoded.value));
     return { kind: "accepted", acceptedSha256: canonicalSha256, normalization: {
       version: DREAMING_V2_NORMALIZER_VERSION, operations: decoded.operations,
@@ -122,6 +123,8 @@ export async function executeDreamingV2Analysis(input: DreamingV2ExecutionInput)
           const result = await validateDreamingV2Reply(run, operation, outcome.receipt.text, reflection?.reflection);
           await recordValidation(input, run, lease, result.kind === "accepted" ? {
             kind: "accepted", acceptedSha256: result.acceptedSha256, normalization: result.normalization,
+            ...(result.repair ? { repair: result.repair } : {}),
+            ...(result.omittedCandidates?.length ? { omittedCandidates: result.omittedCandidates } : {}),
           } : { kind: "rejected", reason: result.reason, diagnostic: result.diagnostic });
           continue;
         }
@@ -160,7 +163,8 @@ export async function executeDreamingV2(input: DreamingV2ExecutionInput) {
     return run;
   };
   const initial = await load();
-  if (![1, 2].includes(initial.snapshot.preparation.resources.consolidationProtocol ?? 0)) return analysis;
+  const consolidationProtocol = initial.snapshot.preparation.resources.consolidationProtocol ?? 0;
+  if (![1, 2, 3].includes(consolidationProtocol)) return analysis;
   const hasCompletedWork = (run: DreamingV2Run) => analysis.settlement.revisions.length > 0
     || Object.values(run.memoryV2 ?? {}).some(document => ["updated", "no_change"].includes(document.status));
   const refused = (run: DreamingV2Run, reason: NonNullable<DreamingV2Run["preflightRefusal"]>) =>
@@ -172,7 +176,7 @@ export async function executeDreamingV2(input: DreamingV2ExecutionInput) {
     if (guide?.status === "conflict" || notes?.status === "conflict") return { state: "conflict", documents: run.memoryV2 } as const;
     if (!notes || !guide) return undefined;
     const preserved = [guide, notes].some(document => document.status === "preserved");
-    const deferred = initial.snapshot.preparation.resources.consolidationProtocol === 2 && [guide, notes].some(document => (document.deferred?.length ?? 0) > 0 || document.blockedPromotionKeys.length > 0);
+    const deferred = [2, 3].includes(consolidationProtocol) && [guide, notes].some(document => (document.deferred?.length ?? 0) > 0 || document.blockedPromotionKeys.length > 0);
     const state = deferred ? "partial" : preserved ? hasCompletedWork(run) ? "partial" : "failed" : "completed";
     return { state, documents: run.memoryV2 } as const;
   };
@@ -212,7 +216,9 @@ export async function executeDreamingV2(input: DreamingV2ExecutionInput) {
           const first = attempts[0].outcome;
           const previous = prior?.slot === 1 && first?.kind === "response_received" && first.validation?.kind === "rejected"
             ? first.receipt.text : undefined;
-          const result = await validateDreamingV2Document(run, stage, task, outcome.receipt.text, previous);
+          const previousReason = prior?.slot === 1 && first?.kind === "response_received" && first.validation?.kind === "rejected"
+            ? first.validation.reason : undefined;
+          const result = await validateDreamingV2Document(run, stage, task, outcome.receipt.text, previous, previousReason, prior?.slot);
           signal?.throwIfAborted();
           await recordValidation(input, run, lease, result.validation);
           continue;

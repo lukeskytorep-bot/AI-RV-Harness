@@ -274,7 +274,15 @@ it("opens a saved V2 run without changing the new-run variant, approves without 
     });
     run = { ...run, revision: 2 };
     await click("Approve one additional attempt");
-    expect(approveUnknown).toHaveBeenCalledWith(scope, run.id, 2, "Checked the provider");
+    expect(approveUnknown).not.toHaveBeenCalled();
+    await click("Open");
+    const refreshedReason = host.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(refreshedReason, "Checked the provider");
+      refreshedReason.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Approve one additional attempt");
+    expect(approveUnknown).toHaveBeenCalledWith(scope, run.id, 2, "Checked the provider", undefined);
     expect(execute).not.toHaveBeenCalled();
     await click("Resume");
     expect(button("STOP")).toBeDefined();

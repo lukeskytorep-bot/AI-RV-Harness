@@ -4,7 +4,7 @@ import { estimateProviderInputTokens } from "../providers/inputTokenEstimate";
 import { decodeDreamingV2AnalysisJson, DREAMING_V2_NORMALIZER_VERSION } from "./v2Json";
 import { resolveDreamingHistoricalQuote } from "./v2Fragments";
 import {
-  applyHypothesisRevisions, canonicalDreamingJson, dreamingSettlementDigestPayload, DREAMING_V2_LIMITS,
+  applyHypothesisRevisions, canonicalDreamingJson, dreamingSettlementDigestPayload, dreamingV2ResultLimits, DREAMING_V2_LIMITS,
   DREAMING_V2_PROMPT_CONTRACT_VERSION,
   type DreamingV2Normalization, type DreamingV2Run, type HypothesisEvidence, type HypothesisRevision, type HypothesisSettlement,
 } from "./v2StorageContract";
@@ -158,7 +158,16 @@ class Issues {
 }
 
 function isNewContract(run: DreamingV2Run) {
+  const version = run.snapshot.preparation.resources.promptContractVersion;
+  return version === 3 || version === DREAMING_V2_PROMPT_CONTRACT_VERSION;
+}
+
+function isFix7Contract(run: DreamingV2Run) {
   return run.snapshot.preparation.resources.promptContractVersion === DREAMING_V2_PROMPT_CONTRACT_VERSION;
+}
+
+function runAliasMap(run: DreamingV2Run) {
+  return run.snapshot.preparation.resources.aliasMap;
 }
 
 function evidenceMergeVersion(run: DreamingV2Run) {
@@ -375,6 +384,10 @@ async function inspectCompactReconsideration(value: Record<string, unknown>, run
     if (action !== "REVISE" && Object.hasOwn(item, "revise")) issues.add(`${path}.revise`, "allowed only with REVISE");
     const candidate = reflected ? compactCandidate(run, reflected, item, path, action, issues) : ({ key, title: "", statement: "", scopeOfClaim: "", nextCheck: "", evidence: [] } as DreamingV2Candidate);
     const old = run.snapshot.hypotheses.active.find(record => record.id === key);
+    const indexOnlyIds = new Set(run.snapshot.preparation.resources.hypothesisView?.omittedIds ?? []);
+    if (isFix7Contract(run) && old && indexOnlyIds.has(old.id) && (action === "REJECT" || action === "ARCHIVE" || action === "PROMOTE")) {
+      issues.add(`${path}.action`, "index-only hypothesis without full evidence details cannot be closed or promoted");
+    }
     const reviseObject = action === "REVISE" && item.revise && typeof item.revise === "object" && !Array.isArray(item.revise)
       ? item.revise as Record<string, unknown> : undefined;
     const changed = !!old && (identityFields.some(field => candidate[field] !== old[field])
@@ -407,7 +420,11 @@ async function inspectCompactReconsideration(value: Record<string, unknown>, run
     const intent = Object.hasOwn(item, "intent") ? maintenanceIssues.text(item.intent, `${path}.intent`, 800) : "";
     const fragmentId = Object.hasOwn(item, "fragmentId") ? maintenanceIssues.text(item.fragmentId, `${path}.fragmentId`, 32) : "";
     const fragments = fragmentMaps?.[destination as Destination] ?? [];
-    if (fragmentId && !fragments.some(fragment => fragment.id === fragmentId)) maintenanceIssues.add(`${path}.fragmentId`, "unknown fragment ID for frozen document");
+    const targetFragment = fragmentId ? fragments.find(fragment => fragment.id === fragmentId) : undefined;
+    if (fragmentId && !targetFragment) maintenanceIssues.add(`${path}.fragmentId`, "unknown fragment ID for frozen document");
+    else if (isFix7Contract(run) && targetFragment?.oversized) {
+      maintenanceIssues.add(`${path}.fragmentId`, "fragment exceeds the 1200-character indivisible replacement limit and cannot be targeted by maintenance");
+    }
     const sourceIds: string[] = [];
     const sourceSeen = new Set<string>();
     maintenanceIssues.list(item.sourceIds, `${path}.sourceIds`, 1, sessions.size).forEach((source, sourceIndex) => {
@@ -435,7 +452,7 @@ async function inspectCompactReconsideration(value: Record<string, unknown>, run
     if (first?.outcome?.kind === "response_received") {
       try {
         const prior = decodeDreamingV2AnalysisJson(first.outcome.receipt.text, "reconsideration", run.snapshot.sources,
-          evidenceMergeVersion(run)).value;
+          evidenceMergeVersion(run), runAliasMap(run)).value;
         const priorMaintenance = Array.isArray(prior.maintenance) ? prior.maintenance : [];
         for (const entry of priorMaintenance) {
           if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
@@ -462,7 +479,7 @@ async function mergeAcceptedCompactDecisionDraft(run: DreamingV2Run, current: Re
   if (first?.outcome?.kind !== "response_received") return current;
   try {
     const decoded = decodeDreamingV2AnalysisJson(first.outcome.receipt.text, "reconsideration", run.snapshot.sources,
-      evidenceMergeVersion(run));
+      evidenceMergeVersion(run), runAliasMap(run));
     const priorIssues = new Issues();
     await inspectCompactReconsideration(decoded.value, run, reflection, priorIssues);
     if (priorIssues.omitted) return current;
@@ -560,7 +577,7 @@ async function preserveAcceptedCompactDecisionDraft(run: DreamingV2Run, current:
   if (first?.outcome?.kind !== "response_received") return;
   try {
     const decoded = decodeDreamingV2AnalysisJson(first.outcome.receipt.text, "reconsideration", run.snapshot.sources,
-      evidenceMergeVersion(run));
+      evidenceMergeVersion(run), runAliasMap(run));
     const priorIssues = new Issues();
     await inspectCompactReconsideration(decoded.value, run, reflection, priorIssues);
     if (priorIssues.omitted) return;
@@ -613,6 +630,205 @@ async function preserveAcceptedCompactDecisionDraft(run: DreamingV2Run, current:
   }
 }
 
+/**
+ * FIX7-G: Merge repaired Reflection candidates from slot 1 with valid frozen candidates from slot 0.
+ * If slot 0 failed for capacity, allow full shortening/rewriting without freezing valid candidates.
+ * Enforces repair scope: slot 1 may only repair reported invalid/colliding keys from slot 0 and
+ * cannot silently introduce unrelated candidate keys or drop unrepaired keys without omission tracking.
+ */
+function mergeAcceptedReflectionDraft(
+  run: DreamingV2Run, current: Record<string, unknown>, issues: Issues,
+): {
+  value: Record<string, unknown>;
+  repair?: { firstRawSha256: string; refs: number[] };
+  omittedFromPrior?: Array<{ key: string; reason: string }>;
+  outOfScopeKeys?: string[];
+} {
+  const first = run.attempts.find(attempt => attempt.operation === "reflection" && attempt.slot === 0
+    && attempt.outcome?.kind === "response_received" && attempt.outcome.validation?.kind === "rejected");
+  if (first?.outcome?.kind !== "response_received" || first.outcome.validation?.kind !== "rejected") return { value: current };
+  if (first.outcome.validation.reason === "capacity") return { value: current };
+  if (!Array.isArray(current.candidates)) return { value: current };
+  try {
+    const priorDecoded = decodeDreamingV2AnalysisJson(first.outcome.receipt.text, "reflection", run.snapshot.sources,
+      evidenceMergeVersion(run), runAliasMap(run));
+    const priorIssues = new Issues();
+    inspectReflection(priorDecoded.value, run, priorIssues);
+    if (priorIssues.omitted || !Array.isArray(priorDecoded.value.candidates)) return { value: current };
+    const prior = priorDecoded.value.candidates;
+    const now = current.candidates;
+
+    // Identify keys that collided in slot 0 (whole colliding group must be repaired, not frozen).
+    const priorKeyCounts = new Map<string, number>();
+    let hasUnkeyedPriorError = false;
+    for (const entry of prior) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        hasUnkeyedPriorError = true;
+        continue;
+      }
+      const k = (entry as Record<string, unknown>).key;
+      if (typeof k === "string" && k.trim()) priorKeyCounts.set(k, (priorKeyCounts.get(k) ?? 0) + 1);
+      else hasUnkeyedPriorError = true;
+    }
+    const frozenValid = new Map<string, { entry: unknown; index: number }>();
+    const priorErrorByKey = new Map<string, string>();
+    prior.forEach((entry, index) => {
+      const path = `$.candidates[${index}]`;
+      const matchingIssue = priorIssues.entries.find(issue => issue.startsWith(path));
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
+      const k = (entry as Record<string, unknown>).key;
+      if (typeof k !== "string" || !k.trim()) return;
+      if (!matchingIssue && priorKeyCounts.get(k) === 1) {
+        frozenValid.set(k, { entry, index });
+      } else if (!priorErrorByKey.has(k)) {
+        priorErrorByKey.set(k, matchingIssue ?? ((priorKeyCounts.get(k) ?? 0) > 1 ? "duplicate key collision" : "invalid in first attempt"));
+      }
+    });
+    if (!frozenValid.size) return { value: current };
+
+    const repairableKeys = new Set<string>();
+    for (const k of priorKeyCounts.keys()) {
+      if (!frozenValid.has(k)) repairableKeys.add(k);
+    }
+
+    // Reject unauthorized modifications of frozen valid candidates and out-of-scope new keys in slot 1.
+    const repairByKey = new Map<string, { entry: unknown; index: number }>();
+    const unpositioned: Array<{ entry: unknown; index: number }> = [];
+    const outOfScopeKeys: string[] = [];
+    const seenOutOfScope = new Set<string>();
+    now.forEach((entry, currentIndex) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        unpositioned.push({ entry, index: currentIndex });
+        return;
+      }
+      const k = (entry as Record<string, unknown>).key;
+      if (typeof k !== "string") { unpositioned.push({ entry, index: currentIndex }); return; }
+      const frozen = frozenValid.get(k);
+      if (frozen) {
+        if (canonicalDreamingJson(entry) !== canonicalDreamingJson(frozen.entry)) {
+          issues.add(`$.candidates[${currentIndex}]`, "accepted reflection candidate changed outside the reported repair scope");
+        }
+        return;
+      }
+      if (!repairableKeys.has(k)) {
+        if (!hasUnkeyedPriorError) {
+          issues.add(`$.candidates[${currentIndex}].key`, `candidate key "${k}" is outside the reported repair scope`);
+          if (!seenOutOfScope.has(k)) {
+            seenOutOfScope.add(k);
+            outOfScopeKeys.push(k);
+          }
+          return;
+        }
+        unpositioned.push({ entry, index: currentIndex });
+        return;
+      }
+      if (!repairByKey.has(k)) repairByKey.set(k, { entry, index: currentIndex });
+      else unpositioned.push({ entry, index: currentIndex });
+    });
+
+    const merged: unknown[] = [];
+    const refs: number[] = [];
+    const consumed = new Set<string>();
+    const omittedFromPrior: Array<{ key: string; reason: string }> = [];
+    prior.forEach((entry, index) => {
+      const k = entry && typeof entry === "object" && !Array.isArray(entry) ? (entry as Record<string, unknown>).key : undefined;
+      if (typeof k !== "string" || !k.trim() || consumed.has(k)) return;
+      const frozen = frozenValid.get(k);
+      if (frozen && frozen.index === index) {
+        merged.push(frozen.entry);
+        refs.push(-1 - index);
+        consumed.add(k);
+        return;
+      }
+      const repaired = repairByKey.get(k);
+      if (repaired) {
+        merged.push(repaired.entry);
+        refs.push(repaired.index);
+        consumed.add(k);
+        return;
+      }
+      consumed.add(k);
+      omittedFromPrior.push({
+        key: k,
+        reason: `${priorErrorByKey.get(k) ?? "invalid in first attempt"}; omitted in repair attempt`,
+      });
+    });
+    const usedRepairIndices = new Set(refs.filter(r => r >= 0));
+    for (const item of unpositioned) {
+      if (usedRepairIndices.has(item.index)) continue;
+      merged.push(item.entry);
+      refs.push(item.index);
+      usedRepairIndices.add(item.index);
+    }
+    const usesPrior = refs.some(r => r < 0);
+    return {
+      value: { ...current, candidates: merged },
+      ...(usesPrior ? { repair: { firstRawSha256: first.outcome.receipt.rawSha256, refs } } : {}),
+      ...(omittedFromPrior.length ? { omittedFromPrior } : {}),
+      ...(outOfScopeKeys.length ? { outOfScopeKeys } : {}),
+    };
+  } catch {
+    return { value: current };
+  }
+}
+
+/**
+ * FIX7-G: On final Reflection repair (slot 1), if a subset of candidates is still invalid,
+ * extract the maximal self-consistent valid subset without inventing sources or closing hypotheses.
+ */
+function extractConsistentReflectionSubset(
+  value: Record<string, unknown>,
+  run: DreamingV2Run,
+  priorOmitted: readonly { key: string; reason: string }[] = [],
+  outOfScopeKeys: readonly string[] = [],
+): { value: Record<string, unknown>; reflection: DreamingV2Reflection; omitted: Array<{ key: string; reason: string }> } | undefined {
+  if (value.version !== 3 || typeof value.summary !== "string" || !value.summary.trim() || !Array.isArray(value.candidates)) {
+    return undefined;
+  }
+  const keyCounts = new Map<string, number>();
+  for (const entry of value.candidates) {
+    if (entry && typeof entry === "object" && !Array.isArray(entry) && typeof (entry as Record<string, unknown>).key === "string") {
+      const k = (entry as Record<string, unknown>).key as string;
+      keyCounts.set(k, (keyCounts.get(k) ?? 0) + 1);
+    }
+  }
+  const validRaw: unknown[] = [];
+  const validCandidates: DreamingV2Candidate[] = [];
+  const omitted: Array<{ key: string; reason: string }> = [...priorOmitted];
+  const omittedKeys = new Set(omitted.map(item => item.key));
+  const outOfScopeSet = new Set(outOfScopeKeys);
+  value.candidates.forEach((entry, index) => {
+    const itemIssues = new Issues();
+    const inspected = inspectCandidate(entry, `$.candidates[${index}]`, itemIssues, run);
+    const key = inspected.key || `candidate#${index + 1}`;
+    if (inspected.key && outOfScopeSet.has(inspected.key)) {
+      itemIssues.add(`$.candidates[${index}].key`, `candidate key "${inspected.key}" is outside the reported repair scope`);
+    }
+    if (inspected.key && (keyCounts.get(inspected.key) ?? 0) > 1) {
+      itemIssues.add(`$.candidates[${index}].key`, "duplicate key collision");
+    }
+    if (!itemIssues.entries.length && validRaw.length < DREAMING_V2_LIMITS.candidates) {
+      validRaw.push(entry);
+      validCandidates.push(inspected.candidate);
+    } else if (!omittedKeys.has(key)) {
+      omittedKeys.add(key);
+      omitted.push({ key, reason: itemIssues.entries[0] ?? "exceeds candidate limit" });
+    }
+  });
+  for (const key of outOfScopeKeys) {
+    if (!omittedKeys.has(key)) {
+      omittedKeys.add(key);
+      omitted.push({ key, reason: `candidate key "${key}" is outside the reported repair scope` });
+    }
+  }
+  if (!validRaw.length || !omitted.length) return undefined;
+  const subsetValue = { version: 3, summary: value.summary, candidates: validRaw };
+  const verifyIssues = new Issues();
+  const reflection = inspectReflection(subsetValue, run, verifyIssues);
+  if (verifyIssues.entries.length) return undefined;
+  return { value: subsetValue, reflection, omitted };
+}
+
 function reasonForRevision(decision: DreamingV2ResolvedDecision, includeSource: boolean) {
   if (!includeSource) return { reason: decision.reason ?? "" };
   if (decision.reason?.trim()) return { reason: decision.reason.trim(), reasonSource: "model_decision" as const };
@@ -643,7 +859,10 @@ async function makeSettlement(run: DreamingV2Run, reply: DreamingV2ResolvedPlan,
       evidence.push({ ...citation, hypothesisId: id, sessionId: source.sessionId, sourceSha256: source.sha256 });
     }
   }
-  await applyHypothesisRevisions(run.snapshot.hypotheses, revisions);
+  await applyHypothesisRevisions(
+    run.snapshot.hypotheses, revisions, false,
+    isFix7Contract(run) ? undefined : { maxCatalogTokens: DREAMING_V2_LIMITS.catalogTokens },
+  );
   const binding = isNewContract(run) ? {
     analysisCanonicalSha256: await sha256Text(analysisCanonical),
     decisionPlanSha256: await sha256Text(canonicalDreamingJson(reply)),
@@ -658,7 +877,7 @@ export async function validateDreamingV2Reply(
 ) {
   let decoded;
   try {
-    decoded = decodeDreamingV2AnalysisJson(raw, phase, run.snapshot.sources, evidenceMergeVersion(run));
+    decoded = decodeDreamingV2AnalysisJson(raw, phase, run.snapshot.sources, evidenceMergeVersion(run), runAliasMap(run));
   } catch (error) {
     return { kind: "rejected", reason: "invalid_json", diagnostic: error instanceof SyntaxError ? error.message : "Invalid JSON envelope." } as const;
   }
@@ -674,8 +893,23 @@ export async function validateDreamingV2Reply(
   const expectedVersion = isNewContract(run) ? 3 : 2;
   let resolvedReflection: DreamingV2Reflection | undefined;
   let resolvedPlan: DreamingV2ResolvedPlan | undefined;
-  if (phase === "reflection") resolvedReflection = inspectReflection(decoded.value, run, issues);
-  else if (reflection) {
+  let reflectionValue: Record<string, unknown> = decoded.value;
+  let reflectionRepair: { firstRawSha256: string; refs: number[] } | undefined;
+  let omittedCandidates: Array<{ key: string; reason: string }> | undefined;
+  let outOfScopeKeys: string[] | undefined;
+  const finalReflectionRepair = phase === "reflection" && isFix7Contract(run)
+    && run.attempts.some(attempt => attempt.operation === "reflection" && attempt.slot === 1
+      && attempt.outcome?.kind === "response_received" && attempt.outcome.receipt.text === raw);
+  if (phase === "reflection") {
+    if (finalReflectionRepair) {
+      const merged = mergeAcceptedReflectionDraft(run, decoded.value, issues);
+      reflectionValue = merged.value;
+      reflectionRepair = merged.repair;
+      omittedCandidates = merged.omittedFromPrior;
+      outOfScopeKeys = merged.outOfScopeKeys;
+    }
+    resolvedReflection = inspectReflection(reflectionValue, run, issues);
+  } else if (reflection) {
     if (isNewContract(run)) {
       const finalRepair = run.attempts.some(attempt => attempt.operation === "reconsideration" && attempt.slot === 1
         && attempt.outcome?.kind === "response_received" && attempt.outcome.receipt.text === raw);
@@ -687,13 +921,42 @@ export async function validateDreamingV2Reply(
   else throw new Error("Missing accepted Reflection checkpoint.");
   if (decoded.value.version !== expectedVersion) issues.add("$.version", `expected ${expectedVersion}`);
   issues.text(decoded.value.summary, "$.summary");
+
+  // FIX7-G: On final Reflection repair, if some candidates are still invalid or out-of-scope, fall back to the maximal consistent subset.
+  const hasFrozenMutation = issues.entries.some(e => e.includes("accepted reflection candidate changed outside the reported repair scope"));
+  if (finalReflectionRepair && issues.entries.length && !hasFrozenMutation
+    && !issues.entries.some(e => e.startsWith("$.version") || e.startsWith("$.summary"))) {
+    const subset = extractConsistentReflectionSubset(reflectionValue, run, omittedCandidates ?? [], outOfScopeKeys ?? []);
+    if (subset) {
+      const limits = dreamingV2ResultLimits(run.snapshot);
+      const subsetCanonical = canonicalDreamingJson(subset.value);
+      const subsetTokens = estimateProviderInputTokens([{ role: "user", content: subsetCanonical }]).estimatedInputTokens;
+      if (subsetTokens <= limits.reflectionTokens) {
+        const rawSha256 = await sha256Text(raw);
+        const normalizedResponseCanonical = canonicalDreamingJson(decoded.value);
+        const normalization: DreamingV2Normalization = { version: DREAMING_V2_NORMALIZER_VERSION, operations: decoded.operations,
+          rawSha256, canonicalSha256: await sha256Text(normalizedResponseCanonical) };
+        return {
+          kind: "accepted", canonical: subsetCanonical, normalization,
+          acceptedSha256: await sha256Text(subsetCanonical),
+          reflection: subset.reflection, plan: undefined, settlement: undefined,
+          omittedCandidates: subset.omitted,
+        } as const;
+      }
+    }
+  }
+
   let canonical: string | undefined;
   let normalizedResponseCanonical: string | undefined;
   try {
     normalizedResponseCanonical = canonicalDreamingJson(decoded.value);
-    canonical = canonicalDreamingJson(isNewContract(run) && phase === "reconsideration" && resolvedPlan ? resolvedPlan : decoded.value);
+    canonical = canonicalDreamingJson(
+      isNewContract(run) && phase === "reconsideration" && resolvedPlan ? resolvedPlan
+        : phase === "reflection" ? reflectionValue : decoded.value,
+    );
   } catch { issues.add("$", "content cannot be represented as canonical JSON"); }
-  const limit = phase === "reflection" ? DREAMING_V2_LIMITS.reflectionTokens : DREAMING_V2_LIMITS.reconsiderationTokens;
+  const limits = dreamingV2ResultLimits(run.snapshot);
+  const limit = phase === "reflection" ? limits.reflectionTokens : limits.reconsiderationTokens;
   const tokens = canonical === undefined ? 0 : estimateProviderInputTokens([{ role: "user", content: canonical }]).estimatedInputTokens;
   const capacity: DreamingCapacityMeasurement[] = tokens > limit ? [{ name: "result", measured: tokens, limit }] : [];
   const rawSha256 = await sha256Text(raw);
@@ -711,7 +974,11 @@ export async function validateDreamingV2Reply(
   }
   const normalization: DreamingV2Normalization = { version: DREAMING_V2_NORMALIZER_VERSION, operations: decoded.operations,
     rawSha256, canonicalSha256: await sha256Text(normalizedResponseCanonical!) };
-  return { kind: "accepted", canonical, normalization, acceptedSha256: settlement?.planSha256 ?? normalization.canonicalSha256,
+  const acceptedSha256 = settlement?.planSha256
+    ?? (reflectionRepair ? await sha256Text(canonical) : normalization.canonicalSha256);
+  return { kind: "accepted", canonical, normalization, acceptedSha256,
+    ...(reflectionRepair ? { repair: reflectionRepair } : {}),
+    ...(omittedCandidates?.length ? { omittedCandidates } : {}),
     reflection: phase === "reflection" ? resolvedReflection : undefined,
     plan: phase === "reconsideration" ? resolvedPlan : undefined, settlement } as const;
 }

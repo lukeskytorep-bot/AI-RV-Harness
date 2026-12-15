@@ -143,7 +143,7 @@ export class DreamingV2Repository {
     }
     const { rows, catalog } = await this.history(scope);
     const settled = rows.some(row => row.runId === id && !row.stage);
-    const canConsolidate = [1, 2].includes(previous.snapshot.preparation.resources.consolidationProtocol ?? 0)
+    const canConsolidate = [1, 2, 3].includes(previous.snapshot.preparation.resources.consolidationProtocol ?? 0)
       && previous.memoryV2?.viewer_notes === undefined && previous.memoryV2?.field_guide?.status !== "conflict";
     if (settled ? !canConsolidate : (!matchesDreamingEvidenceHistory(previous.snapshot.hypothesisEvidence, rows)
       || catalog.revision !== previous.snapshot.hypotheses.revision || catalog.sha256 !== previous.snapshot.hypotheses.sha256)) {
@@ -188,7 +188,7 @@ export class DreamingV2Repository {
       const documents = added.operation === "field_guide" || added.operation === "viewer_notes";
       const fieldGuide = previous.memoryV2?.field_guide;
       const isAvailable = documents
-        ? [1, 2].includes(previous.snapshot.preparation.resources.consolidationProtocol ?? 0)
+        ? [1, 2, 3].includes(previous.snapshot.preparation.resources.consolidationProtocol ?? 0)
           && ownV2MemoryHistory(previous, rows) && !previous.memoryV2?.[added.operation as DreamingV2MemoryStage]
           && (added.operation === "field_guide" || (!!fieldGuide && fieldGuide.status !== "conflict"
             && added.guideDependency?.versionId === fieldGuide.versionId
@@ -234,11 +234,13 @@ export class DreamingV2Repository {
     if (!await this.store.replace(next, run)) throw new Error("Dreaming V2 run changed.");
   }
 
-  async approveUnknown(scope: HypothesisScope, id: string, expectedRevision: number, reason: string) {
+  async approveUnknown(scope: HypothesisScope, id: string, expectedRevision: number, reason: string,
+    expectedAttemptIndex?: number) {
     const current = await this.get(scope, id);
     const attempt = current?.attempts.at(-1);
     const explanation = reason.trim();
     if (!current || current.revision !== expectedRevision || attempt?.slot !== 0
+      || (expectedAttemptIndex !== undefined && current.attempts.length - 1 !== expectedAttemptIndex)
       || (attempt.outcome !== null && attempt.outcome.kind !== "dispatch_unknown")
       || !explanation || explanation.length > 2048) throw new Error("Dreaming V2 retry is no longer available.");
     const lease = await this.claim(scope, id, crypto.randomUUID(), expectedRevision);
@@ -260,7 +262,7 @@ export class DreamingV2Repository {
   async settleMemory(scope: HypothesisScope, id: string, lease: DreamingLease, stage: DreamingV2MemoryStage, analysisCanonical: string,
     mode: DreamingV2MemoryWrite["mode"]) {
     const run = await this.get(scope, id);
-    if (!run || ![1, 2].includes(run.snapshot.preparation.resources.consolidationProtocol ?? 0)) throw new Error("Dreaming V2 consolidation is unavailable.");
+    if (!run || ![1, 2, 3].includes(run.snapshot.preparation.resources.consolidationProtocol ?? 0)) throw new Error("Dreaming V2 consolidation is unavailable.");
     const { rows, catalog } = await this.history(scope);
     const reflection = run.attempts.find(attempt => attempt.operation === "reconsideration"
       && attempt.outcome?.kind === "response_received" && attempt.outcome.validation?.kind === "accepted");
@@ -287,6 +289,8 @@ export class DreamingV2Repository {
       || (mode === "apply" && (!required || outcome?.kind !== "response_received" || outcome.validation?.kind !== "accepted"))) {
       throw new Error("Dreaming document is outside its consolidation phase.");
     }
+    const exhaustedCause = outcome?.kind === "response_received" && outcome.validation?.kind === "rejected" && outcome.validation.reason === "capacity"
+      ? "capacity" as const : "invalidated" as const;
     const write: DreamingV2MemoryWrite = {
       stage, mode, ...expectedV2Memory(run), capacity: stage === "field_guide"
         ? run.snapshot.preparation.memory.fieldGuide.capacityTokens : run.snapshot.preparation.memory.viewerNotes.capacityTokens,
@@ -299,9 +303,9 @@ export class DreamingV2Repository {
         ...skippedPromotions.map(key => ({ kind: "promotion" as const, key, cause: "dependency" as const, destination: stage,
           baseSha256: stage === "field_guide" ? expectedV2Memory(run).expectedGuideHash : expectedV2Memory(run).expectedNotesHash })),
         ...(mode === "preserve_exhausted" ? [
-          ...task.promotions.map(item => ({ kind: "promotion" as const, key: item.key, cause: "invalidated" as const, destination: stage,
+          ...task.promotions.map(item => ({ kind: "promotion" as const, key: item.key, cause: exhaustedCause, destination: stage,
             baseSha256: stage === "field_guide" ? expectedV2Memory(run).expectedGuideHash : expectedV2Memory(run).expectedNotesHash })),
-          ...task.maintenance.map(item => ({ kind: "maintenance" as const, key: item.id, cause: "invalidated" as const, destination: stage,
+          ...task.maintenance.map(item => ({ kind: "maintenance" as const, key: item.id, cause: exhaustedCause, destination: stage,
             baseSha256: stage === "field_guide" ? expectedV2Memory(run).expectedGuideHash : expectedV2Memory(run).expectedNotesHash })),
         ] : []),
       ], alreadyPresent: [], journal: null,
@@ -309,8 +313,11 @@ export class DreamingV2Repository {
     if (!ownV2MemoryHistory(run, rows)) write.mode = "conflict";
     if (write.mode === "apply" && outcome?.kind === "response_received" && outcome.validation?.kind === "accepted") {
       const first = attempts[0].outcome;
-      const checked = await validateDreamingV2Document(run, stage, task, outcome.receipt.text, attempt?.slot === 1
-        && first?.kind === "response_received" && first.validation?.kind === "rejected" ? first.receipt.text : undefined);
+      const firstRejectedText = attempt?.slot === 1 && first?.kind === "response_received" && first.validation?.kind === "rejected"
+        ? first.receipt.text : undefined;
+      const firstRejectedReason = attempt?.slot === 1 && first?.kind === "response_received" && first.validation?.kind === "rejected"
+        ? first.validation.reason : undefined;
+      const checked = await validateDreamingV2Document(run, stage, task, outcome.receipt.text, firstRejectedText, firstRejectedReason, attempt?.slot);
       if (checked.validation.kind !== "accepted" || !("value" in checked)
         || checked.validation.acceptedSha256 !== outcome.validation.acceptedSha256) throw new Error("Invalid accepted Dreaming document.");
       const value = checked.value;
