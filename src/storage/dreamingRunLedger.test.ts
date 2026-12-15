@@ -1110,7 +1110,7 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
   }, persistedExecutionTimeoutMs);
 
   it("projects repeat assessments, earlier claims and a historical counterexample from independent runs", async () => {
-    const fixture = setup();
+    const fixture = backend === "SQLite" ? sqliteV2({ skipDiskSync: true }) : browserV2();
     const { open } = fixture;
     const make = async (sessionId: string, eventId: string, text: string) => ({ sessionId, eventId, text, sha256: await sha256Text(text) });
     const main = await make("s1", "e1", "main version 1");
@@ -1190,7 +1190,7 @@ describe.each([["SQLite", sqliteV2], ["Browser", browserV2]] as const)("%s Dream
       await expect(nativeWrite.insert({ ...prepared, id: "stale-direct" })).rejects.toThrow("evidence history changed");
     }
     expect((await repository.history({ ...v2Scope, language: "en" })).rows).toEqual([]);
-  }, persistedExecutionTimeoutMs);
+  }, backend === "SQLite" ? sqliteV2ReplayTimeoutMs : persistedExecutionTimeoutMs);
 
   it.each(["fix6 lost","fix6 restart","fix6 15","fix6 30","fix6 60","fix6 120","fix6 reasoning","fix6 timeout","fix6 499","fix6 write","fix6 race","fix6 second","fix6 renewal","fix6 stop","fix6 loop","loop through all phases","analysis", "consolidation", "no changes", "conflict", "blocked dependency", "rollback", "repair promotion", "unknown through all phases"] as const)("reopens normalized V2 checkpoints through %s", async mode => {
     const fixture = backend === "SQLite" ? sqliteV2({ skipDiskSync: true }) : browserV2();
