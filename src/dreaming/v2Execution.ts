@@ -42,13 +42,15 @@ async function validateReview(run: DreamingV2Run, progress: ReturnType<typeof dr
   }
 }
 
+export class InvalidDreamingCheckpoint extends Error {}
+
 export async function acceptedReflection(run: DreamingV2Run) {
   const attempt = run.attempts.find(item => item.operation === "reflection"
     && item.outcome?.kind === "response_received" && item.outcome.validation?.kind === "accepted");
   if (attempt?.outcome?.kind !== "response_received" || attempt.outcome.validation?.kind !== "accepted") return undefined;
   const result = await validateDreamingV2Reply(run, "reflection", attempt.outcome.receipt.text);
   if (result.kind !== "accepted" || result.acceptedSha256 !== attempt.outcome.validation.acceptedSha256) {
-    throw new Error("Invalid accepted Reflection checkpoint.");
+    throw new InvalidDreamingCheckpoint("Invalid accepted Reflection checkpoint.");
   }
   return result;
 }
@@ -59,9 +61,10 @@ export async function acceptedPlan(run: DreamingV2Run) {
   if (prior?.operation !== "reconsideration" || prior.outcome?.kind !== "response_received"
     || prior.outcome.validation?.kind !== "accepted") return undefined;
   const reflection = await acceptedReflection(run);
+  if (!reflection) throw new InvalidDreamingCheckpoint("Missing accepted Reflection checkpoint.");
   const result = await validateDreamingV2Reply(run, "reconsideration", prior.outcome.receipt.text, reflection?.reflection);
   if (result.kind !== "accepted" || result.acceptedSha256 !== prior.outcome.validation.acceptedSha256
-    || !result.settlement || !result.plan) throw new Error("Invalid accepted Reconsideration checkpoint.");
+    || !result.settlement || !result.plan) throw new InvalidDreamingCheckpoint("Invalid accepted Reconsideration checkpoint.");
   return { settlement: result.settlement, plan: result.plan, canonicalPlan: result.canonical };
 }
 

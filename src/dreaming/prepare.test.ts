@@ -627,6 +627,22 @@ describe("D2-2 Dreaming V2 preparation", () => {
     expect(payload).toMatchObject({ synthesis: true, batchResults: [expect.any(Object), expect.any(Object)], readResults: [expect.any(Object)] });
   });
 
+  it("skips a corrupt historical hint while rejecting the same checkpoint for live use", async () => {
+    const { input } = v2Fixture("pl", 10, "full");
+    const { snapshot } = await prepareDreamingV2(input);
+    const prior = {
+      id: "archive", snapshot, createdAt: "2026-12-15", phase: "paused",
+      attempts: [{ operation: "reconsideration", outcome: {kind: "response_received",
+        receipt: {text: "{}"}, validation: {kind: "accepted", acceptedSha256: "0".repeat(64)} } }],
+      memoryV2: {viewer_notes: {status: "preserved", deferred: [{kind: "promotion", key: "new-1", cause: "capacity"}]}},
+    } as unknown as DreamingV2Run;
+    const { acceptedPlan, InvalidDreamingCheckpoint } = await import("./v2Execution");
+    await expect(acceptedPlan(prior)).rejects.toBeInstanceOf(InvalidDreamingCheckpoint);
+    input.repository.dreamingV2.list = async () => [prior];
+    const next = await prepareDreamingV2(input);
+    expect(next.snapshot.preparation.resources.controllerInstruction).not.toContain("[FIX8-DATA]");
+  });
+
   it("passes the exact accepted inputs to their stages and keeps hypotheses out of Review", async () => {
     const { input } = v2Fixture("en", 10, "full");
     const { snapshot, selection } = await prepareDreamingV2(input);
@@ -646,6 +662,11 @@ describe("D2-2 Dreaming V2 preparation", () => {
     expect(JSON.parse(build("review")[1].content.split("INPUT DATA (JSON):\n")[1])).not.toHaveProperty("hypotheses");
     expect(JSON.parse(build("reflection")[2].content.split("JSON DATA:\n")[1])).toHaveProperty("hypotheses", snapshot.hypotheses);
     expect(build("reconsideration").at(-1)?.content).toBe(`Accepted Reflection:\n${data.acceptedReflection}`);
+    const notes = build("viewer_notes");
+    expect(notes.at(-1)?.content).toBe(`Settled Field Guide:\n${data.settledGuide}`);
+    expect(notes.map(m => m.content).join("\n")).not.toMatch(/Approved plan:|Committed Field Guide promotion keys:/);
+    // Previously frozen contracts retain the exact historical layout on resume.
+    snapshot.preparation.resources.controllerInstruction = "Dreaming V2.";
     expect(build("viewer_notes").at(-3)?.content).toBe(`Approved plan:\n${data.acceptedPlan}`);
     expect(build("viewer_notes").at(-2)?.content).toBe(`Settled Field Guide:\n${data.settledGuide}`);
     expect(build("viewer_notes").at(-1)?.content).toBe('Committed Field Guide promotion keys:\n["new-1"]');

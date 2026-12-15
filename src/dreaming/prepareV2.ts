@@ -1,3 +1,5 @@
+import { learningMarker, pendingSeparator } from "./v2Learning";
+import { acceptedPlan, InvalidDreamingCheckpoint } from "./v2Execution";
 import { buildDreamingHypothesisView, projectDreamingEvidence } from "./v2EvidenceHistory";
 import { buildDreamingV2AliasMap, DREAMING_V2_ALIAS_MAP_VERSION } from "./v2Aliases";
 import { sha256Text } from "../application/sha256";
@@ -99,6 +101,34 @@ export async function prepareDreamingV2(input: DreamingPreparationInput) {
     },
   };
   const resources = snapshot.preparation.resources;
+  // A legacy skipped Notes stage (e.g. after a successful Guide update) did not revisit pending work.
+  const history = earlierV2.filter(r => r.phase !== "cancelled" && !r.memoryConflict)
+    .sort((a,b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
+  const pending: Array<{destination: string; text: string}> = [];
+  for (const stage of ["field_guide", "viewer_notes"] as const) {
+    const prior = history.find(r => {
+      const result = r.memoryV2?.[stage];
+      return result && result.status !== "conflict" && (result.status !== "skipped"
+        || r.snapshot.preparation.resources.controllerInstruction.startsWith(learningMarker));
+    });
+    const deferred = prior?.memoryV2?.[stage]?.deferred?.filter(d => d.kind === "promotion" && d.cause === "capacity");
+    if (!prior || !deferred?.length) continue;
+    // Only the optional historical hint can be skipped. Never bypass live checkpoint validation.
+    let plan: Awaited<ReturnType<typeof acceptedPlan>>;
+    try {
+      plan = await acceptedPlan(prior);
+    } catch (error) {
+      if (!(error instanceof InvalidDreamingCheckpoint)) throw error;
+      continue;
+    }
+    const current = stage === "field_guide" ? memory.fieldGuide : memory.viewerNotes;
+    for (const {key, promotion} of plan?.plan.decisions ?? []) {
+      if (promotion?.destination !== stage || !deferred.some(d => d.key === key)) continue;
+      if (!current.content.includes(promotion.text)) pending.push({destination: stage, text: promotion.text});
+    }
+  }
+  resources.controllerInstruction = learningMarker + resources.controllerInstruction
+    + (pending.length ? pendingSeparator + JSON.stringify(pending) : "");
   const blockers: DreamingV2Blocker[] = [];
   if (selection.selected.length !== requestedSessions) blockers.push("sources");
   const hypothesisContextTokens = hypothesisViewResult.viewTokens;

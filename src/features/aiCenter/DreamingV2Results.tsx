@@ -82,7 +82,7 @@ export function DreamingV2Results({
   const statuses = {
     updated: pl ? "Nowa wersja" : "New version",
     no_change: pl ? "Bez zmian" : "No changes",
-    skipped: pl ? "Pominięto: bez zmian" : "Skipped: no changes needed",
+    skipped: pl ? "Pominięto wywołanie AI — brak zadań do wykonania" : "AI call skipped — no actionable tasks",
     preserved: pl ? "Zachowano poprzednią wersję" : "Previous version retained",
     conflict: pl ? "Konflikt pamięci" : "Memory conflict",
   };
@@ -153,7 +153,9 @@ export function DreamingV2Results({
         <div><strong>{operationLabel(stage)}</strong>
           <small>{result ? statuses[result.status] : pl ? "Oczekuje na rozliczenie" : "Awaiting settlement"}</small>
           <small>{pl ? "Zużycie pamięci" : "Memory usage"}: {beforeTokens} → {afterTokens} / {captured.capacityTokens} {pl ? "szac. tokenów" : "est. tokens"}{hadRepair ? ` · ${pl ? (repairSucceeded ? "naprawa udana (2/2)" : "naprawa nieudana (2/2)") : (repairSucceeded ? "repair succeeded (2/2)" : "repair failed (2/2)")}` : ""}</small>
-          {rationale && <p>{rationale}</p>}
+          {rationale && <p>{pl ? "Podsumowanie modelu" : "Model summary"} · {rationale}</p>}
+          {result?.status === "updated" && result.deferred?.some(item => item.cause === "capacity") &&
+            <p>{pl ? "Zapisano część zmian. Pozostałe odroczono z powodu pojemności." : "Some changes were saved. Others were deferred for capacity."}</p>}
           {promoted.length > 0 && <p>{content !== undefined
             ? <a href={`#${id}`} onClick={() => setOpenedVersion(result?.versionId ?? undefined)}>{pl ? "Przeniesiono do pamięci" : "Consolidated into memory"}</a>
             : (pl ? "Przeniesiono do pamięci" : "Consolidated into memory")} · {promoted.map(item => item.title).join(", ")}</p>}

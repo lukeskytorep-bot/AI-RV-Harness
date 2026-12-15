@@ -1,3 +1,4 @@
+import { learningContext, exploreLexicon } from "./v2Learning";
 import { DreamingCapacityError } from "./v2Diagnostics";
 import { decodeDreamingV2ReviewJson } from "./v2Json";
 import { invertAliasRecord, type DreamingV2AliasMap } from "./v2Aliases";
@@ -181,8 +182,10 @@ export function buildDreamingReviewMessages(run: Pick<DreamingReviewRun, "snapsh
     ? (pl ? `Możesz zwrócić READ {"version":1,"action":"READ","ids":["lex-1"]}, maks. ${MAX_READ_IDS} unikalnych ID i ${MAX_READ_TOKENS} szacowanych tokenów odpowiedzi odczytu, albo DONE.`
       : `You can return READ {"version":1,"action":"READ","ids":["lex-1"]}, up to ${MAX_READ_IDS} distinct IDs and ${MAX_READ_TOKENS} estimated tokens in the read result, or DONE.`)
     : (pl ? "W tej turze wymagane jest DONE. Kolejny odczyt jest niedostępny w planie pozostałych tur." : "DONE is required this turn. No read is available within the remaining turn plan.");
+  const learning = learningContext(preparation.resources.controllerInstruction);
   const contract = [
-    preparation.resources.controllerInstruction,
+    learning.instruction,
+    learning.enabled ? exploreLexicon(pl, preparation.lexicon.mode === "full") : "",
     pl ? `Uwzględnij wszystkie przypisane ID sesji${aliasMap ? " (możesz używać krótkich aliasów S01…)" : ""}. Zapisz krótki wniosek roboczy. Limit wyniku: ${turn.maxResultTokens} szac. tokenów.`
       : `Cover every assigned session ID${aliasMap ? " (you may use short aliases S01…)" : ""}. Write a concise working result. Result limit: ${turn.maxResultTokens} estimated tokens.`,
     action, aliasMap ? '{"version":1,"action":"DONE","summary":"...","sourceIds":["S01"]}' : '{"version":1,"action":"DONE","summary":"...","sourceIds":["session-id"]}',

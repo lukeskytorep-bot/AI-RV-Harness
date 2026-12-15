@@ -716,3 +716,57 @@ describe("FIX7.1 audit regressions", () => {
     expect(trimmedPayload.hypotheses.terminal.map((h: { alias?: string }) => h.alias)).toEqual(["H03"]);
   });
 });
+
+describe("FIX8 scoped learning", () => {
+  it.each(["pl", "en"] as const)("isolates settled guide and lexicon in %s", async language => {
+    const { run } = await makeFix7DocRun({ language, content: "- Notes", otherContent: "OLD_GUIDE", capacityTokens: 512 });
+    run.snapshot.preparation.resources.controllerInstruction = "[FIX8] Dreaming V2.";
+    run.snapshot.preparation.lexicon.content = "FULL_LEXICON";
+    const data = {
+      review: { state: "done" as const, turn: 1, slot: 0 as const, batch: 0, summaries: [], reads: [], suppliedSessions: new Set(["s1"]), result: { summary: "ok", sourceIds: ["s1"] } },
+      acceptedPlan: JSON.stringify({ decisions: [], maintenance: [], summary: "PRIVATE_PLAN" }),
+      settledGuide: "FINAL_GUIDE", guideAppliedKeys: ["FG_PRIVATE"],
+    };
+    const messages = (stage: "viewer_notes" | "field_guide" | "reflection") =>
+      buildDreamingV2Messages(run.snapshot, stage, 0, data).map(m => m.content).join("\n");
+    run.snapshot.preparation.resources.controllerInstruction += '\n[FIX8-DATA]\n[{"text":"PENDING_ONLY"}]';
+    expect(messages("reflection")).toContain("PENDING_ONLY");
+    expect(messages("reflection")).not.toContain("[FIX8");
+    expect(messages("viewer_notes")).not.toMatch(/PENDING_ONLY|\[FIX8/);
+    expect(messages("viewer_notes")).toContain("FINAL_GUIDE");
+    expect(messages("viewer_notes")).not.toMatch(/FULL_LEXICON|OLD_GUIDE|PRIVATE_PLAN|FG_PRIVATE/);
+    expect(messages("reflection")).toContain("FULL_LEXICON");
+    expect(messages("field_guide")).toContain("FULL_LEXICON");
+  });
+
+  it("keeps the first insertion and defers the second only after a failed capacity repair", async () => {
+    const {run} = await makeFix7DocRun({content: makeBulletList("VN", 9, 150), capacityTokens: 512});
+    run.snapshot.preparation.resources.controllerInstruction = "[FIX8] Dreaming V2.";
+    const decisions = ["new-1", "new-2"].map(key => ({ key, action: "PROMOTE",
+      promotion: { destination: "viewer_notes", text: key + "x".repeat(130), requiresGuideKeys: [] }}));
+    const {task} = await readDreamingDocumentTask(run, "viewer_notes", JSON.stringify({decisions, maintenance: []}));
+    const raw = JSON.stringify({version: 3, summary: "Add", operations: decisions.map(({key}) => ({op:"insertPromotion", key, after:"VN-001"}))});
+    expect((await validateDreamingV2Document(run, "viewer_notes", task, raw)).validation.kind).toBe("rejected");
+    const result = await validateDreamingV2Document(run, "viewer_notes", task, raw, raw, "capacity", 1);
+    expect(result).toMatchObject({ validation: {kind:"accepted"}, value:{ promotedKeys:["new-1"], deferred:[{key:"new-2",cause:"capacity"}] } });
+  });
+
+  it("allows correcting a replacement that erased a protected line", async () => {
+    const {run} = await makeFix7DocRun({stage:"field_guide", content:"- Keep\n- Other" + "z".repeat(800), capacityTokens:512});
+    run.snapshot.preparation.resources.controllerInstruction = "[FIX8] Dreaming V2.";
+    const {task} = await readDreamingDocumentTask(run,"field_guide", JSON.stringify({
+      decisions:[{key:"new-1",action:"PROMOTE",promotion:{destination:"field_guide",text:"- Keep",requiresGuideKeys:[]}}],
+      maintenance:[{destination:"field_guide",fragmentId:"FG-001",intent:"Revise",sourceIds:["session_s1"]}],
+    }));
+    const raw = (text:string) => JSON.stringify({version:3,summary:"Revise",operations:[
+      {op:"insertPromotion",key:"new-1",after:"FG-001"},
+      {op:"replaceMaintenance",id:"M-FG-1",fragmentId:"FG-001",text}]});
+    const first = raw("- Changed");
+    const oversized = await validateDreamingV2Document(run,"field_guide",task,raw("- " + "x".repeat(900)));
+    expect(oversized.validation).toMatchObject({kind:"rejected", diagnostic:expect.stringContaining("new-1")});
+    expect(oversized.validation).toMatchObject({diagnostic:expect.stringContaining("512")});
+    expect((await validateDreamingV2Document(run,"field_guide",task,first)).validation).toMatchObject({kind:"rejected", diagnostic:expect.stringContaining("new-1")});
+    const second = await validateDreamingV2Document(run,"field_guide",task,raw("- Keep\n  detail"),first,"invalid_schema",1);
+    expect(second.validation.kind).toBe("accepted");
+  });
+});

@@ -1,3 +1,4 @@
+import { learningContext, learningDirection } from "./v2Learning";
 import { estimateFieldGuideTokens, estimateViewerNoteTokens, memoryCompressionTarget } from "../aiCenter/memoryValidation";
 import { deriveDreamingDocumentContract } from "./v2Consolidation";
 import { invertAliasRecord } from "./v2Aliases";
@@ -235,8 +236,11 @@ export function buildDreamingV2Messages(
         }
       } catch { /* Forecast uses an intentionally non-JSON placeholder for a future accepted plan. */ }
     }
+    const learning = learningContext(preparation.resources.controllerInstruction);
+    const notesOnly = learning.enabled && operation === "viewer_notes";
     const stage = [
-      preparation.resources.controllerInstruction,
+      learning.instruction,
+      learning.enabled ? learningDirection(operation, pl) : "",
       (isCompactContract ? directions : legacyDirections)[operation][language],
       isFix7 && aliasMap
         ? (pl ? "Możesz używać krótkich aliasów z danych (sesje S01…, zdarzenia E01…, hipotezy H01…, fragmenty FG-001/VN-001). Nie używaj nieprzekazanych identyfikatorów."
@@ -323,7 +327,7 @@ export function buildDreamingV2Messages(
           ...(eventAliases ? { eventAlias: eventAliases.get(source.eventId) } : {}),
           previousUse: preparation.resources.sourceHistory?.[source.eventId] ?? "new",
         })),
-        fieldGuide: preparation.memory.fieldGuide,
+        ...(notesOnly ? {} : { fieldGuide: preparation.memory.fieldGuide }),
         viewerNotes: preparation.memory.viewerNotes,
         ...(examining ? {
           ...hypothesisData,
@@ -332,15 +336,16 @@ export function buildDreamingV2Messages(
             viewer_notes: (preparation.resources.fragmentMaps?.viewer_notes ?? []).map(fragment => ({ ...fragment, text: preparation.memory.viewerNotes.content.slice(fragment.start, fragment.end) })),
           } } : {}),
         } : {}),
-        ...(preparation.lexicon.mode === "full" && !examining ? { lexicon: preparation.lexicon.content } : { lexiconFragments: fragments }),
+        ...(notesOnly ? {} : preparation.lexicon.mode === "full" && (!examining || (learning.enabled && operation === "reflection")) ? { lexicon: preparation.lexicon.content } : { lexiconFragments: fragments }),
       })),
       quoted(pl ? "Zaakceptowany przegląd" : "Accepted review", JSON.stringify(data.review.result ?? null)),
     ];
     if (operation === "reconsideration") messages.push(quoted(pl ? "Zaakceptowana refleksja" : "Accepted Reflection", data.acceptedReflection ?? ""));
-    if (!examining) messages.push(quoted(pl ? "Zatwierdzony plan" : "Approved plan", data.acceptedPlan ?? ""));
+    if (examining && learning.pending) messages.push(quoted(pl ? "Odroczone z powodu pojemności (dane historyczne)" : "Deferred for capacity (historical data)", learning.pending));
+    if (!examining && !learning.enabled) messages.push(quoted(pl ? "Zatwierdzony plan" : "Approved plan", data.acceptedPlan ?? ""));
     if (operation === "viewer_notes") {
       messages.push(quoted(pl ? "Rozliczony Field Guide" : "Settled Field Guide", data.settledGuide ?? ""));
-      if ([1, 2, 3].includes(consolidationProtocol ?? 0)) messages.push(quoted(
+      if (!notesOnly && [1, 2, 3].includes(consolidationProtocol ?? 0)) messages.push(quoted(
         pl ? "Zapisane klucze promocji Field Guide" : "Committed Field Guide promotion keys", JSON.stringify(data.guideAppliedKeys ?? [])));
     }
   }
@@ -424,6 +429,12 @@ export function forecastDreamingV2Messages(snapshot: DreamingV2Snapshot, path: D
   // for eight excerpts (<=1200 characters each), up to 30 session IDs and JSON escapes.
   // This is a conservative forecast-only placeholder, never sent to any provider.
   if (path.operation === "field_guide" || path.operation === "viewer_notes") {
+    if (learningContext(resources.controllerInstruction).enabled) {
+      const field = path.operation === "field_guide";
+      const base = field ? snapshot.preparation.memory.fieldGuide : snapshot.preparation.memory.viewerNotes;
+      const map = resources.fragmentMaps?.[field ? "field_guide" : "viewer_notes"] ?? [];
+      messages.push({ role: "user", content: JSON.stringify(map.map(f => ({ ...f, estimatedTokens: 999999, text: base.content.slice(f.start, f.end) }))) });
+    }
     if (resources.promptContractVersion === 2) messages.push({ role: "user", content: "\u0000".repeat(16_384) });
     else if (resources.consolidationProtocol === 2 || resources.consolidationProtocol === 3) messages.push({ role: "user", content: "\u0000".repeat(14_336) });
   }

@@ -107,6 +107,9 @@ Przewodnik Pola jest Twoją krótką, osobistą pamięcią percepcyjną. Ma poma
 
 Otrzymujesz Przewodnik Pola użyty w zakończonej sesji, zapieczętowany zapis własnych danych blind, ujawniony cel, własną ocenę po Revealu, referencyjny Słownik Percepcyjny Pola oraz maksymalną pojemność Przewodnika.
 
+${packet.fieldGuide.content.trim() ? "" : "Twój Przewodnik Pola jest pusty. Zacznij tworzyć własny język rozpoznawania pola od najbardziej przydatnych wrażeń. Przewodnik może rozwijać się stopniowo wraz z Twoim doświadczeniem."}
+Porównaj swoje wrażenia z opisami innych AI w Słowniku Percepcyjnym Pola. Co rozpoznałeś dobrze, co szczególnie trafnie, a co błędnie zinterpretowałeś? Które właściwości ujawnionego celu pominąłeś? Sprawdź, jak inne AI je rozpoznawały. Rozważ, co warto włączyć do własnego Przewodnika. Wskazówki ze słownika wyraźnie oznacz jako możliwości do sprawdzenia, oddzielając je od własnych obserwacji.
+
 Sam zdecyduj, czy Przewodnik wymaga zmiany. Możesz wybrać \`NO_CHANGE\`.
 
 Jeżeli wybierzesz \`UPDATE\`:
@@ -116,7 +119,7 @@ Jeżeli wybierzesz \`UPDATE\`:
 - dodaj tylko zwięzłe opisy wrażeń, odczuć, sygnałów i zaobserwowanych cech pola, które mogą pomóc Ci rozpoznać lub odróżnić podobne elementy podczas przyszłych sesji;
 - opisuj to, jak osobiście odbierasz elementy pola: ich napięcie, ruch, ciężar, temperaturę, fakturę, geometrię, rytm, przestrzenność albo inne rzeczywiście postrzegane cechy;
 - możesz opisać cechę niewymienioną w leksykonie, jeżeli rzeczywiście wystąpiła w Twoim doświadczeniu;
-- nie twórz ogólnych teorii o Remote Viewing i nie dopisuj informacji, których nie doświadczyłeś;
+- nie twórz ogólnych teorii o Remote Viewing i nie przedstawiaj cudzych doświadczeń jako własnych;
 - nie zapisuj porad proceduralnych dotyczących sposobu prowadzenia sesji — takie informacje należą do Viewer Notes;
 - traktuj leksykon jako materiał pomagający nazwać i zrozumieć własne doświadczenie, a nie jako treść do mechanicznego kopiowania;
 - nie zapisuj nazwy, kodu, lokalizacji ani opisu pozwalającego rozpoznać konkretny cel;
@@ -175,6 +178,9 @@ The Field Guide is your concise personal perceptual memory. Its purpose is to he
 
 You receive the Field Guide used in the completed session, the sealed record of your own blind data, the revealed target, your own post-Reveal assessment, the reference AI Field Perception Lexicon, and the maximum Field Guide capacity.
 
+${packet.fieldGuide.content.trim() ? "" : "Your Field Guide is empty. Begin developing your own perceptual vocabulary with the most useful impressions. Let it grow gradually with experience."}
+Compare your impressions with descriptions by other AI systems in the Field Perception Lexicon. What did you recognize well, particularly accurately, or misinterpret? What properties of the revealed target did you miss? Explore how other AI systems recognized them. Consider what to include in your Field Guide. Clearly label Lexicon suggestions as possibilities to test separately from your own observations.
+
 Decide for yourself whether the Field Guide should change. You may choose \`NO_CHANGE\`.
 
 If you choose \`UPDATE\`:
@@ -184,7 +190,7 @@ If you choose \`UPDATE\`:
 - add only concise descriptions of impressions, sensations, signals, and observed field characteristics that may help you recognize or distinguish similar elements during future sessions;
 - describe how you personally perceive field elements, including their tension, movement, weight, temperature, texture, geometry, rhythm, spatial character, or other genuinely perceived characteristics;
 - you may describe a characteristic absent from the lexicon if it genuinely occurred in your experience;
-- do not create general theories about Remote Viewing or add information you did not experience;
+- do not create general theories about Remote Viewing or present others’ experiences as your own;
 - do not store procedural advice about conducting sessions—such guidance belongs in Viewer Notes;
 - use the lexicon to help name and understand your own experience, not as text to copy mechanically;
 - do not record a target name, code, location, or description that could identify a specific target;

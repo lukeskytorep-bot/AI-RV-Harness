@@ -1,3 +1,4 @@
+import { learningContext } from "./v2Learning";
 import { sha256Text } from "../application/sha256";
 import { estimateFieldGuideTokens, estimateViewerNoteTokens, FieldGuideCapacityError, memoryCompressionTarget, ViewerNoteCapacityError,
   validateFieldGuideUpdateContent, validateViewerNoteContent } from "../aiCenter/memoryValidation";
@@ -553,6 +554,8 @@ function mergeAcceptedFragmentDraft(run: DreamingV2Run, stage: DreamingV2MemoryS
     const priorDecoded = decodeDreamingV2FragmentDocumentJson(firstRejected, run.snapshot.preparation.resources.aliasMap);
     extractLocalMaintenanceOperations(run, stage, task, priorDecoded.value);
     const priorInspection = inspectFragmentOperations(run, stage, task, priorDecoded.value);
+    // A structurally complete draft may fail the post-edit preservation check. Allow a full correction.
+    if (!priorInspection.errors.length && learningContext(run.snapshot.preparation.resources.controllerInstruction).enabled) return { value: current, errors };
     const prior = Array.isArray(priorDecoded.value.operations) ? priorDecoded.value.operations : [];
     const now = current.operations;
     const accepted = new Map<string, { entry: unknown; index: number }>();
@@ -904,7 +907,39 @@ async function validateFragmentDocument(
   const repair = acceptedSha256 !== canonicalSha256 && firstRejected && "refs" in merged && merged.refs
     ? { firstRawSha256: await sha256Text(firstRejected), refs: merged.refs } : undefined;
   if (fix7) {
-    const materialized = await materializeFragmentOperationsV3(run, stage, task, inspected.operations);
+    let materialized = await materializeFragmentOperationsV3(run, stage, task, inspected.operations);
+    if (learningContext(run.snapshot.preparation.resources.controllerInstruction).enabled) {
+      const current = run.snapshot.preparation.memory[stage === "field_guide" ? "fieldGuide" : "viewerNotes"].content;
+      const lost = (document: string) => task.promotions.filter(p =>
+        hasLineBoundedExactText(current, p.text) && !hasLineBoundedExactText(document, p.text)).map(p => p.key);
+      const missing = lost(materialized.document);
+      if (missing.length) {
+        const { language } = run.snapshot;
+        const m = materialized.measurement;
+        const protection = (language === "pl"
+          ? "Zachowaj dosłownie zatwierdzone wpisy w zmienianych fragmentach lub odrocz kolidujące zmiany: "
+          : "Preserve approved lines verbatim in edited fragments or defer conflicting changes: ") + missing.join(", ");
+        const guidance = m.capacity.length ? formatFix7CapacityGuidance(
+          language, stage, m.estimatedTokens, m.capacityTokens, m.utf8Bytes, m.maxBytes, false,
+        ) : [];
+        return reject("invalid_schema", formatDreamingV2Diagnostic(language, m.capacity, [protection, ...guidance, ...m.errors]));
+      }
+      // Replay the same validated edits with a shorter priority list. Never rewrite model text.
+      if (effectiveSlot === 1 && materialized.measurement.capacity.length && !materialized.measurement.errors.length) {
+        const operations = [...inspected.operations];
+        for (let i = operations.length - 1; i >= 0; i--) {
+          const op = operations[i];
+          if (op.op !== "insertPromotion" || !materialized.promotedKeys.includes(op.key)) continue;
+          operations[i] = { op: "defer", key: op.key, cause: "capacity" };
+          const candidate = await materializeFragmentOperationsV3(run, stage, task, operations);
+          if (candidate.measurement.fits && !lost(candidate.document).length && candidate.promotedKeys.length
+            && !candidate.deferred.some(item => item.cause === "invalidated" && item.kind === "promotion")) {
+            materialized = candidate;
+            break;
+          }
+        }
+      }
+    }
     const { measurement } = materialized;
     const explicitCapacityDeferral = inspected.operations.some(op =>
       (op.op === "defer" || op.op === "deferMaintenance") && op.cause === "capacity");

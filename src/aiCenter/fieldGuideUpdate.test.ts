@@ -121,6 +121,10 @@ describe("Field Guide Update", () => {
   it.each(["pl", "en"] as const)("uses only the same-language canonical lexicon in the %s prompt", (language) => {
     const p = packet(language);
     const prompt = buildFieldGuideUpdatePrompt(language, p);
+    const empty = buildFieldGuideUpdatePrompt(language, {...p, fieldGuide: {...p.fieldGuide, content: ""}});
+    const invitation = language === "pl" ? "Twój Przewodnik Pola jest pusty" : "Your Field Guide is empty";
+    expect(empty).toContain(invitation);
+    expect(prompt).not.toContain(invitation);
     expect(prompt).toContain(p.lexicon.content.slice(0, 120));
     expect(p.lexicon.language).toBe(language);
     expect(p.lexicon.id).toBe(`ai-field-perception-lexicon.${language}`);
