@@ -271,14 +271,18 @@ for (const pl of [false, true]) for (const mode of ["ai_ai_training", "conversat
   expect(host.textContent).toContain(pl ? "Zezwól na ponowienie" : "Allow retry");
   const policyCheckbox = () => [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(input => input.closest("label")?.textContent?.includes(pl ? "Automatycznie kontynuuj" : "Continue automatically"))!;
   expect(policyCheckbox().checked).toBe(false);
-  const before = mode === "ai_ai_training" ? execution.next.mock.calls.length : execution.advance.mock.calls.length;
+  const runner = mode === "ai_ai_training" ? execution.next : execution.advance;
+  const before = runner.mock.calls.length;
   await click(policyCheckbox());
   expect((await f.repository.getTelepathicSeries(series.config.seriesId))!.config.recoveryPolicy?.mode).toBe("automatic");
   expect(textButton(pl ? "Wznów" : "Resume").disabled).toBe(false);
   expect(host.textContent).not.toContain(pl ? "Zezwól na ponowienie" : "Allow retry");
-  expect(mode === "ai_ai_training" ? execution.next.mock.calls.length : execution.advance.mock.calls.length).toBe(before);
+  expect(runner.mock.calls.length).toBe(before);
   await click(textButton(pl ? "Wznów" : "Resume"));
-  expect(mode === "ai_ai_training" ? execution.next.mock.calls.length : execution.advance.mock.calls.length).toBe(before + 1);
+  // Resume resolves the blocked checkpoint asynchronously before dispatching the round.
+  await waitForUi(() => expect(runner.mock.calls[before]?.[1]).toBe(series.config.seriesId));
+  if (mode === "ai_ai_training") await f.waitForSettledStart();
+  expect(runner.mock.calls.length).toBe(before + 1);
   const exhausted = (await f.repository.getTelepathicSeries(series.config.seriesId))!;
   exhausted.status = "blocked"; exhausted.providerCalls[0].status = "failed";
   exhausted.providerCalls[0].recovery = { action: "transport_retry", originalStatus: "uncertain", at: "t" };
