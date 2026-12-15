@@ -2041,3 +2041,27 @@ it("adds checkpoints to intact 045 settlements while preserving their original r
   expect(fixture.source.prepare("SELECT payload_sha256 FROM dreaming_hypothesis_checkpoints WHERE run_id = 'settled'").get()?.payload_sha256).toBe(row.sha256);
   expect(await fixture.open().settle(v2Scope, "settled", staged.lease, staged.current.revision, staged.plan)).toEqual(row);
 }, persistedExecutionTimeoutMs);
+
+it("SQLite admits FIX7 snapshots while rejecting mixed contracts and stale catalogs", async () => {
+  const { source } = sqliteV2();
+  const frozen = await v2Snapshot();
+  Object.assign(frozen.preparation, { reflectionProtocol: 3, reconsiderationProtocol: 3 });
+  const resources = frozen.preparation.resources;
+  Object.assign(resources, {
+    consolidationProtocol: 3, promptContractVersion: 4, validatorVersion: 3, decisionPlanVersion: 2,
+    fragmentMapVersion: 2, exportFormatVersion: 4, aliasMapVersion: 1,
+    fragmentMaps: { field_guide: [], viewer_notes: [] },
+  });
+  const insert = async (id: string) => {
+    const raw = canonicalDreamingJson(frozen);
+    const progress = JSON.stringify({ phase: "paused", owner: null, ownerEpoch: 0, expiresAt: 0, attempts: [] });
+    source.prepare("INSERT INTO dreaming_runs VALUES (?,'p','v',0,?,?,'t',?)")
+      .run(id, raw, await sha256Text(raw), progress);
+  };
+  await insert("fix7");
+  Object.assign(resources, { promptContractVersion: 3 });
+  await expect(insert("mixed")).rejects.toThrow("Invalid or stale Dreaming V2 snapshot");
+  Object.assign(resources, { promptContractVersion: 4 });
+  frozen.hypotheses.revision++;
+  await expect(insert("stale")).rejects.toThrow("Invalid or stale Dreaming V2 snapshot");
+});
