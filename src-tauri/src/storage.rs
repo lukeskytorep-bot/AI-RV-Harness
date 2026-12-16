@@ -162,7 +162,7 @@ pub fn backup_database_before_migrations(app: &tauri::AppHandle, expected_previo
     }
     let root = backup_root(app)?.join("pre_migration");
     fs::create_dir_all(&root).map_err(|error| error.to_string())?;
-    let marker = root.join(format!("v{}_complete", current_application_version().replace('.', "_")));
+    let marker = root.join(format!("v{}_schema_{}_complete", current_application_version().replace('.', "_"), CURRENT_MIGRATION_VERSION));
     if marker.is_file() {
         return Ok(());
     }
@@ -1124,7 +1124,7 @@ pub async fn restore_backup(app: tauri::AppHandle, request: BackupIdRequest) -> 
         let _ = fs::remove_file(&restore_temp);
         return Err("restored database copy failed integrity check".to_string());
     }
-    validate_sqlite_database(&restore_temp).await.inspect_err(|_| {
+    prepare_restore_copy(&restore_temp).await.inspect_err(|_| {
         let _ = fs::remove_file(&restore_temp);
     })?;
 
@@ -1175,7 +1175,7 @@ pub async fn restore_portable_backup(app: tauri::AppHandle, request: PortableRes
         let _ = fs::remove_file(&restore_temp);
         return Err("restored database copy failed integrity check".to_string());
     }
-    validate_sqlite_database(&restore_temp).await.inspect_err(|_| {
+    prepare_restore_copy(&restore_temp).await.inspect_err(|_| {
         let _ = fs::remove_file(&restore_temp);
     })?;
 
@@ -1289,6 +1289,29 @@ fn validated_portable_backup(value: &str) -> Result<(PathBuf, BackupManifest), S
     Ok((directory, manifest))
 }
 
+// Upgrade a disposable copy before replacing the live database. The source remains untouched.
+async fn prepare_restore_copy(path: &Path) -> Result<(), String> {
+    use sqlx::Executor;
+    let version = validate_sqlite_database(path).await?;
+    if !(45..55).contains(&version) {
+        return Ok(());
+    }
+    let options = SqliteConnectOptions::new().filename(path).create_if_missing(false).foreign_keys(true);
+    let mut db = SqliteConnection::connect_with(&options).await.map_err(|e| e.to_string())?;
+    let mut tx = db.begin().await.map_err(|e| e.to_string())?;
+    for migration in &MIGRATION_SPECS[version as usize..55] {
+        (&mut *tx).execute(migration.sql).await.map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (?, ?, 1, ?, 0)")
+            .bind(migration.version)
+            .bind(migration.description)
+            .bind(Sha384::digest(migration.sql.as_bytes()).to_vec())
+            .execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    }
+    tx.commit().await.map_err(|e| e.to_string())?;
+    db.close().await.map_err(|e| e.to_string())?;
+    validate_sqlite_database(path).await.map(|_| ())
+}
+
 async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
     let options = SqliteConnectOptions::new()
         .filename(path)
@@ -1395,7 +1418,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
             return Err("backup database is missing Dreaming preparation objects".to_string());
         }
     }
-    if migration_version >= 45 {
+    if (45..55).contains(&migration_version) {
         let objects = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name = 'dreaming_hypothesis_settlements') OR (type = 'view' AND name = 'dreaming_hypothesis_history') OR (type = 'trigger' AND name IN ('dreaming_v2_insert_guard','dreaming_v2_progress_guard','dreaming_v2_settlement_guard','dreaming_v2_settlement_immutable','dreaming_v2_no_legacy_settlement','dreaming_forget_deleted_viewer_event'))",
         )
@@ -1406,7 +1429,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
             return Err("backup database is missing Dreaming V2 storage objects".to_string());
         }
     }
-    if migration_version >= 46 {
+    if (46..55).contains(&migration_version) {
         let objects = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name = 'dreaming_hypothesis_checkpoints') OR (type = 'view' AND name = 'dreaming_v2_incomplete_history') OR (type = 'trigger' AND name IN ('dreaming_v2_check_history_before_insert','dreaming_v2_check_history_before_progress','dreaming_v2_check_history_before_settlement','dreaming_v2_record_checkpoint','dreaming_v2_checkpoint_immutable','dreaming_v2_checkpoint_delete_guard','dreaming_v2_settlement_delete_guard','dreaming_v2_run_delete_guard'))",
         )
@@ -1417,10 +1440,10 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
             return Err("backup database is missing Dreaming V2 history protection".to_string());
         }
         let mut transaction = connection.begin().await.map_err(|error| error.to_string())?;
-        crate::dreaming_v2_storage::validate_restore_history(&mut transaction).await?;
+        crate::legacy_dreaming_restore::validate_restore_history(&mut transaction).await?;
         transaction.commit().await.map_err(|error| error.to_string())?;
     }
-    if migration_version >= 48 {
+    if (48..55).contains(&migration_version) {
         let objects = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'view' AND name = 'dreaming_v2_stale_evidence') OR (type = 'trigger' AND name IN ('dreaming_v2_evidence_guard_insert','dreaming_v2_evidence_guard_reserve','dreaming_v2_evidence_guard_settle'))",
         )
@@ -1431,7 +1454,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
             return Err("backup database is missing Dreaming V2 evidence history protection".to_string());
         }
     }
-    if migration_version >= 49 {
+    if (49..55).contains(&migration_version) {
         let objects = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'view' AND name IN ('dreaming_v2_document_state','dreaming_v2_document_ready')) OR (type = 'trigger' AND name IN ('dreaming_v2_document_guard','dreaming_v2_document_reservation'))",
         )
@@ -1442,7 +1465,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
             return Err("backup database is missing Dreaming V2 consolidation protection".to_string());
         }
     }
-    if migration_version >= 50 {
+    if (50..55).contains(&migration_version) {
         let objects = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name = 'dreaming_v2_document_checkpoints')
              OR (type = 'view' AND name = 'dreaming_v2_incomplete_documents')
@@ -1454,6 +1477,17 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
         .map_err(|error| format!("backup database migration 050 schema check failed: {error}"))?;
         if objects != 6 {
             return Err("backup database is missing Dreaming V2 document checkpoint protection".to_string());
+        }
+    }
+    if migration_version >= 55 {
+        let valid = sqlx::query_scalar::<_, bool>(
+            "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN ('dreaming_standard_insert','dreaming_standard_progress')) = 2 AND NOT EXISTS (SELECT 1 FROM dreaming_runs WHERE json_extract(snapshot_json, '$.version') IS NOT 1)",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .map_err(|error| error.to_string())?;
+        if !valid {
+            return Err("Invalid standard Dreaming backup".to_string());
         }
     }
     Ok(migration_version)
@@ -1666,12 +1700,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn upgrade_dreaming_backup_on_private_restore_copy() {
+        let directory = temp_case("dreaming-restore-copy");
+        let database = directory.join(DATABASE_FILE_NAME);
+        create_database_through(&database, 54).await;
+        let copy = directory.join("restore.tmp");
+        std::fs::copy(&database, &copy).unwrap();
+        super::prepare_restore_copy(&copy).await.unwrap();
+        assert_eq!(super::validate_sqlite_database(&copy).await.unwrap(), 55);
+        assert_eq!(super::validate_sqlite_database(&database).await.unwrap(), 54);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
     async fn database_after_migrations_001_through_029_passes_live_validation() {
         let directory = temp_case("migration-028-live-validation");
         let database = directory.join(DATABASE_FILE_NAME);
         create_database_through(&database, MIGRATION_SPECS.len()).await;
 
-        assert_eq!(CURRENT_MIGRATION_VERSION, 54);
+        assert_eq!(CURRENT_MIGRATION_VERSION, 55);
         validate_current_database(&database)
             .await
             .expect("migration-028 database should pass live validation");

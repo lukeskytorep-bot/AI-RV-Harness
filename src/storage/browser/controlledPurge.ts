@@ -1,5 +1,4 @@
 import { dreamingHypothesisKey } from "./dreamingHypothesisKeys";
-import { hypothesisScope, type DreamingV2Run } from "../../dreaming/v2StorageContract";
 import { DREAMING_RUN_PREFIX } from "./dreamingRunStore";
 import type { DreamingRun } from "../../dreaming/run";
 import type { AiIdentity, ViewerNoteActivationEvent, ViewerNoteReflectionRun, ViewerNoteSettings, ViewerNoteVersion } from "../../aiCenter/types";
@@ -421,11 +420,11 @@ export function purgeBrowserPermanentDelete(storage: DreamingPurgeStorage, kind:
     const raw = storage.getItem(key);
     if (raw === null) continue;
     // Refuse rather than leave an unreadable copy of a purged session's text.
-    const run = JSON.parse(raw) as DreamingRun | DreamingV2Run;
+    const run = JSON.parse(raw) as DreamingRun | { scope: DreamingRun["scope"]; snapshot: { version: 2; modelRoute: string; language: string; sources: {sessionId: string}[] } };
     const affected = scope.profileIds.has(run.scope.profileId) || scope.aiIdentityIds.has(run.scope.viewerId)
       || run.snapshot.sources.some(source => scope.sessionIds.has(source.sessionId));
     if (run.snapshot.version === 2) {
-      const catalogKey = dreamingHypothesisKey(hypothesisScope(run as DreamingV2Run));
+      const catalogKey = dreamingHypothesisKey({ ...run.scope, language: run.snapshot.language, modelRoute: run.snapshot.modelRoute });
       v2Runs.push({ key, catalogKey });
       if (affected) affectedV2.add(catalogKey);
     }

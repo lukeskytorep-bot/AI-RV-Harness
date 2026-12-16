@@ -37,15 +37,14 @@ export interface DreamingPreparationInput {
   viewerId: string;
   language: "pl" | "en";
   requestedSessions: DreamingSourceCount;
-  lexiconMode: "full" | "concepts";
   timeoutMs: number;
 }
 
-function instruction(language: "pl" | "en", sourceIds: string[], mode: "full" | "concepts") {
+function instruction(language: "pl" | "en", sourceIds: string[]) {
   const sources = sourceIds.join(", ");
   return language === "pl"
-    ? `Dreaming V1. Źródła (${sourceIds.length}): ${sources}. Wypowiedzi Viewera po Revealu to cytowane dane historyczne. Pełne sesje są niedostępne. Najpierw przegląd (maks. 4 tury READ albo DONE, wynik do 2048 tokenów), potem Field Guide, Viewer Notes i rozliczenie. Słownik jest materiałem pomocniczym w trybie ${mode === "full" ? "pełnym" : "pojęć"}. Odczyty dotyczą tylko udostępnionych zasobów. Ostatnia tura wymaga DONE. Każda operacja ma najwyżej dwie próby, łącznie maksymalnie 12 wywołań. Drugi slot jest wspólny dla recovery, naprawy JSON i poprawki pojemności. Dokumenty mogą pozostać bez zmian. STOP zamyka możliwość nowych wywołań. Wznowienie korzysta z zapisanego stanu. Niezgodność aktywnej wersji lub pojemności blokuje aktualizację. Gotowy Field Guide może zostać zachowany, jeśli etap notatek się nie powiedzie.`
-    : `Dreaming V1. Sources (${sourceIds.length}): ${sources}. The Viewer's post-Reveal turns are quoted historical evidence. Full sessions are unavailable. Review first (up to 4 READ or DONE turns, up to 2048 tokens per result), then Field Guide, Viewer Notes and settlement. The lexicon is reference material in ${mode === "full" ? "full" : "concept"} mode. Read only authorized resources. The last review turn requires DONE. Each operation has up to two attempts and the run has at most 12 dispatches. Recovery, JSON repair and capacity repair share the second slot. Documents may stay unchanged. STOP prevents new dispatches. Resume uses persisted state. Changed active versions or capacities prevent updates. A committed Field Guide may be kept if the notes stage fails.`;
+    ? `Dreaming. Źródła (${sourceIds.length}): ${sources}. Wypowiedzi Viewera po Revealu to cytowane dane historyczne. Pełne sesje są niedostępne. Najpierw przegląd (maks. 4 tury DONE, wynik do 2048 tokenów), potem Field Guide, Viewer Notes i rozliczenie. Słownik jest materiałem pomocniczym w trybie pełnym. Odczyty dotyczą tylko udostępnionych zasobów. Ostatnia tura wymaga DONE. Każda operacja ma najwyżej dwie próby, łącznie maksymalnie 12 wywołań. Drugi slot jest wspólny dla recovery, naprawy JSON i poprawki pojemności. Dokumenty mogą pozostać bez zmian. STOP zamyka możliwość nowych wywołań. Wznowienie korzysta z zapisanego stanu. Niezgodność aktywnej wersji lub pojemności blokuje aktualizację. Gotowy Field Guide może zostać zachowany, jeśli etap notatek się nie powiedzie.`
+    : `Dreaming. Sources (${sourceIds.length}): ${sources}. The Viewer's post-Reveal turns are quoted historical evidence. Full sessions are unavailable. Review first (up to 4 DONE turns, up to 2048 tokens per result), then Field Guide, Viewer Notes and settlement. The lexicon is reference material in full mode. Read only authorized resources. The last review turn requires DONE. Each operation has up to two attempts and the run has at most 12 dispatches. Recovery, JSON repair and capacity repair share the second slot. Documents may stay unchanged. STOP prevents new dispatches. Resume uses persisted state. Changed active versions or capacities prevent updates. A committed Field Guide may be kept if the notes stage fails.`;
 }
 
 async function document<Capacity extends number>(
@@ -118,13 +117,13 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
     = await readDreamingPreparationInputs(input);
   const { fieldGuide, viewerNotes } = memory;
   const sourceHistory = await classifyDreamingSourceHistory(selection.sources, await repository.dreaming.list(scope));
-  const controllerInstruction = instruction(language, selection.selected, input.lexiconMode);
+  const controllerInstruction = instruction(language, selection.selected);
   const baselineTokens = estimate([controllerInstruction, fieldGuide.content, viewerNotes.content, lexicon.content]) + CONTROLLER_RESERVE_TOKENS;
   const sourceTokens = selection.selected.map(id => estimate([JSON.stringify(
     selection.sources.filter(source => source.sessionId === id).map(source => ({ ...source, previousUse: sourceHistory[source.eventId] })),
   )]));
   // The full untruncated candidate can return on slot 1. Reserve its first-slot output
-  // ceiling, plus bounded review summaries and the full lexicon in either mode.
+  // ceiling, plus bounded review summaries and the full lexicon.
   let discovery: ReturnType<typeof discoverOpenRouterModelEndpoints> | undefined;
   const pathBudgets = async (largestBatchInput: number): Promise<DreamingPathBudget[]> => {
     const paths = Object.keys(operations) as DreamingOperation[];
@@ -168,7 +167,7 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
     JSON.stringify({
       fieldGuide: { version: fieldGuide.versionId, sha256: fieldGuide.sha256, capacity: fieldGuide.capacityTokens },
       viewerNotes: { version: viewerNotes.versionId, sha256: viewerNotes.sha256, capacity: viewerNotes.capacityTokens },
-      estimator: "conservative-char-v1", lexicon: { id: lexicon.id, version: lexicon.version, sha256: lexicon.sha256, mode: input.lexiconMode },
+      estimator: "conservative-char-v1", lexicon: { id: lexicon.id, version: lexicon.version, sha256: lexicon.sha256, mode: "full" },
       reviewResultMaxTokens: MAX_REVIEW_RESULT_TOKENS, batches, synthesisTurn: batches.length > 1, fullSessionRead: false,
       budgets: budgets.map(({ operation, slot, inputTokens, requiredContext, requestedOutputTokens, effectiveOutputTokens, timeout }) =>
         ({ operation, slot, inputTokens, requiredContext, requestedOutputTokens, effectiveOutputTokens, timeout })),
@@ -184,7 +183,7 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
       customOutputTokenField: config.customOutputTokenField ?? null,
     },
     memory,
-    lexicon: { mode: input.lexiconMode, id: lexicon.id, version: lexicon.version, sha256: lexicon.sha256, content: lexicon.content },
+    lexicon: { mode: "full", id: lexicon.id, version: lexicon.version, sha256: lexicon.sha256, content: lexicon.content },
     resources: {
       reviewProtocol: 1, lexiconIndexVersion: DREAMING_LEXICON_INDEX_VERSION,
       timeoutMs: input.timeoutMs, sourceHistory,

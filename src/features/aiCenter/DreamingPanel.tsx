@@ -1,10 +1,4 @@
-import { learningContext } from "../../dreaming/v2Learning";
-import { DreamingCancellation } from "../../dreaming/v2Diagnostic";
-import { prepareDreamingV2, startPreparedDreamingV2 } from "../../dreaming/prepareV2";
-import { dreamingV2Input, dreamingV2State, inspectDreamingV2Run } from "../../dreaming/v2History";
-import { executeDreamingV2 } from "../../dreaming/v2Execution";
-import type { DreamingV2Run } from "../../dreaming/v2StorageContract";
-import { DreamingV2Results, DreamingHypotheses } from "./DreamingV2Results";
+import { DreamingCancellation } from "../../dreaming/cancellation";
 import { useEffect, useRef, useState } from "react";
 import { Activity, AlertTriangle, BookOpen, BrainCircuit, CheckCircle2, Download, History, NotebookPen, Play, ScanLine, ShieldCheck, SlidersHorizontal, Sparkles, Square } from "lucide-react";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
@@ -17,7 +11,7 @@ import { decodeDreamingJson } from "../../dreaming/responseJson";
 import { executeDreamingMemory, type DreamingMemoryProgress } from "../../dreaming/memoryExecution";
 import { executeDreamingReview } from "../../dreaming/reviewExecution";
 import { approveDreamingRetry, inspectDreamingRun } from "../../dreaming/history";
-import { saveDreamingExport, saveDreamingV2Export } from "../../exports/dreaming";
+import { saveDreamingExport } from "../../exports/dreaming";
 import type { DreamingRun } from "../../dreaming/run";
 import type { DreamingSourceCount } from "../../dreaming/sources";
 import type { AppRepository } from "../../storage/repository";
@@ -33,12 +27,9 @@ interface Props {
   timeoutMs: number;
 }
 
-type RunDetails = Awaited<ReturnType<typeof inspectDreamingRun>> & { variant: 1 };
-type V2Details = Awaited<ReturnType<typeof inspectDreamingV2Run>>;
-type V2HistoryRow = Pick<V2Details, "variant" | "run" | "state">;
-type SavedRun = RunDetails | V2HistoryRow;
-type Preview = { variant: 1; data: Awaited<ReturnType<typeof prepareDreaming>> }
-  | { variant: 2; data: Awaited<ReturnType<typeof prepareDreamingV2>> & { preparation: DreamingV2Run["snapshot"]["preparation"] } };
+type RunDetails = Awaited<ReturnType<typeof inspectDreamingRun>>;
+type SavedRun = RunDetails;
+type Preview = Awaited<ReturnType<typeof prepareDreaming>>;
 
 
 export function DreamingPanel(props: Props) {
@@ -48,9 +39,7 @@ export function DreamingPanel(props: Props) {
 function useDreamingSettings(sessionLanguage: Props["sessionLanguage"]) {
   const [language, setLanguage] = useState(sessionLanguage);
   const [count, setCount] = useState<DreamingSourceCount>(10);
-  const [mode, setMode] = useState<"full" | "concepts">("full");
-  const [variant, setVariant] = useState<1 | 2>(1);
-  return { language, setLanguage, count, setCount, mode, setMode, variant, setVariant };
+  return { language, setLanguage, count, setCount };
 }
 
 function DreamingSelection(props: Props) {
@@ -66,14 +55,9 @@ function DreamingSelection(props: Props) {
 function DreamingPanelSession({ repository, profile, viewers, selectedViewer, setViewerId, settings, interfaceLanguage, timeoutMs }:
   Props & { settings: ReturnType<typeof useDreamingSettings>; selectedViewer?: AiIdentity; setViewerId: (id: string) => void }) {
   const pl = interfaceLanguage === "pl";
-  const { language, setLanguage, count, setCount, mode, setMode, variant, setVariant } = settings;
+  const { language, setLanguage, count, setCount } = settings;
   const [previewState, setPreview] = useState<Preview>();
-  const preview = previewState?.data;
-  const [v2Detail, setV2Detail] = useState<V2Details>();
-  const [v2Running, setV2Running] = useState<DreamingV2Run>();
-  const [v2Error, setV2Error] = useState(false);
-  const [hypotheses, setHypotheses] = useState<Awaited<ReturnType<AppRepository["dreamingV2"]["history"]>>>();
-  const [v2History, setV2History] = useState<V2HistoryRow[]>([]);
+  const preview = previewState;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
@@ -97,44 +81,7 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
     };
   }, []);
   const selectedViewerId = selectedViewer?.id;
-  const selectedModelRoute = selectedViewer?.modelRoute;
-  const openedRunId = v2Detail?.run.id ?? v2Running?.id ?? reviewRun?.id;
-
-  useEffect(() => {
-    if (!selectedViewerId || !selectedModelRoute || !repository.dreamingV2) return;
-    const scope = { profileId: profile.id, viewerId: selectedViewerId, modelRoute: selectedModelRoute, language };
-    let active = true;
-    let request = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    async function read() {
-      const current = ++request;
-      clearTimeout(timer);
-      try {
-        const [runs, catalogue] = await Promise.all([repository.dreamingV2.list(scope), repository.dreamingV2.history(scope)]);
-        const rows = runs.map(run => ({ variant: 2 as const, run, state: dreamingV2State(run, catalogue.rows) }));
-        const opened = rows.find(row => row.run.id === openedRunId);
-        const detail = opened && !reviewAbort.current
-          ? await inspectDreamingV2Run({ repository, scope, runId: opened.run.id }, opened.run, catalogue.rows) : undefined;
-        if (!active || current !== request) return;
-        setV2History(rows);
-        setHypotheses(catalogue);
-        setV2Error(false);
-        if (detail && !reviewAbort.current) setV2Detail(detail);
-        if (rows.some(row => row.state === "running")) timer = setTimeout(() => void read(), 3000);
-      } catch {
-        if (active && current === request) {
-          setV2History([]);
-          setHypotheses(undefined);
-          setV2Detail(undefined);
-          setV2Error(true);
-        }
-      }
-    }
-    const focus = () => void read();
-    void read();
-    window.addEventListener("focus", focus);
-    return () => { active = false; clearTimeout(timer); window.removeEventListener("focus", focus); };
-  }, [repository, profile.id, selectedViewerId, selectedModelRoute, language, openedRunId, historyRevision]);
+  const openedRunId = reviewRun?.id;
 
   useEffect(() => {
     if (!selectedViewerId || !repository.dreaming) return;
@@ -147,7 +94,7 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
       clearTimeout(refresh);
       try {
         const runs = await repository.dreaming.list(scope);
-        const rows = await Promise.all(runs.map(async run => ({ ...(await inspectDreamingRun({ repository, scope, runId: run.id }, run)), variant: 1 as const })));
+        const rows = await Promise.all(runs.map(run => inspectDreamingRun({ repository, scope, runId: run.id }, run)));
         if (controller.signal.aborted || current !== request) return;
         setHistory(rows);
         setHistoryError(false);
@@ -173,7 +120,6 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
   }, [repository, profile.id, selectedViewerId, openedRunId, historyRevision]);
 
   function showRun(row?: RunDetails) {
-    setV2Detail(undefined);
     setDetail(row);
     setReview(row?.review);
     setMemory(row?.memory);
@@ -184,7 +130,7 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
   async function loadRun(run: DreamingRun) {
     const fresh = await repository.dreaming.get(run.scope, run.id);
     if (!fresh) throw new Error(pl ? "Nie znaleziono przebiegu Dreaming." : "Dreaming run not found.");
-    return { ...(await inspectDreamingRun({ repository, scope: fresh.scope, runId: fresh.id }, fresh)), variant: 1 as const };
+    return inspectDreamingRun({ repository, scope: fresh.scope, runId: fresh.id }, fresh);
   }
 
   async function savedAction(action: "open" | "cancel" | "approve" | "export", run: DreamingRun) {
@@ -223,68 +169,6 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
     }
   }
 
-  async function loadV2(run: DreamingV2Run) {
-    const input = dreamingV2Input(repository, run);
-    const fresh = await repository.dreamingV2.get(input.scope, run.id);
-    if (!fresh) throw new Error(pl ? "Nie znaleziono przebiegu Dreaming." : "Dreaming run not found.");
-    return inspectDreamingV2Run(input, fresh);
-  }
-
-  async function savedV2Action(action: "open" | "cancel" | "approve" | "export", row: V2HistoryRow) {
-    if (busy || reviewAbort.current) return;
-    setBusy(true);
-    setError("");
-    try {
-      const input = dreamingV2Input(repository, row.run);
-      if (action === "export") {
-        await saveDreamingV2Export(input, pl ? "Wybierz folder eksportu Dreaming" : "Choose Dreaming export folder");
-        return;
-      }
-      const current = await loadV2(row.run);
-      if (action === "approve") {
-        if (!current.retry || current.run.id !== row.run.id || current.run.revision !== row.run.revision
-          || current.run.attempts.length !== row.run.attempts.length) {
-          throw new Error(pl ? "Stan przebiegu zmienił się od chwili wyświetlenia. Odśwież i sprawdź aktualną próbę." : "Run state changed since it was displayed. Refresh and verify the current attempt.");
-        }
-        await repository.dreamingV2.approveUnknown(
-          input.scope, input.runId, row.run.revision, retryReason,
-          row.run.attempts.length > 0 ? row.run.attempts.length - 1 : undefined,
-        );
-      }
-      if (action === "cancel" && current.canCancel) await repository.dreamingV2.cancel(input.scope, input.runId, current.run.revision);
-      const next = action === "open" ? current : await loadV2(row.run);
-      showRun();
-      setSaved("");
-      setV2Detail(next);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-      refreshHistory(value => value + 1);
-    }
-  }
-
-  async function runV2(run: DreamingV2Run) {
-    if (!mounted.current || reviewAbort.current) return;
-    const controller = new AbortController();
-    reviewAbort.current = controller;
-    showRun();
-    setV2Running(run);
-    setRunning(true);
-    setError("");
-    try {
-      await executeDreamingV2({ ...dreamingV2Input(repository, run), signal: controller.signal, onRun: setV2Running });
-    } catch (cause) {
-      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      try { setV2Detail(await loadV2(run)); }
-      catch { setV2Error(true); }
-      reviewAbort.current = null;
-      setV2Running(undefined);
-      setRunning(false);
-      refreshHistory(value => value + 1);
-    }
-  }
 
   async function runReview(run: DreamingRun) {
     if (!mounted.current || reviewAbort.current) return;
@@ -325,31 +209,21 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
     showRun();
     if (clearScope) {
       setHistory([]);
-      setV2History([]);
-      setHypotheses(undefined);
-      setV2Error(false);
     }
   }
 
   async function prepare(start: boolean) {
-    if (!selectedViewer || busy || reviewAbort.current || (variant === 2 && v2Error)) return;
+    if (!selectedViewer || busy || reviewAbort.current) return;
     setBusy(true);
     setError("");
     setSaved("");
     const input: DreamingPreparationInput = {
       repository, profile, viewerId: selectedViewer.id, language, requestedSessions: count,
-      lexiconMode: mode, timeoutMs,
+      timeoutMs,
     };
     try {
       if (start && previewState) {
-        if (previewState.variant === 2) {
-          const run = await startPreparedDreamingV2(input, previewState.data);
-          setPreview(undefined);
-          setSaved(run.id);
-          await runV2(run);
-          return;
-        }
-        const run = await startPreparedDreaming(input, previewState.data);
+        const run = await startPreparedDreaming(input, previewState);
         setSaved(run.id);
         setPreview(undefined);
         if (run.snapshot?.preparation?.resources?.reviewProtocol === 1) {
@@ -357,12 +231,7 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
           await runReview(run);
         }
       } else {
-        async function dryRun(options: DreamingPreparationInput): Promise<Preview> {
-          if (variant === 1) return { variant, data: await prepareDreaming(options) };
-          const data = await prepareDreamingV2(options);
-          return { variant, data: { ...data, preparation: data.snapshot.preparation } };
-        }
-        const next = await dryRun(input);
+        const next = await prepareDreaming(input);
         setPreview(next);
       }
     } catch (cause) {
@@ -373,7 +242,6 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
 
   const blockers = {
     transport: pl ? "Żądanie przekracza limit transportu." : "The request exceeds the transport limit.",
-    hypothesis_capacity: pl ? "Katalog hipotez przekracza limit kontekstu." : "The hypothesis catalogue exceeds the context limit.",
     sources: pl ? "Brak zgodnych ukończonych sesji." : "No matching completed sessions.",
     capacity: pl ? "Nie udało się potwierdzić wymaganej pojemności kontekstu lub wyjścia dla tej trasy." : "The required context or output capacity could not be verified for this route.",
     snapshot_size: pl ? "Pakiet przekracza limit zapisu. Zmniejsz liczbę sesji." : "The packet exceeds the storage limit. Select fewer sessions.",
@@ -400,18 +268,14 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
     dispatch_unknown: pl ? "Niepewne wywołanie" : "Uncertain dispatch",
     resolved_unknown: pl ? "Zatwierdzono ponowienie" : "Retry approved",
   };
-  const visibleHistory: SavedRun[] = [...history, ...v2History].filter(row => row.run.scope.profileId === profile.id
+  const visibleHistory: SavedRun[] = [...history].filter(row => row.run.scope.profileId === profile.id
     && row.run.scope.viewerId === selectedViewerId).sort((a, b) => b.run.createdAt.localeCompare(a.run.createdAt));
-  const showingV2 = Boolean(v2Detail || v2Running || (!detail && !reviewRun && variant === 2));
   function runAction(action: "open" | "export", row: SavedRun) {
-    return row.variant === 2 ? savedV2Action(action, row) : savedAction(action, row.run);
+    return savedAction(action, row.run);
   }
 
   const operationLabel = (operation: string) => ({
-    review: showingV2 ? (pl ? "Eksploracja" : "Exploration") : (pl ? "Przegląd" : "Review"),
-    reflection: pl ? "Refleksja" : "Reflection",
-    reconsideration: pl ? "Ponowne rozpatrzenie" : "Reconsideration",
-    consolidation: pl ? "Konsolidacja" : "Consolidation",
+    review: (pl ? "Przegląd" : "Review"),
     field_guide: "Field Guide", viewer_notes: "Viewer Notes",
   })[operation] ?? operation;
   const failureLabel = (reason: string) => ({
@@ -468,21 +332,8 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
       </div>
       <p className="dreaming-hero-copy">{pl ? "Viewer wraca do własnych analiz po Revealu, wyciąga wnioski i sam decyduje, czy zaktualizować pamięć. Oba dokumenty mogą pozostać bez zmian." : "The Viewer revisits its own post-Reveal analyses, draws conclusions and decides whether to update its memory. Either document may stay unchanged."}</p>
       <ol className="dreaming-steps" aria-label={pl ? "Etapy Dreaming" : "Dreaming stages"}>
-        {(showingV2 ? [
-          { stage: "review", icon: <ScanLine size={20} />, description: pl ? "Przegląd doświadczeń." : "Review of experiences." },
-          { stage: "reflection", icon: <BrainCircuit size={20} />, description: pl ? "Pierwsze wnioski." : "Initial findings." },
-          { stage: "reconsideration", icon: <Activity size={20} />, description: pl ? "Ponowna ocena dowodów." : "Reassess the evidence." },
-          { stage: "consolidation", icon: <BookOpen size={20} />, description: "Field Guide · Viewer Notes" },
-        ] : phases).map(({ stage, icon, description }, index) => {
-          const v2Run = v2Running ?? v2Detail?.run;
-          const accepted = v2Run?.attempts.some(attempt => attempt.operation === stage
-            && attempt.outcome?.kind === "response_received" && attempt.outcome.validation?.kind === "accepted");
-          const latest = v2Run?.attempts.at(-1)?.operation;
-          const current = stage === "consolidation" ? latest === "field_guide" || latest === "viewer_notes" : latest === stage;
-          const finished = stage === "consolidation" ? v2Run?.memoryV2?.viewer_notes && v2Detail?.state === "complete"
-            : stage === "review" ? v2Detail?.review?.state === "done" || v2Run?.attempts.some(attempt => attempt.operation !== "review") : accepted;
-          const state = showingV2 ? finished ? "success" : current && running ? "active"
-            : current && v2Detail?.state === "failed" ? "error" : "idle" : phaseState(stage as typeof phases[number]["stage"]);
+        {phases.map(({ stage, icon, description }, index) => {
+          const state = phaseState(stage);
           const status = state === "success" ? (pl ? "Rozliczono" : "Settled") : state === "active" ? (pl ? "W toku" : "In progress")
             : state === "error" ? (pl ? "Nieudany" : "Failed") : state === "warning" ? (pl ? "Sprawdź wynik" : "Review outcome") : undefined;
           return <li key={stage} className={`dreaming-step is-${state}`} aria-current={state === "active" ? "step" : undefined}>
@@ -493,9 +344,8 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
       </ol>
       <details className="dreaming-disclosure">
         <summary>{pl ? "Jak działa Dreaming?" : "How does Dreaming work?"}</summary>
-        <p>{pl ? "Standard V1 przegląda zapisane doświadczenia i może uaktualnić pamięć Viewera. Refleksja V2 dodaje ocenę hipotez oraz decyzję, które z nich warto zapisać w pamięci. Przebiegi obu wariantów są dostępne w historii."
-          : "Standard V1 reviews saved experiences and can update Viewer memory. Reflection V2 also evaluates hypotheses and decides which to consolidate into memory. History shows runs from both variants."}</p>
-        <p>{pl ? "Źródła: do 10, 20 lub 30 zakończonych sesji RV i klasycznego Training w wybranym języku. Wykorzystywane są wyłącznie wypowiedzi Viewera po Revealu. Słownik jest dostępny w całości lub poprzez odczyt wybranych pojęć." : "Sources: up to 10, 20 or 30 completed RV and classic Training sessions in the chosen language. Only the Viewer's post-Reveal responses are used. The lexicon is available in full or through selected concept reads."}</p>
+        <p>{pl ? "Dreaming przegląda zapisane doświadczenia i może uaktualnić pamięć Viewera." : "Dreaming reviews saved experiences and can update Viewer memory."}</p>
+        <p>{pl ? "Źródła: do 10, 20 lub 30 zakończonych sesji RV i klasycznego Training w wybranym języku. Wykorzystywane są wyłącznie wypowiedzi Viewera po Revealu. Słownik jest dostępny w całości." : "Sources: up to 10, 20 or 30 completed RV and classic Training sessions in the chosen language. Only the Viewer's post-Reveal responses are used. The lexicon is available in full."}</p>
         <p>{pl ? "Próba na sucho nie generuje odpowiedzi AI. Sprawdza źródła, pamięć i pojemność trasy. Start zamraża przygotowanie. STOP wstrzymuje pracę; Wznów korzysta z zapisanego stanu. Anulowanie zachowuje dotychczasowe zapisy." : "Dry run does not generate an AI response. It checks sources, memory and route capacity. Start freezes the preparation. STOP pauses work; Resume uses saved state. Cancellation retains existing records."}</p>
       </details>
     </header>
@@ -511,20 +361,11 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
             </select></label>
             <label>{pl ? "Język sesji" : "Session language"}<select value={language} disabled={busy || running} onChange={event => change(() => setLanguage(event.target.value as "pl" | "en"), true)}><option value="pl">Polski</option><option value="en">English</option></select></label>
             <label>{pl ? "Liczba sesji" : "Sessions"}<select value={count} disabled={busy || running} onChange={event => change(() => setCount(Number(event.target.value) as DreamingSourceCount))}>{[10, 20, 30].map(value => <option key={value}>{value}</option>)}</select></label>
-            <label className="dreaming-lexicon-control">{pl ? "Słownik pola" : "Field lexicon"}<select value={mode} disabled={busy || running} onChange={event => change(() => setMode(event.target.value as "full" | "concepts"))}><option value="full">{pl ? "Pełny" : "Full"}</option><option value="concepts">{pl ? "Pojęcia" : "Concepts"}</option></select>
-              <small>{mode === "full" ? (pl ? "Cały słownik w kontekście przeglądu." : "Full reference in the review context.") : (pl ? "Viewer sam wybiera potrzebne pojęcia." : "The Viewer selects relevant concepts.")}</small>
-            </label>
-            {repository.dreamingV2 && <label>{pl ? "Wariant" : "Variant"}
-              <select value={variant} disabled={busy || running} onChange={event => change(() => setVariant(event.target.value === "2" ? 2 : 1))}>
-                <option value={1}>Standard V1</option><option value={2}>{pl ? "Refleksja V2" : "Reflection V2"}</option>
-              </select>
-              {variant === 2 && <small>{pl ? "Dwa dodatkowe zadania. Maksymalnie 16 prób." : "Two additional tasks. Up to 16 attempts."}</small>}
-            </label>}
           </div>
           <div className="dreaming-actions">
-            <button className="secondary-button" disabled={!selectedViewer || busy || running || (variant === 2 && v2Error)} onClick={() => void prepare(false)}><ScanLine size={16} aria-hidden="true" />{pl ? "Próba na sucho" : "Dry run"}</button>
+            <button className="secondary-button" disabled={!selectedViewer || busy || running} onClick={() => void prepare(false)}><ScanLine size={16} aria-hidden="true" />{pl ? "Próba na sucho" : "Dry run"}</button>
             {running ? <button className="stop-button" onClick={() => reviewAbort.current?.abort(new DreamingCancellation("user_stop"))}><Square size={15} aria-hidden="true" />STOP</button>
-              : <button className="primary-button" disabled={!preview || preview.blockers.length > 0 || busy || (variant === 2 && v2Error)} onClick={() => void prepare(true)}><Play size={16} aria-hidden="true" />Start</button>}
+              : <button className="primary-button" disabled={!preview || preview.blockers.length > 0 || busy} onClick={() => void prepare(true)}><Play size={16} aria-hidden="true" />Start</button>}
           </div>
           {!preview && !running && <p className="dreaming-hint">{pl ? "Najpierw wykonaj próbę na sucho. Start uaktywni się po sprawdzeniu warunków." : "Run a dry check first. Start becomes available after validation."}</p>}
           {busy && !running && <p role="status" className="dreaming-hint">{pl ? "Sprawdzanie danych…" : "Checking inputs…"}</p>}
@@ -537,8 +378,6 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
             <div><small>{pl ? "Wybrane sesje" : "Selected sessions"}</small><strong>{preview.selection.selected.length}<span> / {count}</span></strong></div>
             <div><small>{pl ? "Partie źródeł" : "Source batches"}</small><strong>{preview.preparation.resources.sourceBatches.length}</strong></div>
             <div><small>{pl ? "Maks. wywołań" : "Max. calls"}</small><strong>{preview.preparation.resources.maxDispatches}</strong></div>
-            {previewState?.variant === 2 && <div><small>{pl ? "Aktywne hipotezy" : "Active hypotheses"}</small>
-              <strong>{previewState.data.snapshot.hypotheses.active.length}</strong></div>}
           </div>
           {sourceStatuses.some(Boolean) && <div className="dreaming-source-counts"><span>{pl ? "Źródła:" : "Sources:"}</span>{(["new", "repeated", "changed"] as const).map(status => <span key={status} className={`dreaming-source-${status}`}><strong>{sourceStatuses.filter(value => value === status).length}</strong> {({ new: pl ? "nowe" : "new", repeated: pl ? "powtórzone" : "repeated", changed: pl ? "zmienione" : "changed" })[status]}</span>)}</div>}
           <div className="dreaming-memory-cards">
@@ -546,16 +385,7 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
             <div className="dreaming-document"><NotebookPen size={20} aria-hidden="true" /><div><strong>Viewer Notes</strong><small>{number(preview.preparation.memory.viewerNotes.capacityTokens)} {pl ? "tokenów pojemności" : "token capacity"}</small></div></div>
           </div>
           {preview.blockers.length > 0 && <ul className="dreaming-blockers" role="status">{preview.blockers.map(blocker => <li key={blocker}><AlertTriangle size={15} aria-hidden="true" />{blockers[blocker]}</li>)}</ul>}
-          {previewState?.variant === 2
-            && previewState.data.snapshot.preparation.route.provider === "custom_openai"
-            && previewState.data.snapshot.preparation.resources.customCapacityPolicyVersion === 1 && <p role="status">
-            {pl ? "Custom OpenAI-compatible (np. Venice): brak części danych o limitach lub niezgodność z pesymistyczną prognozą ponowienia nie blokują rozpoczęcia. Budżet wyjścia ograniczono do deklarowanego maksimum albo do 16 384 tokenów, gdy maksimum jest nieznane. Rzeczywiste żądanie jest sprawdzane przed każdą próbą; znany zbyt mały kontekst może zatrzymać konkretny krok bez wysyłki. Możesz kontynuować na własnym serwerze."
-              : "Custom OpenAI-compatible (e.g. Venice): missing capability fields or an oversized hypothetical retry do not block Start. Output is capped at the reported maximum, or 16,384 tokens when unknown. Each actual request is checked before dispatch; a known insufficient context may stop a specific step without sending it. You can proceed with your endpoint."}
-          </p>}
-          {!(previewState?.variant === 2
-            && previewState.data.snapshot.preparation.route.provider === "custom_openai"
-            && previewState.data.snapshot.preparation.resources.customCapacityPolicyVersion === 1)
-            && preview.preparation.resources.budgets.some(budget => budget.unconfirmedOutput) && <p role="status">
+            {preview.preparation.resources.budgets.some(budget => budget.unconfirmedOutput) && <p role="status">
             {pl ? "Provider podał pojemność kontekstu. Limit odpowiedzi pozostaje nieznany i provider może odrzucić żądanie."
               : "The provider reported its context window. The output limit is unknown and the provider may reject the request."}
           </p>}
@@ -571,16 +401,11 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
           <details className="dreaming-disclosure"><summary>{pl ? "Diagnostyka przygotowania" : "Preparation diagnostics"}</summary>
             <dl className="dreaming-technical"><dt>{pl ? "Trasa" : "Route"}</dt><dd>{preview.snapshot.modelRoute}</dd><dt>{pl ? "Wybrane sesje" : "Selected sessions"}</dt><dd>{preview.selection.selected.length}</dd><dt>{pl ? "Zamrożone zdarzenia dowodowe" : "Frozen evidence events"}</dt><dd>{preview.snapshot.sources?.length ?? 0}</dd><dt>Field Guide ID</dt><dd>{preview.preparation.memory.fieldGuide.versionId ?? "—"}</dd><dt>Viewer Notes ID</dt><dd>{preview.preparation.memory.viewerNotes.versionId ?? "—"}</dd><dt>{pl ? "Maks. tur" : "Max. turns"}</dt><dd>{preview.preparation.resources.maxReviewTurns}</dd></dl>
             {preview.selection.excluded.length > 0 && <p><small>{pl ? "Wykluczenia według przyczyny: " : "Exclusions by reason: "}{Object.keys(exclusions).map(reason => { const count = preview.selection.excluded.filter(item => item.reason === reason).length; return count ? `${exclusions[reason as keyof typeof exclusions]}: ${count}` : null; }).filter(Boolean).join(" · ")}</small></p>}
-            <ul className="dreaming-evidence-list">{preview.preparation.resources.budgets.map(budget => <li key={`${"phasePath" in budget ? budget.phasePath ?? budget.operation : budget.operation}:${budget.slot}`}><strong>{operationLabel(budget.operation)} · {pl ? "próba" : "attempt"} {budget.slot + 1}</strong><br />{pl ? "Wyjście żądane / efektywne" : "Requested / effective output"} {number(budget.requestedOutputTokens)} / {budget.effectiveOutputTokens == null ? "—" : number(budget.effectiveOutputTokens)} · {pl ? "kontekst" : "context"} {number(budget.requiredContext)}{budget.unconfirmedOutput && (pl ? " (ostrzegawczo: niepotwierdzony)" : " (advisory: unconfirmed)")}{!budget.verified && !budget.unconfirmedOutput && (pl ? " (niepotwierdzony)" : " (unverified)")} · {pl ? "limit czasu" : "timeout"} {Math.round((preview.preparation.route.streamingMode === "streaming" ? budget.timeout.absoluteEmergencyTimeoutMs : budget.timeout.nonStreamingTimeoutMs) / 1000)} s</li>)}</ul>
-            <details className="dreaming-disclosure"><summary>{pl ? "Kontrakt przebiegu" : "Run contract"}</summary><pre>{learningContext(preview.preparation.resources.controllerInstruction ?? "").instruction}</pre></details>
+            <ul className="dreaming-evidence-list">{preview.preparation.resources.budgets.map(budget => <li key={`${budget.operation}:${budget.slot}`}><strong>{operationLabel(budget.operation)} · {pl ? "próba" : "attempt"} {budget.slot + 1}</strong><br />{pl ? "Wyjście żądane / efektywne" : "Requested / effective output"} {number(budget.requestedOutputTokens)} / {budget.effectiveOutputTokens == null ? "—" : number(budget.effectiveOutputTokens)} · {pl ? "kontekst" : "context"} {number(budget.requiredContext)}{budget.unconfirmedOutput && (pl ? " (ostrzegawczo: niepotwierdzony)" : " (advisory: unconfirmed)")}{!budget.verified && !budget.unconfirmedOutput && (pl ? " (niepotwierdzony)" : " (unverified)")} · {pl ? "limit czasu" : "timeout"} {Math.round((preview.preparation.route.streamingMode === "streaming" ? budget.timeout.absoluteEmergencyTimeoutMs : budget.timeout.nonStreamingTimeoutMs) / 1000)} s</li>)}</ul>
+            <details className="dreaming-disclosure"><summary>{pl ? "Kontrakt przebiegu" : "Run contract"}</summary><pre>{preview.preparation.resources.controllerInstruction}</pre></details>
           </details>
         </section>}
 
-        {(v2Detail || v2Running) && <DreamingV2Results repository={repository} detail={v2Detail} live={v2Running} pl={pl} busy={busy}
-          retryReason={retryReason} setRetryReason={setRetryReason} operationLabel={operationLabel} statusLabels={statusLabels}
-          onResume={() => { if (v2Detail) void runV2(v2Detail.run); }}
-          onCancel={() => { if (v2Detail) void savedV2Action("cancel", v2Detail); }}
-          onApprove={() => { if (v2Detail) void savedV2Action("approve", v2Detail); }} />}
         {activeRun && <section className="dreaming-card dreaming-result-card" aria-label={pl ? "Przebieg i wyniki" : "Run and results"}>
           <div className="dreaming-card-heading"><Activity size={19} aria-hidden="true" /><div><h3>{pl ? "Przebieg i wyniki" : "Run and results"}</h3><p>{reviewRun ? new Date(reviewRun.createdAt).toLocaleString(interfaceLanguage) : (pl ? "Bieżący przebieg" : "Current run")}</p></div>
             {running ? <span className="dreaming-status is-active" role="status">{statusLabels.running}</span> : detail && <span className={`dreaming-status is-${detail.state === "complete" ? "success" : detail.state === "failed" ? "error" : detail.state === "cancelled" || detail.state === "legacy" ? "idle" : "warning"}`} role="status">{statusLabels[detail.state]}</span>}
@@ -630,19 +455,15 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
           </details>}
         </section>}
         {saved && <details className="dreaming-card dreaming-disclosure"><summary>{pl ? "Zapisano przygotowany przebieg" : "Prepared run saved"}</summary><code>{saved}</code></details>}
-      {repository.dreamingV2 && selectedViewerId && selectedModelRoute && !v2Error && hypotheses && <DreamingHypotheses repository={repository} scope={{ profileId: profile.id, viewerId: selectedViewerId, modelRoute: selectedModelRoute, language }}
-        key={JSON.stringify([profile.id, selectedViewerId, selectedModelRoute, language])}
-        pl={pl} catalogue={hypotheses.catalog} rows={hypotheses.rows} detail={v2Detail} variant={showingV2 ? 2 : 1} />}
       </div>
 
       <aside className="dreaming-card dreaming-history" aria-label={pl ? "Historia Dreaming" : "Dreaming history"}>
         <div className="dreaming-card-heading"><History size={19} aria-hidden="true" /><div><h3>{pl ? "Historia Dreaming" : "Dreaming history"}</h3><p>{pl ? "Zapisane przebiegi Viewera" : "Saved runs for this Viewer"}</p></div><span className="dreaming-history-count">{visibleHistory.length}</span></div>
-        {v2Error && <p role="alert">{pl ? "Historia V2 jest niedostępna lub niespójna. Start V2 został zablokowany." : "V2 history is unavailable or inconsistent. V2 Start is blocked."}</p>}
         {historyError && <p role="alert">{pl ? "Nie udało się odczytać historii." : "Could not load Dreaming history."}</p>}
         {!visibleHistory.length && !historyError && <div className="dreaming-empty"><History size={26} aria-hidden="true" /><p>{pl ? "Brak zapisanych przebiegów." : "No saved runs."}</p><small>{pl ? "Historia pojawi się po rozpoczęciu Dreaming." : "History appears after starting Dreaming."}</small></div>}
-        {visibleHistory.length > 0 && <ul className="dreaming-history-list">{visibleHistory.map(row => <li key={`${row.variant}:${row.run.id}`} className={openedRunId === row.run.id ? "is-selected" : undefined}>
+        {visibleHistory.length > 0 && <ul className="dreaming-history-list">{visibleHistory.map(row => <li key={row.run.id} className={openedRunId === row.run.id ? "is-selected" : undefined}>
           <div className="dreaming-history-top"><strong>{new Date(row.run.createdAt).toLocaleString(interfaceLanguage)}</strong><span className={`dreaming-status is-${row.state === "complete" ? "success" : row.state === "failed" ? "error" : row.state === "running" ? "active" : row.state === "cancelled" || row.state === "legacy" ? "idle" : "warning"}`}>{statusLabels[row.state]}</span></div>
-          <small>V{row.variant} · {row.run.snapshot.language.toUpperCase()} · {new Set(row.run.snapshot.sources.map(source => source.sessionId)).size} {pl ? "sesji" : "sessions"} · {row.run.snapshot.preparation?.lexicon.mode === "full" ? (pl ? "Pełny słownik" : "Full lexicon") : row.run.snapshot.preparation?.lexicon.mode === "concepts" ? (pl ? "Pojęcia" : "Concepts") : (pl ? "Starszy format" : "Legacy format")}</small>
+          <small>{row.run.snapshot.language.toUpperCase()} · {new Set(row.run.snapshot.sources.map(source => source.sessionId)).size} {pl ? "sesji" : "sessions"} · {row.run.snapshot.preparation?.lexicon.mode === "full" ? (pl ? "Pełny słownik" : "Full lexicon") : (pl ? "Starszy format" : "Legacy format")}</small>
           <div className="dreaming-history-actions"><button className="secondary-button" disabled={busy || running} onClick={() => void runAction("open", row)}>{pl ? "Otwórz" : "Open"}</button><button className="secondary-button" disabled={busy || running} onClick={() => void runAction("export", row)}><Download size={15} aria-hidden="true" />{pl ? "Eksportuj" : "Export"}</button></div>
         </li>)}</ul>}
       </aside>

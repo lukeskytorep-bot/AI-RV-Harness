@@ -14,7 +14,7 @@ mod providers;
 mod artifacts;
 mod storage;
 mod database;
-mod dreaming_v2_storage;
+mod legacy_dreaming_restore;
 mod workflow_ownership;
 mod workflow_heartbeat;
 mod dialogs;

@@ -113,7 +113,7 @@ export function buildDreamingMemoryMessages(
     : indexDreamingLexicon(preparation.lexicon, run.snapshot.language).filter(item => readIds.has(item.id)).map(({ id, text }) => ({ id, text }));
   const schemas = responseSchema(stage);
   const original = [
-    preparation.resources.controllerInstruction,
+    ...(fieldGuide ? [preparation.resources.controllerInstruction] : []),
     pl ? `Etap ${name}. ${scope} Dokument pisz w języku ${language.toUpperCase()}. Pojemność ${document.capacityTokens} szacowanych tokenów.`
       : `${name} stage. ${scope} Write the document in ${language.toUpperCase()}. Capacity ${document.capacityTokens} estimated tokens.`,
     pl ? "Wybierz NO_CHANGE albo zwróć pełny dokument. Przy UPDATE podaj ID źródeł z zaakceptowanego przeglądu i powód zmiany. Zachowaj granice stosowalności i oznacz hipotezy."
@@ -124,7 +124,7 @@ export function buildDreamingMemoryMessages(
       ? 'Pole "notes" musi zawierać CAŁĄ nową treść Viewer Notes, gotową do użycia w następnej sesji. Zrewiduj dokument bazowy (zachowaj użyteczne wskazówki, zmień lub usuń mniej przydatne). Pole "changeSummary" to wyłącznie krótkie uzasadnienie. Nie umieszczaj opisu zmian w "notes", nie dodawaj pola "content". Jeśli nie chcesz zmieniać dokumentu, wybierz NO_CHANGE i notes: null.'
       : 'The "notes" field must contain the ENTIRE new Viewer Notes document, ready for the next session. Revise the base document (retain useful guidance, revise or remove less useful guidance). "changeSummary" is only the short rationale. Do not put the change description in "notes" or add a "content" field. If no change is needed, choose NO_CHANGE and notes: null.']),
     schemas,
-    `INPUT DATA (JSON):\n${JSON.stringify({ acceptedReview: review.result, base: document, ...(guide ? { settledFieldGuide: guide } : {}), lexicon })}`,
+    `INPUT DATA (JSON):\n${JSON.stringify({ acceptedReview: review.result, base: document, ...(guide ? { settledFieldGuide: guide } : {}), ...(fieldGuide ? { lexicon } : {}) })}`,
   ].join("\n\n");
   let content = original;
   if (previous?.kind === "response_received" && previous.validation?.kind === "rejected") {

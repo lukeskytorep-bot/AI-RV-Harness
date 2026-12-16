@@ -45,6 +45,7 @@ export interface DreamingPreparation {
     fieldGuide: DreamingDocumentInput<FieldGuideCapacity>;
     viewerNotes: DreamingDocumentInput<ViewerNoteCapacity>;
   };
+  // Only frozen pre-055 runs can contain a concepts snapshot. New reviews always use full.
   lexicon: { mode: "full" | "concepts"; id: string; version: string; sha256: string; content: string };
   resources: {
     fullSessionRead: false;

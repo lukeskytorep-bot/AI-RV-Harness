@@ -1,4 +1,3 @@
-import type { DreamingV2Run } from "../../dreaming/v2StorageContract";
 import { BrowserFieldGuideRepository } from "./fieldGuideRepository";
 import { BrowserAiCenterRepository } from "./aiCenterRepository";
 import type { AtomicDreamingMemoryStorage } from "./dreamingMemoryStorage";
@@ -25,13 +24,28 @@ export function dreamingRunStorageKey(id: string) {
 export class BrowserDreamingRunStore implements DreamingRunStore {
   constructor(
     private readonly storage: Pick<Storage, "getItem" | "setItem" | "length" | "key">,
-    private readonly checkSources: (run: DreamingRun | DreamingV2Run) => Promise<boolean>,
+    private readonly checkSources: (run: DreamingRun) => Promise<boolean>,
     private readonly locks: LockManager | undefined = globalThis.navigator?.locks,
-    private readonly canExecute: (run: DreamingRun | DreamingV2Run) => boolean,
+    private readonly canExecute: (run: DreamingRun) => boolean,
     private readonly atomic?: AtomicDreamingMemoryStorage,
   ) {}
 
   async listIds(scope: DreamingScope): Promise<string[]> {
+    // Older development profiles share one atomic record with Viewer memory.
+    if (this.atomic && this.locks) {
+      await withBrowserDreamingWrites(() => {
+        const obsolete: string[] = [];
+        for (let i = 0; i < this.storage.length; i++) {
+          const key = this.storage.key(i);
+          if (!key) continue;
+          if (key.startsWith("rvh.dev.dreaming_hypotheses:")) obsolete.push(key);
+          if (!key.startsWith(DREAMING_RUN_PREFIX)) continue;
+          const entry = JSON.parse(this.storage.getItem(key) ?? "null");
+          if (entry?.snapshot?.version === 2 && key === dreamingRunStorageKey(entry.id)) obsolete.push(key);
+        }
+        this.atomic!.storage.removeDreamingKeys(obsolete);
+      }, this.locks);
+    }
     const matches: DreamingRun[] = [];
     for (let index = 0; index < this.storage.length; index++) {
       const key = this.storage.key(index);
@@ -44,7 +58,7 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
     return matches.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)).map(run => run.id);
   }
 
-  private async read<Run extends DreamingRun | DreamingV2Run>(scope: DreamingScope, id: string, version: 1 | 2, storage: Pick<Storage, "getItem"> = this.storage) {
+  private async read<Run extends DreamingRun>(scope: DreamingScope, id: string, version: 1 | 2, storage: Pick<Storage, "getItem"> = this.storage) {
     const data = storage.getItem(dreamingRunStorageKey(id));
     if (data === null) return null;
     const { integrity, ...run } = JSON.parse(data) as Run & { integrity?: string };
@@ -59,18 +73,12 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
     return (await this.read<DreamingRun>(scope, id, 1))?.run ?? null;
   }
 
-  async getV2(scope: DreamingScope, id: string, storage?: Pick<Storage, "getItem">): Promise<DreamingV2Run | null> {
-    const stored = await this.read<DreamingV2Run>(scope, id, 2, storage);
-    if (stored && !stored.integrity) throw new Error("Missing Dreaming V2 run integrity.");
-    return stored?.run ?? null;
-  }
-
   async getForWrite(scope: DreamingScope, id: string): Promise<DreamingRun | null> {
     const stored = await this.read<DreamingRun>(scope, id, 1);
     return stored?.integrity ? stored.run : null;
   }
 
-  private async save(run: DreamingRun | DreamingV2Run, storage = this.storage): Promise<boolean> {
+  private async save(run: DreamingRun, storage = this.storage): Promise<boolean> {
     const integrity = await sha256Text(JSON.stringify(run));
     if (!this.canExecute(run)) return false;
     storage.setItem(dreamingRunStorageKey(run.id), JSON.stringify({ ...run, integrity }));
@@ -82,9 +90,9 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
     return withBrowserDreamingWrites(callback, this.locks);
   }
 
-  async insert(run: DreamingRun | DreamingV2Run, checkCatalog?: () => Promise<boolean>): Promise<boolean> {
+  async insert(run: DreamingRun): Promise<boolean> {
     return this.exclusive(async () => {
-      if (this.storage.getItem(dreamingRunStorageKey(run.id)) !== null || !await this.checkSources(run) || (checkCatalog && !await checkCatalog())) return false;
+      if (this.storage.getItem(dreamingRunStorageKey(run.id)) !== null || !await this.checkSources(run)) return false;
       const prepared = run.snapshot.preparation;
       if (!prepared) return this.save(run);
       if (!this.atomic) throw new Error("Dreaming preparation requires atomic browser memory.");
@@ -111,22 +119,6 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
         if (!await this.save(run, storage)) return false;
         return true;
       });
-    });
-  }
-
-  /** Called by V2 settlement inside the same locked atomic transaction as its history write. */
-  checkpointV2(run: DreamingV2Run, sha256: string, storage: Storage): Promise<boolean> {
-    return this.save({ ...run, settlementSha256: sha256 }, storage);
-  }
-
-  async replaceV2(run: DreamingV2Run, expectedRevision: number, canWrite: () => Promise<boolean>): Promise<boolean> {
-    return this.exclusive(async () => {
-      const current = await this.getV2(run.scope, run.id);
-      if (!current || current.revision !== expectedRevision || run.revision !== expectedRevision + 1
-        || current.snapshotSha256 !== run.snapshotSha256 || !await canWrite()) return false;
-      assertDreamingAttemptTransition(current.attempts, run.attempts);
-      return this.save({ ...run, snapshot: current.snapshot, createdAt: current.createdAt,
-        settlementSha256: current.settlementSha256 });
     });
   }
 

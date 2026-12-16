@@ -66,9 +66,10 @@ it.each([
     const helpText = host.querySelector("#ai-center-help-panel")?.textContent;
     expect(helpText).toContain(language === "pl" ? "Pamięć Viewera jest przypisana" : "Viewer memory belongs");
     expect(helpText).not.toContain("AI Identities");
-    expect(helpText).toContain(language === "pl" ? "Dreaming, także w V2" : "Dreaming run, including V2");
+    expect(helpText).not.toContain("V2");
+    expect(helpText).toContain(language === "pl" ? "Dreaming" : "Dreaming run");
     expect(host.querySelector(".ai-center-experimental")?.textContent)
-      .toContain(language === "pl" ? "Dreaming, także w V2" : "Dreaming, including V2");
+      .toContain("Dreaming");
     await act(async () => tab("AI Monitor").click());
     expect(host.textContent).toContain("Monitor content");
     await act(async () => tab(learning).click());
