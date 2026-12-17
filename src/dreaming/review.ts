@@ -1,3 +1,4 @@
+import { reviewPrompt } from "./standardPrompts";
 import { estimateProviderInputTokens } from "../providers/inputTokenEstimate";
 import type { ProviderMessage } from "../providers/types";
 import { DREAMING_LEXICON_INDEX_VERSION, indexDreamingLexicon, MAX_READ_IDS, MAX_READ_TOKENS, readDreamingLexicon, type LexiconRead } from "./lexicon";
@@ -37,6 +38,7 @@ export function assertDreamingReviewPlan(run: Pick<DreamingReviewRun, "snapshot"
   const assigned = batches?.flat() ?? [];
   const validReviewLimit = resources?.maxReviewResultTokens === 2048;
   if (!preparation || resources?.reviewProtocol !== 1 || resources.lexiconIndexVersion !== DREAMING_LEXICON_INDEX_VERSION
+    || (resources.promptVersion !== undefined && (resources.promptVersion !== 2 || preparation.lexicon.mode !== "full"))
     || resources.fullSessionRead !== false || resources.maxReviewTurns !== DREAMING_MAX_REVIEW_TURNS
     || resources.maxDispatches !== (DREAMING_MAX_REVIEW_TURNS + 2) * 2 || resources.slotsPerOperation !== 2
     || !validReviewLimit || !Number.isFinite(resources.timeoutMs)
@@ -160,11 +162,17 @@ export function buildDreamingReviewMessages(run: Pick<DreamingReviewRun, "snapsh
     ? (pl ? `Możesz zwrócić READ {"version":1,"action":"READ","ids":["lex-1"]}, maks. ${MAX_READ_IDS} unikalnych ID i ${MAX_READ_TOKENS} szacowanych tokenów odpowiedzi odczytu, albo DONE.`
       : `You can return READ {"version":1,"action":"READ","ids":["lex-1"]}, up to ${MAX_READ_IDS} distinct IDs and ${MAX_READ_TOKENS} estimated tokens in the read result, or DONE.`)
     : (pl ? "W tej turze wymagane jest DONE. Kolejny odczyt jest niedostępny w planie pozostałych tur." : "DONE is required this turn. No read is available within the remaining turn plan.");
-  const contract = [
+  const current = preparation.resources.promptVersion === 2
+    ? reviewPrompt(run.snapshot.language, turn.synthesis ? "synthesis" : preparation.resources.sourceBatches.length > 1 ? "batch" : "single", turn.maxResultTokens)
+    : undefined;
+  const task = current?.task ?? [
     preparation.resources.controllerInstruction,
     pl ? `Uwzględnij wszystkie przypisane ID sesji. Zapisz krótki wniosek roboczy. Limit wyniku: ${turn.maxResultTokens} szac. tokenów.`
       : `Cover every assigned session ID. Write a concise working result. Result limit: ${turn.maxResultTokens} estimated tokens.`,
     action, '{"version":1,"action":"DONE","summary":"...","sourceIds":["session-id"]}',
+  ].join("\n\n");
+  const contract = [
+    task,
     progress.slot === 1 && run.snapshot.version === 1 ? dreamingRetryInstruction(pl, dreamingReplyFailure(run.attempts.at(-1)?.outcome)) : "",
   ].filter(Boolean).join("\n\n");
   const history = preparation.resources.sourceHistory ?? {};
@@ -184,5 +192,5 @@ export function buildDreamingReviewMessages(run: Pick<DreamingReviewRun, "snapsh
       lexiconFragments: index.filter(part => known.has(part.id)).map(({ id, text }) => ({ id, text })),
     }),
   };
-  return [{ role: "system", content: `${system} ${dreamingJsonInstruction(pl)}` }, { role: "user", content: `${contract}\n\nINPUT DATA (JSON):\n${JSON.stringify(data)}` }];
+  return [{ role: "system", content: current?.system ?? `${system} ${dreamingJsonInstruction(pl)}` }, { role: "user", content: `${contract}\n\nINPUT DATA (JSON):\n${JSON.stringify(data)}` }];
 }

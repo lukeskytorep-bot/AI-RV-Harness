@@ -1,3 +1,4 @@
+import { documentPrompt, reviewPrompt } from "./standardPrompts";
 import { fieldPerceptionLexicon } from "../aiCenter/fieldLexicon";
 import { requireExistingViewerIdentity } from "../aiCenter/viewerIdentitySelection";
 import { sha256Text } from "../application/sha256";
@@ -118,7 +119,15 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
   const { fieldGuide, viewerNotes } = memory;
   const sourceHistory = await classifyDreamingSourceHistory(selection.sources, await repository.dreaming.list(scope));
   const controllerInstruction = instruction(language, selection.selected);
-  const baselineTokens = estimate([controllerInstruction, fieldGuide.content, viewerNotes.content, lexicon.content]) + CONTROLLER_RESERVE_TOKENS;
+  const reviewSize = Math.max(...(["single", "batch", "synthesis"] as const).map(phase => {
+    const prompt = reviewPrompt(language, phase, MAX_REVIEW_RESULT_TOKENS);
+    return estimate([prompt.system, prompt.task]);
+  }));
+  const stageTokens = {
+    review: reviewSize + estimate([fieldGuide.content, viewerNotes.content, lexicon.content]),
+    field_guide: estimate([documentPrompt(language, true, fieldGuide.capacityTokens), fieldGuide.content, lexicon.content]),
+    viewer_notes: estimate([documentPrompt(language, false, viewerNotes.capacityTokens), viewerNotes.content]),
+  };
   const sourceTokens = selection.selected.map(id => estimate([JSON.stringify(
     selection.sources.filter(source => source.sessionId === id).map(source => ({ ...source, previousUse: sourceHistory[source.eventId] })),
   )]));
@@ -133,7 +142,7 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
         ? (attempt === 0 ? ANALYTICAL_OUTPUT_INITIAL_TOKENS : ANALYTICAL_OUTPUT_RECOVERY_TOKENS)
         : learningObjectOutputAllowance(capacity, attempt, "training_reveal");
       const requestedOutputTokens = requested(slot);
-      const inputTokens = baselineTokens + (DREAMING_MAX_REVIEW_TURNS * MAX_REVIEW_RESULT_TOKENS)
+      const inputTokens = stageTokens[operation] + CONTROLLER_RESERVE_TOKENS + (DREAMING_MAX_REVIEW_TURNS * MAX_REVIEW_RESULT_TOKENS)
         + (operation === "review" ? largestBatchInput : fieldGuide.capacityTokens)
         + (slot === 1 ? requested(0) : 0);
       const requestedSettings = newRunGenerationSettings(config, {
@@ -185,7 +194,7 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
     memory,
     lexicon: { mode: "full", id: lexicon.id, version: lexicon.version, sha256: lexicon.sha256, content: lexicon.content },
     resources: {
-      reviewProtocol: 1, lexiconIndexVersion: DREAMING_LEXICON_INDEX_VERSION,
+      reviewProtocol: 1, promptVersion: 2, lexiconIndexVersion: DREAMING_LEXICON_INDEX_VERSION,
       timeoutMs: input.timeoutMs, sourceHistory,
       fullSessionRead: false, maxReviewTurns: DREAMING_MAX_REVIEW_TURNS,
       maxDispatches: 2 * (DREAMING_MAX_REVIEW_TURNS + 2), maxReviewResultTokens: MAX_REVIEW_RESULT_TOKENS,

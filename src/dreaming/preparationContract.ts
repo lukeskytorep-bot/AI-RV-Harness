@@ -50,6 +50,7 @@ export interface DreamingPreparation {
   resources: {
     fullSessionRead: false;
     reviewProtocol?: 1;
+    promptVersion?: 2;
     lexiconIndexVersion?: 1;
     timeoutMs?: number;
     sourceHistory?: Record<string, DreamingSourceHistory>;

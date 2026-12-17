@@ -165,6 +165,7 @@ describe("Dreaming preparation", () => {
     const preview = await prepareDreaming(input);
     expect(preview.blockers).toEqual([]);
     expect(preview.preparation.resources.sourceBatches.length).toBeGreaterThan(1);
+    expect(preview.preparation.resources.promptVersion).toBe(2);
     expect(preview.preparation.resources.sourceBatches.flat()).toEqual(preview.selection.selected);
   });
 
@@ -269,6 +270,7 @@ describe("DREAM-6 transport acceptance matrix", () => {
     expect(preview.blockers).toEqual([]);
     expect(preview.preparation.resources.budgets.map(budget => budget.effectiveOutputTokens))
       .toEqual([32768, 49152, 34816, 51200, 33792, 50176]);
+    expect(preview.preparation.resources.promptVersion).toBe(2);
     expect(preview.preparation.resources.sourceBatches.flat()).toEqual(preview.selection.selected);
     expect(preview.selection.selected).toHaveLength(requestedSessions);
     const run = await startPreparedDreaming(input, preview);

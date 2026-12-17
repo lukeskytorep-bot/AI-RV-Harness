@@ -358,3 +358,67 @@ describe("DREAM-3 review", () => {
     expect(buildDreamingReviewMessages(await harness.load(), progress)[1].content).toContain("DONE is required");
   });
 });
+
+describe.each(["pl", "en"] as const)("standard Dreaming messages in %s", language => {
+  const pl = language === "pl";
+  async function current(batches = [["s1"]]) {
+    const run = await (await fixture({ mode: "full", batches })).load();
+    run.snapshot.language = language;
+    const prep = run.snapshot.preparation!;
+    prep.resources.promptVersion = 2;
+    prep.lexicon.content = "LEXICON_SENTINEL";
+    prep.memory.fieldGuide.content = "";
+    return run;
+  }
+
+  it("uses the full Lexicon, personal reflection and the four-field DONE contract", async () => {
+    const run = await current();
+    const [system, user] = buildDreamingReviewMessages(run, dreamingReviewProgress(run));
+    expect(system.content).toContain(pl ? "odróżniaj obserwacje" : "distinguish observations");
+    expect(user.content).toContain(pl ? "Co udało Ci się rozpoznać" : "What did you recognize particularly well");
+    expect(user.content).toContain(pl ? "Zachęcam Cię do aktywnego" : "use the Lexicon actively");
+    expect(user.content).toContain("LEXICON_SENTINEL");
+    expect(user.content).toContain("2048");
+    expect(user.content).not.toMatch(/Review budgets|hypotheses|READ|lexiconCatalog|requestedOutputTokens/);
+  });
+
+  it("distinguishes partial evidence from combined summaries", async () => {
+    const run = await current([["s1"], ["s2"]]);
+    const progress = dreamingReviewProgress(run);
+    const batch = buildDreamingReviewMessages(run, progress)[1].content;
+    expect(batch).toContain(pl ? "tylko tę partię" : "only this batch");
+    expect(batch).not.toContain(pl ? "Na zakończenie" : "Finish by summarizing");
+    progress.batch = progress.turn = 2;
+    progress.summaries = ["s1", "s2"].map(id => ({ summary: "batch " + id, sourceIds: [id] }));
+    const [system, synthesis] = buildDreamingReviewMessages(run, progress);
+    expect(system.content).toContain(pl ? "podsumowań wypowiedzi" : "summaries of post-Reveal responses");
+    expect(synthesis.content).toContain(pl ? "jeden wspólny przegląd" : "one combined review");
+    expect(synthesis.content).toContain('"postReveal":[]');
+    expect(synthesis.content).toContain("batch s2");
+    expect(synthesis.content).not.toContain("review of s1");
+  });
+
+  it("separates the empty guide, the settled guide and personal notes, including capacity repair", async () => {
+    const run = await current();
+    const review = dreamingReviewProgress(run);
+    const result = { summary: "approved", sourceIds: ["s1"], hypotheses: "PRIVATE_SENTINEL" };
+    review.result = result;
+    review.state = "done";
+    const guide = { status: "updated" as const, content: "SETTLED_SENTINEL", versionId: "fg", sha256: "a".repeat(64) };
+    const fg = buildDreamingMemoryMessages(run, "field_guide", review)[1].content;
+    expect(fg).toContain(pl ? "Twój Field Guide jest jeszcze pusty" : "Field Guide is still empty");
+    expect(fg).toContain("LEXICON_SENTINEL");
+    expect(fg).not.toMatch(/PRIVATE_SENTINEL|Review budgets/);
+    const raw = JSON.stringify({ decision: "UPDATE", notes: "long ".repeat(1200), changeSummary: "reason", sourceIds: ["s1"] });
+    const validation = validateDreamingMemoryReply(run, "viewer_notes", raw, ["s1"]);
+    expect(validation).toEqual({ kind: "rejected", reason: "capacity" });
+    const rejected = { kind: "response_received", receipt: { text: raw, contractSha256: "a".repeat(64) }, validation } as const;
+    for (const previous of [undefined, rejected]) {
+      const vn = buildDreamingMemoryMessages(run, "viewer_notes", review, guide, previous)[1].content;
+      expect(vn).toContain(pl ? "uniknąć niepotrzebnego powtarzania" : "avoid unnecessary repetition");
+      expect(vn).toContain("SETTLED_SENTINEL");
+      expect(vn).toContain("1024");
+      expect(vn).not.toMatch(/PRIVATE_SENTINEL|LEXICON_SENTINEL|Lexicon|słownik|Review budgets|\{limit\}|\{język\}/i);
+    }
+  });
+});

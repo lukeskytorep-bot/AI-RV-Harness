@@ -7,6 +7,7 @@ import {
 import { buildReflectionRepairPrompt, renderViewerNotesCapacityRetry } from "../aiCenter/viewerNotes";
 import type { ProviderMessage } from "../providers/types";
 import type { DreamingMemoryStage } from "../storage/dreamingSettlement";
+import { documentPrompt } from "./standardPrompts";
 import { indexDreamingLexicon } from "./lexicon";
 import { assertDreamingReviewPlan, type DreamingReviewProgress } from "./review";
 import { decodeDreamingJson, dreamingJsonInstruction, dreamingReplyFailure, dreamingRetryInstruction } from "./responseJson";
@@ -112,19 +113,22 @@ export function buildDreamingMemoryMessages(
   const lexicon = preparation.lexicon.mode === "full" ? preparation.lexicon.content
     : indexDreamingLexicon(preparation.lexicon, run.snapshot.language).filter(item => readIds.has(item.id)).map(({ id, text }) => ({ id, text }));
   const schemas = responseSchema(stage);
-  const original = [
+  const task = preparation.resources.promptVersion === 2 ? documentPrompt(language, fieldGuide, document.capacityTokens) : [
     ...(fieldGuide ? [preparation.resources.controllerInstruction] : []),
     pl ? `Etap ${name}. ${scope} Dokument pisz w języku ${language.toUpperCase()}. Pojemność ${document.capacityTokens} szacowanych tokenów.`
       : `${name} stage. ${scope} Write the document in ${language.toUpperCase()}. Capacity ${document.capacityTokens} estimated tokens.`,
     pl ? "Wybierz NO_CHANGE albo zwróć pełny dokument. Przy UPDATE podaj ID źródeł z zaakceptowanego przeglądu i powód zmiany. Zachowaj granice stosowalności i oznacz hipotezy."
       : "Choose NO_CHANGE or provide a full replacement. For UPDATE cite session IDs from the accepted review and explain the change. Preserve scope and label hypotheses.",
+  ].join("\n\n");
+  const original = [
+    task,
     ...(fieldGuide ? [pl
       ? 'Pole "fieldGuide" zawiera CAŁY nowy dokument, nie opis zmian. Pole "changeSummary" służy wyłącznie uzasadnieniu. Zachowaj użyteczne wskazówki z bazy; przy NO_CHANGE zwróć fieldGuide: null.'
       : 'The "fieldGuide" field contains the ENTIRE new document, not a change description. "changeSummary" is only the rationale. Retain useful base guidance; for NO_CHANGE return fieldGuide: null.'] : [pl
       ? 'Pole "notes" musi zawierać CAŁĄ nową treść Viewer Notes, gotową do użycia w następnej sesji. Zrewiduj dokument bazowy (zachowaj użyteczne wskazówki, zmień lub usuń mniej przydatne). Pole "changeSummary" to wyłącznie krótkie uzasadnienie. Nie umieszczaj opisu zmian w "notes", nie dodawaj pola "content". Jeśli nie chcesz zmieniać dokumentu, wybierz NO_CHANGE i notes: null.'
       : 'The "notes" field must contain the ENTIRE new Viewer Notes document, ready for the next session. Revise the base document (retain useful guidance, revise or remove less useful guidance). "changeSummary" is only the short rationale. Do not put the change description in "notes" or add a "content" field. If no change is needed, choose NO_CHANGE and notes: null.']),
     schemas,
-    `INPUT DATA (JSON):\n${JSON.stringify({ acceptedReview: review.result, base: document, ...(guide ? { settledFieldGuide: guide } : {}), ...(fieldGuide ? { lexicon } : {}) })}`,
+    `INPUT DATA (JSON):\n${JSON.stringify({ acceptedReview: review.result && { summary: review.result.summary, sourceIds: review.result.sourceIds }, base: document, ...(guide ? { settledFieldGuide: guide } : {}), ...(fieldGuide ? { lexicon } : {}) })}`,
   ].join("\n\n");
   let content = original;
   if (previous?.kind === "response_received" && previous.validation?.kind === "rejected") {
