@@ -117,7 +117,7 @@ describe("Dreaming preparation", () => {
     expect(JSON.stringify(preview.snapshot)).not.toMatch(/blind only|monitor only/);
     expect(preview.preparation.resources.budgets.map(budget => budget.requestedOutputTokens))
       .toEqual([32768, 49152, 34816, 51200, 33792, 50176]);
-    expect(preview.preparation.resources).toMatchObject({ maxReviewTurns: 4, maxDispatches: 13, fullSessionRead: false });
+    expect(preview.preparation.resources).toMatchObject({ maxReviewTurns: 4, maxDispatches: 15, fullSessionRead: false });
     expect(create).not.toHaveBeenCalled();
     await startPreparedDreaming(input, preview);
     expect(create).toHaveBeenCalledExactlyOnceWith(preview.scope, expect.any(String), preview.snapshot);

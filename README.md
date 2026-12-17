@@ -6,7 +6,7 @@ AI RV Harness is a local-first desktop application for AI conversations, blind R
 
 ## Development branch: ai-rv-2
 
-This is the working source branch, using application version **0.7.15** and SQLite schema **056**. It includes Target Code Mode for supported workflows and frozen Research conditions. Native CI, desktop acceptance and publication are separate checks; this README does not certify a release. The retained v0.7.13 internal data epoch is a compatibility identifier.
+This is the working source branch, using application version **0.7.15** and SQLite schema **057**. It includes Target Code Mode for supported workflows and frozen Research conditions. Native CI, desktop acceptance and publication are separate checks; this README does not certify a release. The retained v0.7.13 internal data epoch is a compatibility identifier.
 
 Dreaming uses the full Field Perception Lexicon for new reviews. Schema 055 retires experimental Dreaming V2 runs and their hypothesis catalogues. Standard Dreaming history, saved Field Guide and Viewer Notes versions, and Training are retained. Back up your database before upgrading.
 

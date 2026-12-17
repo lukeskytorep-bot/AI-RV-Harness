@@ -445,7 +445,7 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     expect(await fixture.open().resizeNotebook(scope, 512, 1)).toEqual({ capacity: 512, revision: 2, content: "" });
   });
 
-  it.each(["resize", "repair", "keep", "partial", "guide conflict", "notes conflict", "notes preflight conflict"] as const)("reopens execution with %s", async scenario => {
+  it.each(["third", "exhaust", "resize", "repair", "keep", "partial", "guide conflict", "notes conflict", "notes preflight conflict"] as const)("reopens execution with %s", async scenario => {
     const fixture = setup();
     let changeDuringPreflight = false;
     const modelRoute = "provider:m";
@@ -500,13 +500,15 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
         sourceBatches: [["s"]], controllerInstruction: "Review → Field Guide → Viewer Notes", budgets },
     };
     const store = fixture.open();
-    const withBook = scenario === "resize" || scenario === "repair" || scenario === "keep";
+    const compression = scenario === "third" || scenario === "exhaust";
+    const withBook = compression || scenario === "resize" || scenario === "repair" || scenario === "keep";
     if (withBook) {
       prepared.preparation.lexicon.mode = "full";
       prepared.preparation.notebook = { revision: 0, content: "", capacity: 512 };
       Object.assign(prepared.preparation.resources, { promptVersion: 2, maxDispatches: 13 });
     }
     if (scenario === "resize") prepared.preparation.notebook = await store.resizeNotebook(scope, 1024, 0);
+    if (compression) Object.assign(prepared.preparation.resources, { maxDispatches: 15, finalCompression: true });
     const runId = "execution";
     await store.create(scope, runId, prepared);
     const oversize = "High and low contours. ".repeat(310);
@@ -520,6 +522,37 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     }) + "\n```");
     if (withBook) {
       if (scenario === "repair") await store.create(scope, "stale", prepared);
+      if (compression) {
+        const notes = (text: string) => response(JSON.stringify({ decision: "UPDATE", notes: text, changeSummary: "retain", sourceIds: ["s"] }));
+        const attempt = vi.fn<ProviderChatAttempt>()
+          .mockResolvedValueOnce(response(JSON.stringify({ version: 1, action: "DONE", summary: "shared-review", sourceIds: ["s"], hypotheses: "personal-book" })))
+          .mockResolvedValueOnce(update(oversize)).mockResolvedValueOnce(update(oversize + "second-FG"))
+          .mockResolvedValueOnce(response(JSON.stringify({ fieldGuide: scenario === "third" ? guide : oversize })))
+          .mockResolvedValueOnce(notes(oversize)).mockResolvedValueOnce(notes(oversize + "second-VN"))
+          .mockResolvedValueOnce(response(scenario === "third" ? JSON.stringify({ notes: "Keep concrete details." }) : "{"));
+        const input = { repository: repository(store), scope, runId, attempt };
+        await executeDreamingReview(input);
+        const controller = new AbortController();
+        await expect(executeDreamingMemory({ ...input, signal: controller.signal, onMemoryProgress: () => {
+          if (attempt.mock.calls.length === 4) controller.abort();
+        } })).rejects.toThrow();
+        const resumed = { ...input, repository: repository(fixture.open()) };
+        expect((await executeDreamingMemory(resumed)).state).toBe(scenario === "third" ? "complete" : "failed");
+        expect(attempt).toHaveBeenCalledTimes(7);
+        const saved = (await fixture.open().get(scope, runId))!;
+        expect(saved.attempts.map(a => a.slot)).toEqual([0, 0, 1, 2, 0, 1, 2]);
+        for (const index of [3, 6]) {
+          const payload = JSON.stringify(attempt.mock.calls[index][0].messages);
+          expect(payload).toContain(index === 3 ? "second-FG" : "second-VN");
+          expect(payload).not.toContain("shared-review");
+          expect(payload).not.toContain("personal-book");
+          expect(payload).not.toContain(prepared.preparation!.lexicon.content.slice(0, 60));
+          expect(payload).not.toContain("sourceIds");
+        }
+        expect((await executeDreamingMemory(resumed)).state).toBe(scenario === "third" ? "complete" : "failed");
+        expect(attempt).toHaveBeenCalledTimes(7);
+        return;
+      }
       if (scenario === "resize") {
         const content = "x".repeat(2373);
         const attempt = vi.fn<ProviderChatAttempt>().mockResolvedValueOnce(response(JSON.stringify({

@@ -1,3 +1,4 @@
+import { documentReply } from "../../dreaming/documentCompression";
 import { HypothesesResult, notebookWarning } from "./Hypotheses";
 import { DreamingCancellation } from "../../dreaming/cancellation";
 import { useEffect, useRef, useState } from "react";
@@ -322,10 +323,11 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
   function settledRationale(stage: "field_guide" | "viewer_notes") {
     const result = memory?.results[stage];
     if (!detail || (result?.status !== "updated" && result?.status !== "no_change")) return undefined;
-    const outcome = detail.run.attempts.filter(attempt => attempt.operation === stage).at(-1)?.outcome;
+    const last = detail.run.attempts.filter(attempt => attempt.operation === stage).at(-1);
+    const outcome = last?.outcome;
     if (outcome?.kind !== "response_received" || outcome.validation?.kind !== "accepted") return undefined;
     try {
-      const { value } = decodeDreamingJson(outcome.receipt.text);
+      const { value } = decodeDreamingJson(documentReply(detail.run, stage, outcome.receipt.text, last!.slot));
       return typeof value.changeSummary === "string" ? value.changeSummary.trim() : undefined;
     } catch { return undefined; }
   }
@@ -457,7 +459,7 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
               const decision = outcome?.kind === "resolved_unknown" ? outcome.decision : undefined;
               const rejection = outcome?.kind === "response_received" && outcome.validation?.kind === "rejected" ? outcome.validation.reason : outcome?.kind === "failed" ? outcome.reason : undefined;
               return <li key={`${attempt.operation}:${attempt.turn}:${attempt.slot}`}><strong>{operationLabel(attempt.operation)} · {attempt.turn + 1}/{attempt.slot + 1}</strong> · {rejection ? `${failureLabel(rejection)} (${rejection})` : decision && attempt.operation === "hypotheses_repair" ? (pl ? "Pominięto korektę" : "Correction skipped") : outcome ? attemptLabels[outcome.kind] : (pl ? "Zarezerwowana" : "Reserved")}
-                {attempt.operation !== "review" && attempt.operation !== "hypotheses_repair" && outcome?.kind === "response_received" && outcome.validation?.kind === "rejected" && review?.result && <p className="dreaming-diagnostic-text"><small>{pl ? "Weryfikacja obecnym walidatorem: " : "Current validator diagnostic: "}{dreamingMemoryRejectionDetail(detail.run, attempt.operation, outcome.receipt.text, review.result.sourceIds)}</small></p>}
+                {attempt.operation !== "review" && attempt.operation !== "hypotheses_repair" && outcome?.kind === "response_received" && outcome.validation?.kind === "rejected" && review?.result && <p className="dreaming-diagnostic-text"><small>{pl ? "Weryfikacja obecnym walidatorem: " : "Current validator diagnostic: "}{dreamingMemoryRejectionDetail(detail.run, attempt.operation, outcome.receipt.text, review.result.sourceIds, attempt.slot)}</small></p>}
                 <br />{pl ? "Wejście / wyjście" : "Input / output"} {evidence?.usage?.inputTokens ?? receipt?.inputTokens ?? "—"} / {evidence?.usage?.outputTokens ?? receipt?.outputTokens ?? "—"}{decision && <small> · {decision.reason}</small>}</li>;
             })}</ul>
           </details>}

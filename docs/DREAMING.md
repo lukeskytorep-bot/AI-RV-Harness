@@ -23,3 +23,7 @@ STOP prevents further dispatches. Reopen the run to see whether Resume is availa
 An export includes the review, provider responses and private hypothesis text. Inspect it before sharing. After an upgrade, historical runs can differ in layout and available documents. New runs always use the full lexicon for review and Field Guide.
 
 Before upgrading, create a database backup using the application’s backup controls and keep it outside the application data directory. Schema 055 removes experimental Dreaming V2 history and catalogues. Schema 056 adds the notebook. To roll back, restore a matching pre-upgrade backup with the previous build. Keep the current database separately so later work is not lost.
+
+## Final size correction (schema 057)
+
+In new runs only, if the second Field Guide or Viewer Notes proposal fails capacity validation, the Viewer gets one last request to shorten just that document. It sees character counts and an 80% target. The configured capacity remains the acceptance limit. The previous proposal supplies the source references and change summary. A rejected final edit preserves the current document. Older runs retain their original allowances.

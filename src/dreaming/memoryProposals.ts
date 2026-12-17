@@ -1,3 +1,4 @@
+import { documentReply } from "./documentCompression";
 import { buildFieldGuideRepairPrompt, renderFieldGuideCapacityRetry } from "../aiCenter/fieldGuideUpdate";
 import { evaluateLearningDocument, LearningProposalFailure } from "../aiCenter/learningExecution";
 import {
@@ -72,10 +73,10 @@ function checkDreamingMemoryReply(run: DreamingRun, stage: DreamingMemoryStage, 
 }
 
 export function validateDreamingMemoryReply(
-  run: DreamingRun, stage: DreamingMemoryStage, text: string, reviewed: string[],
+  run: DreamingRun, stage: DreamingMemoryStage, text: string, reviewed: string[], slot = 0,
 ): DreamingResponseValidation {
   try {
-    checkDreamingMemoryReply(run, stage, text, reviewed);
+    checkDreamingMemoryReply(run, stage, documentReply(run, stage, text, slot), reviewed);
     return { kind: "accepted" };
   } catch (error) {
     const reason = error instanceof LearningProposalFailure && error.status === "FAILED_CAPACITY" ? "capacity"
@@ -85,8 +86,8 @@ export function validateDreamingMemoryReply(
 }
 
 // Derive the precise diagnostic from the immutable receipt; no new ledger schema or paid call.
-export function dreamingMemoryRejectionDetail(run: DreamingRun, stage: DreamingMemoryStage, text: string, reviewed: string[]): string {
-  try { checkDreamingMemoryReply(run, stage, text, reviewed); }
+export function dreamingMemoryRejectionDetail(run: DreamingRun, stage: DreamingMemoryStage, text: string, reviewed: string[], slot = 0): string {
+  try { checkDreamingMemoryReply(run, stage, documentReply(run, stage, text, slot), reviewed); }
   catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     const candidate = memoryRepairCandidate(run, stage, reviewed);

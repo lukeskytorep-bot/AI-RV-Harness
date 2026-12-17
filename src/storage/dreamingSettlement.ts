@@ -1,3 +1,4 @@
+import { documentReply } from "../dreaming/documentCompression";
 import { sha256Text } from "../application/sha256";
 import { estimateFieldGuideTokens, parseFieldGuideUpdate, validateFieldGuideUpdateContent,
   estimateViewerNoteTokens, parseViewerNoteReflection, validateViewerNoteContent } from "../aiCenter/memoryValidation";
@@ -29,7 +30,7 @@ export interface DreamingSettlementPlan {
   contractSha256: string;
   responseSha256: string | null;
   mode: DreamingSettlementMode;
-  slot: 0 | 1;
+  slot: 0 | 1 | 2;
 }
 
 export interface DreamingMemoryStore {
@@ -47,7 +48,7 @@ export async function planDreamingSettlement(
   const receipt = outcome?.kind === "response_received" ? outcome.receipt : null;
   if (!attempt?.contractSha256 || (mode === "apply"
     ? outcome?.kind !== "response_received" || outcome.validation?.kind !== "accepted"
-    : attempt.slot !== 1 || !(outcome?.kind === "failed" || (outcome?.kind === "response_received" && outcome.validation?.kind === "rejected")))) {
+    : attempt.slot < 1 || !(outcome?.kind === "failed" || (outcome?.kind === "response_received" && outcome.validation?.kind === "rejected")))) {
     throw new Error("Dreaming memory requires an accepted response or a confirmed exhausted repair.");
   }
   const guideResult = stage === "viewer_notes" ? await store.result(run.scope, run.id, "field_guide") : null;
@@ -72,7 +73,7 @@ export async function planDreamingSettlement(
   }
   if (!receipt) throw new Error("Dreaming memory response is missing.");
 
-  const { json, value } = decodeDreamingJson(receipt.text);
+  const { json, value } = decodeDreamingJson(documentReply(run, stage, receipt.text, attempt.slot));
   assertDreamingMemoryDocument(run, stage, value, run.snapshot.sources.map(source => source.sessionId));
   let content: string | null;
   let estimatedTokens: number;

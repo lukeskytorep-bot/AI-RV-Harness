@@ -45,8 +45,8 @@ async function preflightAttempt(repository: AppRepository, run: DreamingRun, key
   const capacityTokens = key.operation === "field_guide" ? preparation.memory.fieldGuide.capacityTokens : preparation.memory.viewerNotes.capacityTokens;
   const maximum = (key.operation === "review" || key.operation === "hypotheses_repair")
     ? key.slot === 0 ? ANALYTICAL_OUTPUT_INITIAL_TOKENS : ANALYTICAL_OUTPUT_RECOVERY_TOKENS
-    : learningObjectOutputAllowance(capacityTokens, key.slot, "training_reveal");
-  const budget = preparation.resources.budgets.find(item => item.operation === (key.operation === "hypotheses_repair" ? "review" : key.operation) && item.slot === key.slot);
+    : learningObjectOutputAllowance(capacityTokens, key.slot === 2 ? 1 : key.slot, "training_reveal");
+  const budget = preparation.resources.budgets.find(item => item.operation === (key.operation === "hypotheses_repair" ? "review" : key.operation) && item.slot === (key.slot === 2 ? 1 : key.slot));
   if (!budget || (!budget.verified && !budget.unconfirmedOutput) || budget.requestedOutputTokens !== maximum || budget.settings.requested.maxOutputTokens !== maximum
     || (config.provider === "openrouter" && !budget.routing?.only?.length)) {
     throw new Error("Dreaming output budget was not verified at preparation.");

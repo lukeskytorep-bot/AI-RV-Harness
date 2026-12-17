@@ -43,7 +43,8 @@ export function assertDreamingReviewPlan(run: Pick<DreamingReviewRun, "snapshot"
   if (!preparation || resources?.reviewProtocol !== 1 || resources.lexiconIndexVersion !== DREAMING_LEXICON_INDEX_VERSION
     || (resources.promptVersion !== undefined && (resources.promptVersion !== 2 || preparation.lexicon.mode !== "full"))
     || resources.fullSessionRead !== false || resources.maxReviewTurns !== DREAMING_MAX_REVIEW_TURNS
-    || resources.maxDispatches !== (DREAMING_MAX_REVIEW_TURNS + 2) * 2 + (preparation.notebook ? 1 : 0)
+    || resources.maxDispatches !== (DREAMING_MAX_REVIEW_TURNS + 2) * 2 + (preparation.notebook ? 1 : 0) + (resources.finalCompression ? 2 : 0)
+    || (resources.finalCompression !== undefined && (resources.finalCompression !== true || !preparation.notebook))
     || (preparation.notebook && (resources.promptVersion !== 2 || ![512, 1024].includes(preparation.notebook.capacity) || typeof preparation.notebook.content !== "string" || !Number.isSafeInteger(preparation.notebook.revision))) || resources.slotsPerOperation !== 2
     || !validReviewLimit || !Number.isFinite(resources.timeoutMs)
     || !batches?.length || batches.length >= DREAMING_MAX_REVIEW_TURNS || batches.some(batch => !batch.length)

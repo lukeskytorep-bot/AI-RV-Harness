@@ -1,3 +1,4 @@
+import { capacityRetry, compressionMessages } from "./documentCompression";
 import { LEARNING_PROPOSAL_SLOTS } from "../aiCenter/learningExecution";
 import { sha256Text } from "../application/sha256";
 import { type DreamingMemoryStage } from "../storage/dreamingSettlement";
@@ -37,7 +38,7 @@ export async function dreamingMemoryProgress(input: DreamingExecutionInput, save
   if (progress.state === "pending") {
     const attempt = run.attempts.filter(item => item.operation === progress.stage).at(-1);
     if (attempt && (!attempt.outcome || attempt.outcome.kind === "dispatch_unknown"
-      || (attempt.slot === 1 && attempt.outcome.kind === "resolved_unknown"))) {
+      || (attempt.slot >= 1 && attempt.outcome.kind === "resolved_unknown"))) {
       return { ...progress, state: "uncertain" };
     }
   }
@@ -86,14 +87,14 @@ export async function executeDreamingMemory(input: DreamingExecutionInput & {
       const outcome = last?.outcome;
 
       if (last && outcome?.kind === "response_received" && !outcome.validation) {
-        await store.validateResponse(scope, runId, lease, last, validateDreamingMemoryReply(run, stage, outcome.receipt.text, sourceIds));
+        await store.validateResponse(scope, runId, lease, last, validateDreamingMemoryReply(run, stage, outcome.receipt.text, sourceIds, last.slot));
         continue;
       }
       if (outcome?.kind === "response_received" && outcome.validation?.kind === "accepted") {
         await store.settleMemory(scope, runId, lease, stage);
         continue;
       }
-      const slot = LEARNING_PROPOSAL_SLOTS[attempts.length];
+      const slot = attempts.length === 2 && capacityRetry(run, outcome) ? 2 : LEARNING_PROPOSAL_SLOTS[attempts.length];
       if (slot === undefined) {
         await store.settleMemory(scope, runId, lease, stage, "preserve_exhausted");
         continue;
@@ -104,7 +105,7 @@ export async function executeDreamingMemory(input: DreamingExecutionInput & {
       const guide = stage === "viewer_notes" && progress.results.field_guide
         ? await exactSettledGuide(input, progress.results.field_guide) : undefined;
       await dispatchDreamingAttempt(input, lease, run, { operation: stage, turn: 0, slot },
-        buildDreamingMemoryMessages(run, stage, review, guide, outcome),
+        slot === 2 ? compressionMessages(run, stage) : buildDreamingMemoryMessages(run, stage, review, guide, outcome),
         checkBases);
     }
   });

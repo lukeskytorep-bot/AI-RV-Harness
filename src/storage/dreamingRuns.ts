@@ -1,5 +1,6 @@
 import { parseProviderResponseEvidence } from "../providers/responseEvidence";
 import { decideNotebook, emptyNotebook } from "../dreaming/notebook";
+import { capacityRetry } from "../dreaming/documentCompression";
 import { dreamingReviewProgress } from "../dreaming/review";
 import { planDreamingSettlement, type DreamingMemoryStage, type DreamingMemoryStore, type DreamingSettlementMode } from "./dreamingSettlement";
 import { sha256Text } from "../application/sha256";
@@ -71,7 +72,7 @@ export class DreamingRuns {
       || !Number.isSafeInteger(run.expiresAt) || run.expiresAt < 0
       || !["paused", "running", "cancelled"].includes(run.phase)
       || (run.phase === "running" ? !run.owner || run.expiresAt === 0 : run.owner !== null || run.expiresAt !== 0)
-      || !Array.isArray(run.attempts) || run.attempts.length > (run.snapshot.preparation?.notebook ? 13 : 12)) {
+      || !Array.isArray(run.attempts) || run.attempts.length > (run.snapshot.preparation?.resources?.finalCompression ? 15 : run.snapshot.preparation?.notebook ? 13 : 12)) {
       throw new Error("Invalid Dreaming progress.");
     }
     const preceding = new Map<string, DreamingAttemptOutcome | null>();
@@ -81,6 +82,7 @@ export class DreamingRuns {
       assertDreamingOutcome(attempt.outcome);
       const key = `${attempt.operation}:${attempt.turn}:${attempt.slot}`;
       const previous = preceding.get(`${attempt.operation}:${attempt.turn}:0`);
+      if (attempt.slot === 2 && !capacityRetry(run, preceding.get(`${attempt.operation}:0:1`))) throw new Error("Unauthorized third attempt.");
       if (preceding.has(key) || !Number.isSafeInteger(attempt.ownerEpoch) || attempt.ownerEpoch < 1
         || attempt.ownerEpoch > run.ownerEpoch
         || (attempt.contractSha256 !== undefined && !/^[a-f0-9]{64}$/.test(attempt.contractSha256))
@@ -275,6 +277,7 @@ export class DreamingRuns {
         }
       }
       const attempts = run.attempts.filter(attempt => sameDreamingTurn(attempt, key));
+      if (key.slot === 2 && !capacityRetry(run, attempts[1]?.outcome)) throw new Error("Third attempt requires a capacity error.");
       if (key.slot !== attempts.length || attempts.some(attempt => !mayRetryDreamingAttempt(attempt.outcome))) {
         throw new Error("Dreaming attempt was already reserved or is out of order.");
       }
