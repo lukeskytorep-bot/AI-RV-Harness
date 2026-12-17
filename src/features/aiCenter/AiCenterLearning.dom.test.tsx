@@ -44,8 +44,12 @@ it.each([
     activeVersion: { id: "notes", versionNumber: 1, content: "Saved notes" },
   }));
   const emptyList = async () => [];
+  const content = "  <b>raw</b>\n" + "x".repeat(2360);
+  const notebook = { content, capacity: 1024, revision: 3 };
+  const resizeNotebook = vi.fn(async () => ({ ...notebook, capacity: 512, revision: 4 }));
   const setFieldGuideCapacity = vi.fn(async () => undefined);
   const repository = {
+    dreaming: { notebook: async () => notebook, resizeNotebook, list: emptyList },
     listAiIdentities, getFieldGuideBundle, getViewerNoteBundle, setFieldGuideCapacity,
     listFieldGuideLegacyBaselines: emptyList, listTrainingRuns: emptyList, listArchivedTrainingRuns: emptyList,
   } as unknown as AppRepository;
@@ -86,6 +90,16 @@ it.each([
     expect(listAiIdentities).toHaveBeenCalledWith("p");
     expect(getFieldGuideBundle.mock.calls).toEqual([[viewer.id]]);
     expect(getViewerNoteBundle.mock.calls).toEqual([[viewer.id]]);
+    const bookTab = [...host.querySelectorAll("button")].find(button => button.textContent === (language === "pl" ? "Hipotezy" : "Hypotheses"))!;
+    await act(async () => bookTab.click());
+    const limit = host.querySelector<HTMLSelectElement>(".hypotheses-panel select")!;
+    expect([...limit.options].map(option => option.value)).toEqual(["512", "1024"]);
+    expect(limit.value).toBe("1024");
+    await act(async () => { limit.value = "512"; limit.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(resizeNotebook).toHaveBeenCalledWith({ viewerId: viewer.id, profileId: "p" }, 512, 3);
+    expect(host.querySelector(".hypotheses-text")?.textContent).toBe(content);
+    expect(host.querySelector(".hypotheses-text b")).toBeNull();
+    expect(host.querySelector(".hypotheses-panel [role=status]")?.textContent).toContain(language === "pl" ? "przekracza" : "exceeds");
     // Change the global setting without remounting AI Center. There is no independent language selector.
     const otherLanguage = language === "pl" ? "en" : "pl";
     await renderView("viewer-learning", otherLanguage);
@@ -112,4 +126,31 @@ it.each([
     await act(async () => root.unmount());
     environment.IS_REACT_ACT_ENVIRONMENT = previous;
   }
+});
+
+it("isolates pending notebook reads across Viewer changes and shows only the historical result", async () => {
+  const { Hypotheses, HypothesesResult } = await import("./Hypotheses");
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const old = environment.IS_REACT_ACT_ENVIRONMENT;
+  environment.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const base = { content: "prior", revision: 1, capacity: 512 };
+  let release!: (value: typeof base) => void;
+  const first = new Promise<typeof base>(resolve => { release = resolve; });
+  const notebook = vi.fn(async ({ viewerId }: { viewerId: string }) => viewerId === "a" ? first : { ...base, content: "current B" });
+  const repository = { dreaming: { notebook } } as unknown as AppRepository;
+  const render = (id: string) => act(async () => root.render(<Hypotheses key={id} pl={false}
+    viewer={{ id, profileId: "p", modelDisplayName: id } as ComponentProps<typeof Hypotheses>["viewer"]} repository={repository} />));
+  try {
+    await render("a");
+    await render("b");
+    await act(async () => release({ ...base, content: "private A" }));
+    expect(host.querySelector(".hypotheses-text")?.textContent).toBe("current B");
+    const run = { snapshot: { preparation: { notebook: base } }, notebookResult: { status: "repair_failed", document: base } } as unknown as ComponentProps<typeof HypothesesResult>["run"];
+    await act(async () => root.render(<HypothesesResult run={run} pl />));
+    expect(host.textContent).toContain("Zachowano poprzednią wersję");
+    expect(host.querySelector("details .hypotheses-text")?.textContent).toBe("prior");
+    expect(notebook).toHaveBeenCalledTimes(2);
+  } finally { await act(async () => root.unmount()); environment.IS_REACT_ACT_ENVIRONMENT = old; }
 });

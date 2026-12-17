@@ -75,7 +75,7 @@ function sqliteIo(database: DatabaseSync) {
   return {
     select: async <T>(query: string, values: unknown[]) => database.prepare(query).all(bind(values)) as T,
     write: async (query: string, values: unknown[]) => {
-      expect(operationForWriteQuery(query)).toMatch(/^dreaming_(?:(?:insert|update)_run|settle_memory)$/);
+      expect(operationForWriteQuery(query)).toMatch(/^dreaming_(?:(?:insert|update)_run|notebook_capacity|settle_memory)$/);
       return { rowsAffected: Number(database.prepare(query).run(bind(values)).changes) };
     },
   };
@@ -397,6 +397,7 @@ function sqliteMemory() {
 function browserMemory() {
   const fixture = browser();
   vi.stubGlobal("navigator", { locks: fixture.locks });
+  fixture.storage.setItem("rvh.dev.profiles", JSON.stringify([{ id: "p" }]));
   fixture.storage.setItem("rvh.dev.ai_identities", JSON.stringify([{ id: "v", profileId: "p", role: "viewer" }]));
   const atomic = new AtomicDreamingMemoryStorage(fixture.storage);
   const open = () => {
@@ -436,7 +437,15 @@ async function preparedSnapshot(): Promise<DreamingSnapshot> {
 }
 
 describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("%s Dreaming memory", (_name, setup) => {
-  it.each(["repair", "keep", "partial", "guide conflict", "notes conflict", "notes preflight conflict"] as const)("reopens execution with %s", async scenario => {
+  it("persists capacity and rejects stale or cross-profile writes", async () => {
+    const fixture = setup();
+    expect(await fixture.open().resizeNotebook(scope, 1024, 0)).toEqual({ capacity: 1024, revision: 1, content: "" });
+    await expect(fixture.open().resizeNotebook(scope, 512, 0)).rejects.toThrow();
+    await expect(fixture.open().resizeNotebook({ ...scope, profileId: "other" }, 512, 1)).rejects.toThrow();
+    expect(await fixture.open().resizeNotebook(scope, 512, 1)).toEqual({ capacity: 512, revision: 2, content: "" });
+  });
+
+  it.each(["resize", "repair", "keep", "partial", "guide conflict", "notes conflict", "notes preflight conflict"] as const)("reopens execution with %s", async scenario => {
     const fixture = setup();
     let changeDuringPreflight = false;
     const modelRoute = "provider:m";
@@ -491,12 +500,13 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
         sourceBatches: [["s"]], controllerInstruction: "Review → Field Guide → Viewer Notes", budgets },
     };
     const store = fixture.open();
-    const withBook = scenario === "repair" || scenario === "keep";
+    const withBook = scenario === "resize" || scenario === "repair" || scenario === "keep";
     if (withBook) {
       prepared.preparation.lexicon.mode = "full";
       prepared.preparation.notebook = { revision: 0, content: "", capacity: 512 };
       Object.assign(prepared.preparation.resources, { promptVersion: 2, maxDispatches: 13 });
     }
+    if (scenario === "resize") prepared.preparation.notebook = await store.resizeNotebook(scope, 1024, 0);
     const runId = "execution";
     await store.create(scope, runId, prepared);
     const oversize = "High and low contours. ".repeat(310);
@@ -510,6 +520,20 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     }) + "\n```");
     if (withBook) {
       if (scenario === "repair") await store.create(scope, "stale", prepared);
+      if (scenario === "resize") {
+        const content = "x".repeat(2373);
+        const attempt = vi.fn<ProviderChatAttempt>().mockResolvedValueOnce(response(JSON.stringify({
+          version: 1, action: "DONE", summary: "shared", sourceIds: ["s"], hypotheses: content,
+        })));
+        await executeDreamingReview({ repository: repository(store), scope, runId, attempt });
+        expect(attempt).toHaveBeenCalledTimes(1);
+        const saved = await fixture.open().notebook(scope);
+        expect(saved).toMatchObject({ content, capacity: 1024, revision: 2 });
+        await store.resizeNotebook(scope, 512, 2);
+        expect(await fixture.open().notebook(scope)).toEqual({ ...saved, capacity: 512, revision: 3 });
+        expect((await store.get(scope, runId))?.notebookResult?.document).toEqual(saved);
+        return;
+      }
       const proposed = "private-note ".repeat(800);
       const corrected = " .  🪶\n ";
       const attempt = vi.fn<ProviderChatAttempt>()
@@ -539,7 +563,11 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
         })));
         expect((await executeDreamingReview({ ...resumed, runId: "stale", attempt: late })).state).toBe("done");
         expect((await fixture.open().get(scope, "stale"))?.notebookResult?.status).toBe("conflict");
-        expect((await fixture.open().notebook(scope)).content).toBe(corrected);
+        const savedBook = await fixture.open().notebook(scope);
+        expect(savedBook.content).toBe(corrected);
+        await fixture.open().resizeNotebook(scope, 1024, savedBook.revision);
+        await fixture.open().resizeNotebook(scope, 512, savedBook.revision + 1);
+        expect(await fixture.open().notebook(scope)).toEqual({ ...savedBook, revision: savedBook.revision + 2 });
       }
       expect((await executeDreamingMemory(resumed)).state).toBe("complete");
       expect(attempt).toHaveBeenCalledTimes(4);

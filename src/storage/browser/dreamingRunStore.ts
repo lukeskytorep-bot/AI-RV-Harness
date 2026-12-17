@@ -1,3 +1,4 @@
+import { emptyNotebook } from "../../dreaming/notebook";
 import { BrowserFieldGuideRepository } from "./fieldGuideRepository";
 import { BrowserAiCenterRepository } from "./aiCenterRepository";
 import type { AtomicDreamingMemoryStorage } from "./dreamingMemoryStorage";
@@ -30,6 +31,22 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
     private readonly canExecute: (run: DreamingRun) => boolean,
     private readonly atomic?: AtomicDreamingMemoryStorage,
   ) {}
+
+  async resizeNotebook(scope: DreamingScope, capacity: 512 | 1024, revision: number) {
+    return this.exclusive(async () => {
+      const profiles: { id: string; archivedAt?: string }[] = JSON.parse(this.storage.getItem("rvh.dev.profiles") ?? "[]");
+      const identities: { id: string; role: string; profileId: string }[] = JSON.parse(this.storage.getItem("rvh.dev.ai_identities") ?? "[]");
+      if (!profiles.some(p => p.id === scope.profileId && !p.archivedAt)
+        || !identities.some(a => a.id === scope.viewerId && a.profileId === scope.profileId && a.role === "viewer")) return false;
+      const key = notebookKey(scope.viewerId);
+      const entry = JSON.parse(this.storage.getItem(key) ?? "null");
+      if (entry && entry.profileId !== scope.profileId) return false;
+      const current = entry?.document ?? emptyNotebook();
+      if (current.revision !== revision) return false;
+      this.storage.setItem(key, JSON.stringify({ profileId: scope.profileId, document: { ...current, capacity, revision: revision + 1 } }));
+      return true;
+    });
+  }
 
   async notebook(scope: DreamingScope) {
     const entry = JSON.parse(this.storage.getItem(notebookKey(scope.viewerId)) ?? "null");

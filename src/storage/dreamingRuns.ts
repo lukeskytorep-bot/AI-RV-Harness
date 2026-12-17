@@ -20,6 +20,14 @@ export class DreamingRuns {
     return await this.store.notebook?.(scope) ?? emptyNotebook();
   }
 
+  async resizeNotebook(scope: DreamingScope, capacity: 512 | 1024, revision: number) {
+    if (![512, 1024].includes(capacity) || !Number.isSafeInteger(revision) || revision < 0
+      || !await this.store.resizeNotebook?.(scope, capacity, revision)) {
+      throw new Error("Cannot change notebook capacity. Reload the current Viewer.");
+    }
+    return this.notebook(scope);
+  }
+
   async settleNotebook(scope: DreamingScope, id: string, lease: DreamingLease, preflightFailed = false) {
     const current = await this.notebook(scope);
     const settle = (observed: typeof current) => this.owned(scope, id, lease, (run, now) => {

@@ -1,3 +1,4 @@
+import { HypothesesResult, notebookWarning } from "./Hypotheses";
 import { DreamingCancellation } from "../../dreaming/cancellation";
 import { useEffect, useRef, useState } from "react";
 import { Activity, AlertTriangle, BookOpen, BrainCircuit, CheckCircle2, Download, History, NotebookPen, Play, ScanLine, ShieldCheck, SlidersHorizontal, Sparkles, Square } from "lucide-react";
@@ -261,6 +262,9 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
     failed: pl ? "Nieudany" : "Failed", cancelled: pl ? "Anulowany" : "Cancelled",
     legacy: pl ? "Starszy przebieg" : "Legacy run", done: pl ? "Przegląd gotowy" : "Review complete",
   };
+  const completedWithWarning = (row: SavedRun) => row.state === "complete" && notebookWarning(row.run);
+  const statusText = (row: SavedRun) => completedWithWarning(row)
+    ? (pl ? "Ukończono z ostrzeżeniem" : "Completed with a warning") : statusLabels[row.state];
   const attemptLabels = {
     finished: pl ? "Zakończona" : "Finished",
     response_received: pl ? "Odpowiedź zapisana" : "Response saved",
@@ -409,7 +413,7 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
 
         {activeRun && <section className="dreaming-card dreaming-result-card" aria-label={pl ? "Przebieg i wyniki" : "Run and results"}>
           <div className="dreaming-card-heading"><Activity size={19} aria-hidden="true" /><div><h3>{pl ? "Przebieg i wyniki" : "Run and results"}</h3><p>{reviewRun ? new Date(reviewRun.createdAt).toLocaleString(interfaceLanguage) : (pl ? "Bieżący przebieg" : "Current run")}</p></div>
-            {running ? <span className="dreaming-status is-active" role="status">{statusLabels.running}</span> : detail && <span className={`dreaming-status is-${detail.state === "complete" ? "success" : detail.state === "failed" ? "error" : detail.state === "cancelled" || detail.state === "legacy" ? "idle" : "warning"}`} role="status">{statusLabels[detail.state]}</span>}
+            {running ? <span className="dreaming-status is-active" role="status">{statusLabels.running}</span> : detail && <span className={`dreaming-status is-${completedWithWarning(detail) ? "warning" : detail.state === "complete" ? "success" : detail.state === "failed" ? "error" : detail.state === "cancelled" || detail.state === "legacy" ? "idle" : "warning"}`} role="status">{statusText(detail)}</span>}
           </div>
           {!running && reviewRun && detail && (detail.state === "paused" || detail.canCancel) && <div className="dreaming-actions dreaming-run-actions">
             {detail.state === "paused" && <button className="secondary-button" disabled={busy} onClick={() => void runReview(reviewRun)}><Play size={16} aria-hidden="true" />{pl ? "Wznów" : "Resume"}</button>}
@@ -426,8 +430,8 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
             <details className="dreaming-disclosure"><summary>{pl ? "Zmiany od przygotowania" : "Changes since preparation"}</summary><ul className="dreaming-evidence-list">{detail.memory.conflict.changes.map(change => <li key={change.field}>{{ guideId: "Field Guide", notesId: "Viewer Notes", guideCapacity: pl ? "Pojemność Field Guide" : "Field Guide capacity", notesCapacity: pl ? "Pojemność Viewer Notes" : "Viewer Notes capacity" }[change.field]} · {change.expected ?? "—"} → {change.observed ?? "—"}</li>)}</ul></details>
           </div>}
           {review && <section className="dreaming-review-section" aria-label={pl ? "Postęp przeglądu" : "Review progress"}>
-            <div className="dreaming-subheading"><strong>{pl ? "Przegląd doświadczeń" : "Experience review"}</strong><span>{pl ? "Tura" : "Turn"} {Math.min(review.turn + (review.state === "done" ? 0 : 1), 4)}/4</span></div>
-            <p role="status" className="dreaming-stage-message">{review.state === "done" ? (pl ? "Gotowy" : "Complete") : review.state === "failed" ? (pl ? "Brak poprawnego wyniku" : "No valid result") : review.state === "uncertain" ? (pl ? "Niepewny wynik wywołania" : "Uncertain dispatch") : running ? (pl ? "W toku" : "Running") : (pl ? "Wstrzymany" : "Paused")}{review.failureReason && ` · ${failureLabel(review.failureReason)}`} · {review.state === "failed" ? (pl ? "Wykorzystane próby" : "Attempts used") : (pl ? "Próba" : "Attempt")} {review.slot + 1}/2</p>
+            <div className="dreaming-subheading"><strong>{pl ? "Przegląd doświadczeń" : "Experience review"}</strong><span>{pl ? "Tura" : "Turn"} {Math.min(review.turn + (review.result ? 0 : 1), 4)}/4</span></div>
+            <p role="status" className="dreaming-stage-message">{review.state === "done" ? (pl ? "Gotowy" : "Complete") : review.state === "failed" ? (pl ? "Brak poprawnego wyniku" : "No valid result") : review.state === "uncertain" ? (pl ? "Niepewny wynik wywołania" : "Uncertain dispatch") : running ? (pl ? "W toku" : "Running") : (pl ? "Wstrzymany" : "Paused")}{review.failureReason && ` · ${failureLabel(review.failureReason)}`} · {review.correction !== undefined ? operationLabel("hypotheses_repair") : <>{review.state === "failed" ? (pl ? "Wykorzystane próby" : "Attempts used") : (pl ? "Próba" : "Attempt")} {review.slot + 1}/2</>}</p>
             {review.failureReason && <details className="dreaming-disclosure"><summary>{pl ? "Kod błędu" : "Error code"}</summary><code>{review.failureReason} · {review.state === "failed" ? (pl ? "Wykorzystane próby" : "Attempts used") : (pl ? "Próba" : "Attempt")} {review.slot + 1}/2</code></details>}
             {review.reads.length > 0 && <details className="dreaming-disclosure"><summary>{pl ? "Odczyty słownika" : "Lexicon reads"} ({review.reads.flatMap(read => read.results).length})</summary><ul className="dreaming-evidence-list">{review.reads.flatMap(read => read.results.map(item => <li key={`${read.turn}:${item.id}`}>{read.turn} · {item.id} · {{ read: pl ? "odczytano" : "read", already_read: pl ? "wcześniej odczytano" : "already read", unknown_id: pl ? "nieznane ID" : "unknown ID", too_large: pl ? "przekroczony limit odczytu" : "read limit exceeded" }[item.status]}</li>))}</ul></details>}
             {review.result && <><div className="dreaming-review-summary"><SafeMarkdown content={review.result.summary} /></div><details className="dreaming-disclosure"><summary>{pl ? "Sesje uwzględnione w przeglądzie" : "Reviewed sessions"} ({review.result.sourceIds.length})</summary><ul className="dreaming-evidence-list">{review.result.sourceIds.map(id => <li key={id}><code>{id}</code></li>)}</ul></details></>}
@@ -441,11 +445,10 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
               return <div key={stage} className={`dreaming-document is-${phaseState(stage)}`}>
                 {stage === "field_guide" ? <BookOpen size={20} aria-hidden="true" /> : <NotebookPen size={20} aria-hidden="true" />}<div><strong>{operationLabel(stage)}</strong><small>{result ? resultLabels[result.status] : memory.conflict?.stage === stage ? resultLabels.conflict : memory.stage === stage && running ? (pl ? "W toku" : "In progress") : (pl ? "Oczekuje" : "Pending")}</small>{rationale && <p className="dreaming-rationale"><small>{pl ? "Uzasadnienie Viewera" : "Viewer rationale"}</small>{rationale}</p>}</div>
               </div>;
-            })}</div>
+            })}{detail && <HypothesesResult run={detail.run} pl={pl} />}</div>
           </section>}
+          {!memory && detail && <HypothesesResult run={detail.run} pl={pl} />}
           {detail && !running && <details className="dreaming-disclosure"><summary>{pl ? "Zapisane próby i zużycie" : "Recorded attempts and usage"} ({detail.run.attempts.length})</summary>
-            {detail.run.notebookResult && ["conflict", "invalid", "repair_failed"].includes(detail.run.notebookResult.status) &&
-              <p role="status">{pl ? "Zachowano dotychczasowe hipotezy." : "Previous hypotheses retained."} ({detail.run.notebookResult.status})</p>}
             <dl className="dreaming-technical"><div><dt>{pl ? "ID przebiegu" : "Run ID"}</dt><dd>{detail.run.id}</dd></div><div><dt>{pl ? "Rewizja" : "Revision"}</dt><dd>{detail.run.revision}</dd></div>{(["field_guide", "viewer_notes"] as const).map(stage => memory?.results[stage]?.versionId && <div key={stage}><dt>{operationLabel(stage)} ID</dt><dd>{memory?.results[stage]?.versionId}</dd></div>)}</dl>
             <ul className="dreaming-evidence-list">{detail.run.attempts.map(attempt => {
               const outcome = attempt.outcome;
@@ -467,7 +470,7 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
         {historyError && <p role="alert">{pl ? "Nie udało się odczytać historii." : "Could not load Dreaming history."}</p>}
         {!visibleHistory.length && !historyError && <div className="dreaming-empty"><History size={26} aria-hidden="true" /><p>{pl ? "Brak zapisanych przebiegów." : "No saved runs."}</p><small>{pl ? "Historia pojawi się po rozpoczęciu Dreaming." : "History appears after starting Dreaming."}</small></div>}
         {visibleHistory.length > 0 && <ul className="dreaming-history-list">{visibleHistory.map(row => <li key={row.run.id} className={openedRunId === row.run.id ? "is-selected" : undefined}>
-          <div className="dreaming-history-top"><strong>{new Date(row.run.createdAt).toLocaleString(interfaceLanguage)}</strong><span className={`dreaming-status is-${row.state === "complete" ? "success" : row.state === "failed" ? "error" : row.state === "running" ? "active" : row.state === "cancelled" || row.state === "legacy" ? "idle" : "warning"}`}>{statusLabels[row.state]}</span></div>
+          <div className="dreaming-history-top"><strong>{new Date(row.run.createdAt).toLocaleString(interfaceLanguage)}</strong><span className={`dreaming-status is-${completedWithWarning(row) ? "warning" : row.state === "complete" ? "success" : row.state === "failed" ? "error" : row.state === "running" ? "active" : row.state === "cancelled" || row.state === "legacy" ? "idle" : "warning"}`}>{statusText(row)}</span></div>
           <small>{row.run.snapshot.language.toUpperCase()} · {new Set(row.run.snapshot.sources.map(source => source.sessionId)).size} {pl ? "sesji" : "sessions"} · {row.run.snapshot.preparation?.lexicon.mode === "full" ? (pl ? "Pełny słownik" : "Full lexicon") : (pl ? "Starszy format" : "Legacy format")}</small>
           {row.run.snapshot.preparation?.notebook && <small>{pl ? "Eksport zawiera też prywatny notes hipotez." : "Export includes the private hypothesis notebook."}</small>}
           <div className="dreaming-history-actions"><button className="secondary-button" disabled={busy || running} onClick={() => void runAction("open", row)}>{pl ? "Otwórz" : "Open"}</button><button className="secondary-button" disabled={busy || running} onClick={() => void runAction("export", row)}><Download size={15} aria-hidden="true" />{pl ? "Eksportuj" : "Export"}</button></div>

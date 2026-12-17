@@ -90,3 +90,11 @@
 .field-guide-readonly { user-select: text; }
 .mono-small { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 @media (max-width: 800px) { .viewer-learning-header { align-items: stretch; flex-direction: column; } }
+
+.viewer-learning-header .module-tabs { display: flex; flex-wrap: wrap; flex-shrink: 0; max-width: 100%; }
+.hypotheses-panel .viewer-notes-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+.hypotheses-panel .viewer-notes-title { flex-wrap: wrap; }
+.hypotheses-panel .viewer-notes-title > div { flex: 1 1 230px; min-width: 0; }
+.hypotheses-panel > p { margin: 12px 16px; font-size: 13px; }
+.hypotheses-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.6; }
+.dreaming-document .hypotheses-text { max-height: 18rem; overflow: auto; margin-top: 8px; }

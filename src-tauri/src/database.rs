@@ -247,6 +247,8 @@ pub enum DatabaseWriteOperation {
     ContinuationInsertChatMessageProviderState01,
     #[serde(rename = "continuation_delete_chat_message_provider_state_01")]
     ContinuationDeleteChatMessageProviderState01,
+    #[serde(rename = "dreaming_notebook_capacity")]
+    DreamingNotebookCapacity,
     #[serde(rename = "dreaming_insert_run")]
     DreamingInsertRun,
     #[serde(rename = "dreaming_settle_memory")]
@@ -397,6 +399,7 @@ impl DatabaseWriteOperation {
             Self::WorkspacesConversationsUpdateChatThreads06 => "UPDATE chat_threads SET updated_at = $1 WHERE id = $2",
             Self::ContinuationInsertChatMessageProviderState01 => "INSERT INTO chat_message_provider_state (message_id, format, format_version, transport, replay_fingerprint_json, payload_json, payload_sha256, payload_size_bytes, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             Self::ContinuationDeleteChatMessageProviderState01 => "DELETE FROM chat_message_provider_state WHERE message_id IN (SELECT id FROM chat_messages WHERE thread_id = $1)",
+            Self::DreamingNotebookCapacity => "INSERT INTO dreaming_notebooks (viewer_id,profile_id,document) SELECT $1,$2,json_object('content','','capacity',$3,'revision',1) FROM ai_identities a JOIN profiles p ON p.id=a.profile_id WHERE a.id=$1 AND p.id=$2 AND a.role='viewer' AND p.archived_at IS NULL AND $3 IN (512,1024) AND COALESCE((SELECT json_extract(document,'$.revision') FROM dreaming_notebooks WHERE viewer_id=$1),0)=$4 ON CONFLICT(viewer_id) DO UPDATE SET document=json_set(dreaming_notebooks.document,'$.capacity',$3,'$.revision',CAST($4 AS INTEGER)+1) WHERE dreaming_notebooks.profile_id=$2",
             Self::DreamingInsertRun => "INSERT INTO dreaming_runs (id, profile_id, viewer_id, revision, snapshot_json, snapshot_sha256, created_at, progress_json) VALUES ($1,$2,$3,0,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING",
             Self::DreamingSettleMemory => r#"INSERT INTO dreaming_memory_settlements (run_id, stage, status, version_id, plan_json, created_at)
                 SELECT b.run_id, $1,
@@ -569,6 +572,7 @@ impl DatabaseWriteOperation {
             Self::WorkspacesConversationsUpdateChatThreads06 => 2,
             Self::ContinuationInsertChatMessageProviderState01 => 9,
             Self::ContinuationDeleteChatMessageProviderState01 => 1,
+            Self::DreamingNotebookCapacity => 4,
             Self::DreamingInsertRun => 7,
             Self::DreamingSettleMemory => 7,
             Self::DreamingUpdateRun => 5,
@@ -1632,12 +1636,13 @@ mod tests {
             DatabaseWriteOperation::TelepathicUpsertCall01,
             DatabaseWriteOperation::TelepathicAcquireSeriesLease01,
             DatabaseWriteOperation::TelepathicRenewSeriesLease01,
+            DatabaseWriteOperation::DreamingNotebookCapacity,
             DatabaseWriteOperation::DreamingInsertRun,
             DatabaseWriteOperation::DreamingSettleMemory,
             DatabaseWriteOperation::DreamingUpdateRun,
             DatabaseWriteOperation::TelepathicReleaseSeriesLease01,            DatabaseWriteOperation::WorkspacesConversationsInsertWorkspaces01,            DatabaseWriteOperation::WorkspacesConversationsUpdateWorkspaces01,            DatabaseWriteOperation::WorkspacesConversationsUpdateWorkspaces02,            DatabaseWriteOperation::WorkspacesConversationsUpdateWorkspaces03,            DatabaseWriteOperation::WorkspacesConversationsUpdateWorkspaces04,            DatabaseWriteOperation::WorkspacesConversationsInsertChatThreads01,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads01,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads02,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads03,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads04,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads05,            DatabaseWriteOperation::WorkspacesConversationsInsertChatMessages01,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatMessageMetadata01,            DatabaseWriteOperation::WorkspacesConversationsUpdateChatThreads06,            DatabaseWriteOperation::ContinuationInsertChatMessageProviderState01,            DatabaseWriteOperation::ContinuationDeleteChatMessageProviderState01,            DatabaseWriteOperation::ContinuationClearChatCaptureMarker01,            DatabaseWriteOperation::ContinuationInsertSessionEventProviderState01,            DatabaseWriteOperation::SqliteUpdateWorkspaces01,            DatabaseWriteOperation::SqliteUpdateProfiles01,            DatabaseWriteOperation::SqliteUpdateProfiles02,            DatabaseWriteOperation::SqliteUpdateWorkspaces02,            DatabaseWriteOperation::SqliteInsertWorkspaceSources01,            DatabaseWriteOperation::SqliteDeleteWorkspaceSources01,            DatabaseWriteOperation::SqliteInsertChatThreadSources01,            DatabaseWriteOperation::SqliteInsertProtocols01,            DatabaseWriteOperation::SqliteInsertProtocolVersions01
         ];
-        assert_eq!(operations.len(), 131);
+        assert_eq!(operations.len(), 132);
         for operation in operations {
             assert!(!operation.sql().trim().is_empty());
             assert!(!operation.sql().contains("{"));

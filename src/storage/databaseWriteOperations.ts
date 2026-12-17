@@ -120,6 +120,7 @@ export type DatabaseWriteOperation =
   | "workspaces_conversations_update_chat_threads_06"
   | "continuation_insert_chat_message_provider_state_01"
   | "continuation_delete_chat_message_provider_state_01"
+  | "dreaming_notebook_capacity"
   | "dreaming_insert_run"
   | "dreaming_settle_memory"
   | "dreaming_update_run"
@@ -292,6 +293,7 @@ const WRITE_OPERATIONS = new Map<string, DatabaseWriteOperation>([
   ["UPDATE chat_threads SET updated_at = $1 WHERE id = $2", "workspaces_conversations_update_chat_threads_06"],
   ["INSERT INTO chat_message_provider_state (message_id, format, format_version, transport, replay_fingerprint_json, payload_json, payload_sha256, payload_size_bytes, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)", "continuation_insert_chat_message_provider_state_01"],
   ["DELETE FROM chat_message_provider_state WHERE message_id IN (SELECT id FROM chat_messages WHERE thread_id = $1)", "continuation_delete_chat_message_provider_state_01"],
+  ["INSERT INTO dreaming_notebooks (viewer_id,profile_id,document) SELECT $1,$2,json_object('content','','capacity',$3,'revision',1) FROM ai_identities a JOIN profiles p ON p.id=a.profile_id WHERE a.id=$1 AND p.id=$2 AND a.role='viewer' AND p.archived_at IS NULL AND $3 IN (512,1024) AND COALESCE((SELECT json_extract(document,'$.revision') FROM dreaming_notebooks WHERE viewer_id=$1),0)=$4 ON CONFLICT(viewer_id) DO UPDATE SET document=json_set(dreaming_notebooks.document,'$.capacity',$3,'$.revision',CAST($4 AS INTEGER)+1) WHERE dreaming_notebooks.profile_id=$2", "dreaming_notebook_capacity"],
   ["INSERT INTO dreaming_runs (id, profile_id, viewer_id, revision, snapshot_json, snapshot_sha256, created_at, progress_json) VALUES ($1,$2,$3,0,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING", "dreaming_insert_run"],
   [normalizeWriteSql(DREAMING_SETTLEMENT_SQL), "dreaming_settle_memory"],
   ["UPDATE dreaming_runs SET revision = revision + 1, progress_json = $1 WHERE id = $2 AND profile_id = $3 AND viewer_id = $4 AND revision = $5 AND json_extract(snapshot_json, '$.version') = 1 AND EXISTS (SELECT 1 FROM profiles WHERE id = $3 AND archived_at IS NULL) AND (json_type(progress_json, '$.memoryConflict') IS NULL OR (json_extract(progress_json, '$.memoryConflict') IS json_extract($1, '$.memoryConflict') AND json_array_length(progress_json, '$.attempts') = json_array_length($1, '$.attempts')))", "dreaming_update_run"],
