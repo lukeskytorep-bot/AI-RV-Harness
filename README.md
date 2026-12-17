@@ -6,7 +6,7 @@ AI RV Harness is a local-first desktop application for AI conversations, blind R
 
 ## Development branch: ai-rv-2
 
-This is the working source branch, using application version **0.7.15** and SQLite schema **055**. It includes Target Code Mode for supported workflows and frozen Research conditions. Native CI, desktop acceptance and publication are separate checks; this README does not certify a release. The retained v0.7.13 internal data epoch is a compatibility identifier.
+This is the working source branch, using application version **0.7.15** and SQLite schema **056**. It includes Target Code Mode for supported workflows and frozen Research conditions. Native CI, desktop acceptance and publication are separate checks; this README does not certify a release. The retained v0.7.13 internal data epoch is a compatibility identifier.
 
 Dreaming uses the full Field Perception Lexicon for new reviews. Schema 055 retires experimental Dreaming V2 runs and their hypothesis catalogues. Standard Dreaming history, saved Field Guide and Viewer Notes versions, and Training are retained. Back up your database before upgrading.
 
@@ -18,7 +18,7 @@ Use the Wiki links for user guides. Wiki publication is independent of this bran
 - Keep ordinary Conversations separate from Manual and Automatic RV Sessions.
 - Use Profiles, typed Workspaces, bundled protocols and your own targets. For supported protocols, choose whether models receive the target code in [Sessions and Protocols](docs/wiki/Sessions-and-Protocols.md#target-code-mode).
 - Run classic Training with versioned Field Guides and Viewer Notes. If an optional learning update fails after its bounded attempts, previous learning is retained and Training continues; diagnostics remain available in the learning records.
-- Use Dreaming in AI Center to review up to 10, 20, or 30 eligible sessions for a Viewer in one language, using the full field lexicon or selected sections. V1 can update the Field Guide and Viewer Notes from saved post-Reveal Viewer reviews. V2 also keeps a scoped catalogue of hypotheses, revisits them against evidence and can consolidate supported findings into those documents. Both variants provide a Dry Run and allow saved runs to be reopened and exported as JSON. See the [acceptance and comparison procedure](docs/development/DREAMING_ACCEPTANCE.md).
+- Use Dreaming in AI Center to review up to 10, 20 or 30 eligible sessions in one language. The Viewer can update its Field Guide, Viewer Notes and a free-form hypothesis notebook. Start with Dry Run to see the selected sources and capacity estimates. [Dreaming guide](docs/DREAMING.md) · [Acceptance procedure](docs/development/DREAMING_ACCEPTANCE.md).
 - Use Telepathic exchange in Conversations for Human + AI or AI ↔ AI with a fixed lead, round progress and shared history layout.
 - Design frozen Research studies, including sampling comparisons, with blind session assignments and optional independent AI Judges.
 - Inspect and export partial Research judgments, complete missing judgments, or create a separate evaluation panel without rerunning the Viewer sessions or overwriting the original study results.

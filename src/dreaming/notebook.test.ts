@@ -36,6 +36,11 @@ describe("Dreaming notebook", () => {
   });
   it("counts summary separately and restricts the optional field to the final turn", () => {
     const context = { notebook: book, activeSourceIds: ["s"], allowedSourceIds: ["s"], synthesis: false, maxResultTokens: 2048, allowRead: false };
+    const minimal = { version: 1, action: "DONE", summary: "", sourceIds: ["s"] };
+    const length = Math.floor((2048 / 1.15 - 6) * 3.5) - JSON.stringify(minimal).length;
+    const edge = { ...minimal, summary: "s".repeat(length), hypotheses: text(512) };
+    expect(parseDreamingReviewReply(JSON.stringify(edge), context)).toEqual(edge);
+    expect(() => parseDreamingReviewReply(JSON.stringify({ ...edge, summary: edge.summary + "s" }), context)).toThrow();
     const reply = { version: 1, action: "DONE", summary: "ok", sourceIds: ["s"], hypotheses: "x".repeat(15000) };
     expect(parseDreamingReviewReply(JSON.stringify(reply), context)).toEqual(reply);
     expect(() => parseDreamingReviewReply(JSON.stringify(reply), { ...context, notebook: undefined })).toThrow();

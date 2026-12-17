@@ -33,8 +33,8 @@ vi.mock("../providers/native", async importOriginal => ({
   discoverOpenRouterModelEndpoints: vi.fn(),
 }));
 
-async function fixture({ mode = "concepts", batches = [["s1"]], provider = "openai" }: {
-  mode?: "full" | "concepts"; batches?: string[][]; provider?: "openai" | "openrouter";
+async function fixture({ notebook = false, mode = "concepts", batches = [["s1"]], provider = "openai" }: {
+  notebook?: boolean; mode?: "full" | "concepts"; batches?: string[][]; provider?: "openai" | "openrouter";
 } = {}) {
   const config = { ...defaultConfig, provider };
   const identity = { ...defaultIdentity, provider, modelRoute: `${provider}:model` };
@@ -70,6 +70,10 @@ async function fixture({ mode = "concepts", batches = [["s1"]], provider = "open
       },
     },
   };
+  if (notebook) {
+    snapshot.preparation!.notebook = { capacity: 512, content: "", revision: 0 };
+    Object.assign(snapshot.preparation!.resources, { maxDispatches: 13, promptVersion: 2 });
+  }
   let saved: DreamingRun;
   const store = new DreamingRuns({
     get: async () => structuredClone(saved), listIds: async () => [saved.id],
@@ -371,6 +375,38 @@ describe.each(["pl", "en"] as const)("standard Dreaming messages in %s", languag
     return run;
   }
 
+  it("isolates notebook data across both document attempts and repairs 514/512 and 521/512", async () => {
+    const run = await current();
+    const prep = run.snapshot.preparation!;
+    prep.resources.maxDispatches = 13;
+    prep.notebook = { content: "PRIVATE_SENTINEL", revision: 1, capacity: 512 };
+    const review = dreamingReviewProgress(run);
+    const messages = buildDreamingReviewMessages(run, review);
+    expect(messages[1].content).toContain("PRIVATE_SENTINEL");
+    expect(messages[1].content).toContain("350");
+    review.result = { summary: "shared", sourceIds: ["s1"] };
+    review.state = "done";
+    const guide = { status: "updated" as const, content: "Saved guide", versionId: "id", sha256: "a".repeat(64) };
+    for (const stage of ["field_guide", "viewer_notes"] as const) {
+      const fg = stage === "field_guide";
+      const field = fg ? "fieldGuide" : "notes";
+      const size = fg ? 514 : 521;
+      prep.memory[fg ? "fieldGuide" : "viewerNotes"].capacityTokens = 512;
+      const proposal = (content: string) => JSON.stringify({ decision: "UPDATE", [field]: content, changeSummary: "reason", sourceIds: ["s1"] });
+      const text = proposal("x".repeat(Math.floor(size * 3.5 / 1.15)));
+      const validation = validateDreamingMemoryReply(run, stage, text, ["s1"]);
+      expect(validation).toEqual({ kind: "rejected", reason: "capacity" });
+      const rejected = { kind: "response_received", receipt: { text, contractSha256: "a".repeat(64) }, validation } as const;
+      for (const previous of [undefined, rejected]) {
+        const payload = JSON.stringify(buildDreamingMemoryMessages(run, stage, review, fg ? undefined : guide, previous));
+        expect(payload).not.toContain("PRIVATE_SENTINEL");
+        expect(payload.includes("LEXICON_SENTINEL")).toBe(fg);
+        if (previous) expect(payload).toContain(String(size));
+      }
+      expect(validateDreamingMemoryReply(run, stage, proposal("Keep this observation."), ["s1"])).toEqual({ kind: "accepted" });
+    }
+  });
+
   it("uses the full Lexicon, personal reflection and the four-field DONE contract", async () => {
     const run = await current();
     const [system, user] = buildDreamingReviewMessages(run, dreamingReviewProgress(run));
@@ -420,5 +456,36 @@ describe.each(["pl", "en"] as const)("standard Dreaming messages in %s", languag
       expect(vn).toContain("1024");
       expect(vn).not.toMatch(/PRIVATE_SENTINEL|LEXICON_SENTINEL|Lexicon|słownik|Review budgets|\{limit\}|\{język\}/i);
     }
+  });
+});
+
+
+describe("Final notebook acceptance", () => {
+  const oversized = JSON.stringify({ ...JSON.parse(done("s1")), hypotheses: "x".repeat(1600) });
+  it("allows JSON recovery before the sole independent correction", async () => {
+    const h = await fixture({ notebook: true, mode: "full" });
+    const chat = vi.fn<ProviderChatAttempt>().mockResolvedValueOnce(response("{"))
+      .mockResolvedValueOnce(response(oversized)).mockResolvedValueOnce(response("{"));
+    expect((await h.review(chat)).state).toBe("done");
+    const run = await h.load();
+    expect(run.notebookResult?.status).toBe("repair_failed");
+    expect(run.attempts.map(a => [a.operation, a.slot])).toEqual([["review", 0], ["review", 1], ["hypotheses_repair", 0]]);
+  });
+
+  it("resolves uncertain correction without a second dispatch", async () => {
+    const h = await fixture({ notebook: true, mode: "full" });
+    const stop = new AbortController();
+    const chat = vi.fn<ProviderChatAttempt>().mockResolvedValueOnce(response(oversized)).mockImplementationOnce(async () => {
+      stop.abort();
+      throw stop.signal.reason;
+    });
+    await expect(h.review(chat, stop.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect((await h.review(chat)).state).toBe("uncertain");
+    const input = { repository: h.repository, scope, runId: "run" };
+    const info = await inspectDreamingRun(input, await h.load());
+    await approveDreamingRetry(input, info.retry!, "Continue without correction");
+    expect((await h.review(chat)).state).toBe("done");
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect((await h.load()).notebookResult?.status).toBe("repair_failed");
   });
 });

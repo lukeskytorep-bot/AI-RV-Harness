@@ -1,0 +1,25 @@
+# Dreaming in AI RV Harness
+
+Open **AI Center → Dreaming**, choose the Viewer, review language and session count, then run **Dry Run**. This previews eligible sources, input size and available capacity without generating a response. Start the run when the selection is correct. Provider calls can incur charges.
+
+Dreaming uses the Viewer’s saved post-Reveal reflections. The review compares the selected experiences with the full AI Field Perception Lexicon. Larger selections may be reviewed in batches and combined into one summary. The final review can also return personal hypotheses.
+
+| Document | What it holds | How Dreaming uses it |
+| --- | --- | --- |
+| Field Guide | Perceptual distinctions and cues | The Viewer revises its guide using the summary and the full lexicon. |
+| Viewer Notes | Practical reminders about conducting sessions | The Viewer sees the settled guide to avoid duplication. This step receives no lexicon. |
+| Hypotheses | Open questions and observations worth revisiting | The next review receives the notebook. The Viewer may include conclusions in the summary. The notebook itself stays out of both document requests. |
+
+## Managing hypotheses
+
+Open **AI Center → Viewer Learning → Hypotheses**. Each Viewer has one notebook across languages. You can read it and select 512 or 1024 estimated tokens. Changing capacity costs no model calls and preserves all text, even when the new capacity is smaller than the current document.
+
+The Viewer can rewrite the whole notebook or clear it. An omitted notebook preserves the existing text. When the proposal exceeds capacity, Dreaming requests one shorter version. If that fails, the previous text remains available and the other updates can proceed. Check the warning and saved text in the run history.
+
+## Interruptions and exports
+
+STOP prevents further dispatches. Reopen the run to see whether Resume is available. If delivery is uncertain, check the provider history before approving a further paid attempt. An uncertain notebook correction can only be skipped. Already committed changes survive later interruptions.
+
+An export includes the review, provider responses and private hypothesis text. Inspect it before sharing. After an upgrade, historical runs can differ in layout and available documents. New runs always use the full lexicon for review and Field Guide.
+
+Before upgrading, create a database backup using the application’s backup controls and keep it outside the application data directory. Schema 055 removes experimental Dreaming V2 history and catalogues. Schema 056 adds the notebook. To roll back, restore a matching pre-upgrade backup with the previous build. Keep the current database separately so later work is not lost.
