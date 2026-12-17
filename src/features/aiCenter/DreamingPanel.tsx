@@ -275,6 +275,7 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
   }
 
   const operationLabel = (operation: string) => ({
+    hypotheses_repair: pl ? "Skrócenie hipotez" : "Shorten hypotheses",
     review: (pl ? "Przegląd" : "Review"),
     field_guide: "Field Guide", viewer_notes: "Viewer Notes",
   })[operation] ?? operation;
@@ -415,9 +416,11 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
             {detail.canCancel && <button className="secondary-button" disabled={busy} onClick={() => void savedAction("cancel", reviewRun)}>{pl ? "Anuluj przebieg" : "Cancel run"}</button>}
           </div>}
           {detail?.retry && !running && <div className="dreaming-attention"><strong><AlertTriangle size={16} aria-hidden="true" />{pl ? "Niepewny wynik wywołania" : "Uncertain dispatch"}</strong>
-            <p>{pl ? "Provider mógł wykonać poprzednie żądanie. Po zatwierdzeniu Wznów może wysłać jedno dodatkowe płatne wywołanie." : "The provider may have processed the previous request. After approval, Resume may make one additional billable call."}</p>
+            <p>{detail.retry.operation === "hypotheses_repair"
+              ? (pl ? "Po zatwierdzeniu zachowamy wcześniejsze hipotezy i przejdziemy dalej bez ponawiania korekty." : "After approval, keep the previous notebook and continue without retrying the correction.")
+              : pl ? "Provider mógł wykonać poprzednie żądanie. Po zatwierdzeniu Wznów może wysłać jedno dodatkowe płatne wywołanie." : "The provider may have processed the previous request. After approval, Resume may make one additional billable call."}</p>
             <label>{pl ? "Powód zatwierdzenia" : "Reason for approval"}<input value={retryReason} maxLength={2048} onChange={event => setRetryReason(event.target.value)} /></label>
-            <button className="secondary-button" disabled={busy || !retryReason.trim()} onClick={() => void savedAction("approve", detail.run)}>{pl ? "Zatwierdź jedną dodatkową próbę" : "Approve one additional attempt"}</button>
+            <button className="secondary-button" disabled={busy || !retryReason.trim()} onClick={() => void savedAction("approve", detail.run)}>{detail.retry.operation === "hypotheses_repair" ? (pl ? "Kontynuuj bez korekty" : "Continue without correction") : pl ? "Zatwierdź jedną dodatkową próbę" : "Approve one additional attempt"}</button>
           </div>}
           {detail?.memory?.conflict && <div className="dreaming-attention"><strong>{pl ? "Pamięć zmieniła się od przygotowania. Ten przebieg nie może zostać wznowiony." : "Memory changed after preparation. This run cannot resume."}</strong>
             <details className="dreaming-disclosure"><summary>{pl ? "Zmiany od przygotowania" : "Changes since preparation"}</summary><ul className="dreaming-evidence-list">{detail.memory.conflict.changes.map(change => <li key={change.field}>{{ guideId: "Field Guide", notesId: "Viewer Notes", guideCapacity: pl ? "Pojemność Field Guide" : "Field Guide capacity", notesCapacity: pl ? "Pojemność Viewer Notes" : "Viewer Notes capacity" }[change.field]} · {change.expected ?? "—"} → {change.observed ?? "—"}</li>)}</ul></details>
@@ -441,6 +444,8 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
             })}</div>
           </section>}
           {detail && !running && <details className="dreaming-disclosure"><summary>{pl ? "Zapisane próby i zużycie" : "Recorded attempts and usage"} ({detail.run.attempts.length})</summary>
+            {detail.run.notebookResult && ["conflict", "invalid", "repair_failed"].includes(detail.run.notebookResult.status) &&
+              <p role="status">{pl ? "Zachowano dotychczasowe hipotezy." : "Previous hypotheses retained."} ({detail.run.notebookResult.status})</p>}
             <dl className="dreaming-technical"><div><dt>{pl ? "ID przebiegu" : "Run ID"}</dt><dd>{detail.run.id}</dd></div><div><dt>{pl ? "Rewizja" : "Revision"}</dt><dd>{detail.run.revision}</dd></div>{(["field_guide", "viewer_notes"] as const).map(stage => memory?.results[stage]?.versionId && <div key={stage}><dt>{operationLabel(stage)} ID</dt><dd>{memory?.results[stage]?.versionId}</dd></div>)}</dl>
             <ul className="dreaming-evidence-list">{detail.run.attempts.map(attempt => {
               const outcome = attempt.outcome;
@@ -448,8 +453,8 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
               const evidence = outcome?.kind === "failed" ? outcome.evidence : receipt?.evidence;
               const decision = outcome?.kind === "resolved_unknown" ? outcome.decision : undefined;
               const rejection = outcome?.kind === "response_received" && outcome.validation?.kind === "rejected" ? outcome.validation.reason : outcome?.kind === "failed" ? outcome.reason : undefined;
-              return <li key={`${attempt.operation}:${attempt.turn}:${attempt.slot}`}><strong>{operationLabel(attempt.operation)} · {attempt.turn + 1}/{attempt.slot + 1}</strong> · {rejection ? `${failureLabel(rejection)} (${rejection})` : outcome ? attemptLabels[outcome.kind] : (pl ? "Zarezerwowana" : "Reserved")}
-                {attempt.operation !== "review" && outcome?.kind === "response_received" && outcome.validation?.kind === "rejected" && review?.result && <p className="dreaming-diagnostic-text"><small>{pl ? "Weryfikacja obecnym walidatorem: " : "Current validator diagnostic: "}{dreamingMemoryRejectionDetail(detail.run, attempt.operation, outcome.receipt.text, review.result.sourceIds)}</small></p>}
+              return <li key={`${attempt.operation}:${attempt.turn}:${attempt.slot}`}><strong>{operationLabel(attempt.operation)} · {attempt.turn + 1}/{attempt.slot + 1}</strong> · {rejection ? `${failureLabel(rejection)} (${rejection})` : decision && attempt.operation === "hypotheses_repair" ? (pl ? "Pominięto korektę" : "Correction skipped") : outcome ? attemptLabels[outcome.kind] : (pl ? "Zarezerwowana" : "Reserved")}
+                {attempt.operation !== "review" && attempt.operation !== "hypotheses_repair" && outcome?.kind === "response_received" && outcome.validation?.kind === "rejected" && review?.result && <p className="dreaming-diagnostic-text"><small>{pl ? "Weryfikacja obecnym walidatorem: " : "Current validator diagnostic: "}{dreamingMemoryRejectionDetail(detail.run, attempt.operation, outcome.receipt.text, review.result.sourceIds)}</small></p>}
                 <br />{pl ? "Wejście / wyjście" : "Input / output"} {evidence?.usage?.inputTokens ?? receipt?.inputTokens ?? "—"} / {evidence?.usage?.outputTokens ?? receipt?.outputTokens ?? "—"}{decision && <small> · {decision.reason}</small>}</li>;
             })}</ul>
           </details>}
@@ -464,6 +469,7 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
         {visibleHistory.length > 0 && <ul className="dreaming-history-list">{visibleHistory.map(row => <li key={row.run.id} className={openedRunId === row.run.id ? "is-selected" : undefined}>
           <div className="dreaming-history-top"><strong>{new Date(row.run.createdAt).toLocaleString(interfaceLanguage)}</strong><span className={`dreaming-status is-${row.state === "complete" ? "success" : row.state === "failed" ? "error" : row.state === "running" ? "active" : row.state === "cancelled" || row.state === "legacy" ? "idle" : "warning"}`}>{statusLabels[row.state]}</span></div>
           <small>{row.run.snapshot.language.toUpperCase()} · {new Set(row.run.snapshot.sources.map(source => source.sessionId)).size} {pl ? "sesji" : "sessions"} · {row.run.snapshot.preparation?.lexicon.mode === "full" ? (pl ? "Pełny słownik" : "Full lexicon") : (pl ? "Starszy format" : "Legacy format")}</small>
+          {row.run.snapshot.preparation?.notebook && <small>{pl ? "Eksport zawiera też prywatny notes hipotez." : "Export includes the private hypothesis notebook."}</small>}
           <div className="dreaming-history-actions"><button className="secondary-button" disabled={busy || running} onClick={() => void runAction("open", row)}>{pl ? "Otwórz" : "Open"}</button><button className="secondary-button" disabled={busy || running} onClick={() => void runAction("export", row)}><Download size={15} aria-hidden="true" />{pl ? "Eksportuj" : "Export"}</button></div>
         </li>)}</ul>}
       </aside>

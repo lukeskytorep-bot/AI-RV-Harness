@@ -436,7 +436,7 @@ async function preparedSnapshot(): Promise<DreamingSnapshot> {
 }
 
 describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("%s Dreaming memory", (_name, setup) => {
-  it.each(["partial", "guide conflict", "notes conflict", "notes preflight conflict"] as const)("reopens execution with %s", async scenario => {
+  it.each(["repair", "keep", "partial", "guide conflict", "notes conflict", "notes preflight conflict"] as const)("reopens execution with %s", async scenario => {
     const fixture = setup();
     let changeDuringPreflight = false;
     const modelRoute = "provider:m";
@@ -491,6 +491,12 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
         sourceBatches: [["s"]], controllerInstruction: "Review → Field Guide → Viewer Notes", budgets },
     };
     const store = fixture.open();
+    const withBook = scenario === "repair" || scenario === "keep";
+    if (withBook) {
+      prepared.preparation.lexicon.mode = "full";
+      prepared.preparation.notebook = { revision: 0, content: "", capacity: 512 };
+      Object.assign(prepared.preparation.resources, { promptVersion: 2, maxDispatches: 13 });
+    }
     const runId = "execution";
     await store.create(scope, runId, prepared);
     const oversize = "High and low contours. ".repeat(310);
@@ -502,6 +508,53 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     const update = (fieldGuide: string) => response("```json\n" + JSON.stringify({
       decision: "UPDATE", fieldGuide, changeSummary: "Hypothesis grounded in the review.", sourceIds: ["s"],
     }) + "\n```");
+    if (withBook) {
+      if (scenario === "repair") await store.create(scope, "stale", prepared);
+      const proposed = "private-note ".repeat(800);
+      const corrected = " .  🪶\n ";
+      const attempt = vi.fn<ProviderChatAttempt>()
+        .mockResolvedValueOnce(response(JSON.stringify({ version: 1, action: "DONE", summary: "shared", sourceIds: ["s"], hypotheses: proposed })))
+        .mockResolvedValueOnce(response(JSON.stringify({ hypotheses: scenario === "repair" ? corrected : proposed })))
+        .mockResolvedValueOnce(update(guide))
+        .mockResolvedValueOnce(response(JSON.stringify({ decision: "UPDATE", notes: "Follow the contours of the target.", changeSummary: "Preserve contours", sourceIds: ["s"] })));
+      const input = { repository: repository(store), scope, runId, attempt };
+      const controller = new AbortController();
+      await expect(executeDreamingReview({ ...input, signal: controller.signal, onProgress: progress => {
+        if (progress.unvalidated?.operation === "hypotheses_repair") controller.abort();
+      } })).rejects.toThrow();
+      expect(attempt).toHaveBeenCalledTimes(2);
+      const resumed = { ...input, repository: repository(fixture.open()) };
+      expect((await executeDreamingReview(resumed)).state).toBe("done");
+      expect(attempt).toHaveBeenCalledTimes(2);
+      const request = JSON.stringify(attempt.mock.calls[1][0].messages);
+      expect(request).toContain("private-note");
+      expect(request).not.toContain("shared");
+      expect(request).not.toContain("512");
+      expect(request).toContain("350");
+      const content = scenario === "repair" ? corrected : "";
+      expect((await fixture.open().notebook(scope)).content).toBe(content);
+      if (scenario === "repair") {
+        const late = vi.fn<ProviderChatAttempt>().mockResolvedValueOnce(response(JSON.stringify({
+          version: 1, action: "DONE", summary: "late", sourceIds: ["s"], hypotheses: "overwrite",
+        })));
+        expect((await executeDreamingReview({ ...resumed, runId: "stale", attempt: late })).state).toBe("done");
+        expect((await fixture.open().get(scope, "stale"))?.notebookResult?.status).toBe("conflict");
+        expect((await fixture.open().notebook(scope)).content).toBe(corrected);
+      }
+      expect((await executeDreamingMemory(resumed)).state).toBe("complete");
+      expect(attempt).toHaveBeenCalledTimes(4);
+      for (const [call] of attempt.mock.calls.slice(2)) {
+        const payload = JSON.stringify(call.messages);
+        expect(payload).not.toContain("private-note");
+        expect(payload).not.toContain("🪶");
+        expect(payload).toContain("shared");
+      }
+      const exported = JSON.parse((await dreamingExport(resumed)).content);
+      expect(exported.notebook).toMatchObject({ correctionCalls: 1, result: {
+        status: scenario === "repair" ? "saved" : "repair_failed", document: { content },
+      } });
+      return;
+    }
     const attempt = vi.fn<ProviderChatAttempt>()
       .mockResolvedValueOnce(response(JSON.stringify({ version: 1, action: "DONE", summary: "Review hypothesis", sourceIds: ["s"] })))
       .mockResolvedValueOnce(update(oversize))

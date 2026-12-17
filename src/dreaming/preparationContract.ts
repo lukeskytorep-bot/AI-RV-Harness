@@ -29,6 +29,7 @@ export interface DreamingPathBudget {
 export type DreamingSourceHistory = "new" | "repeated" | "changed";
 
 export interface DreamingPreparation {
+  notebook?: import("./notebook").Notebook;
   version: 1;
   route: {
     provider: ProviderKind;

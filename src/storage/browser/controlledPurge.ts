@@ -1,5 +1,5 @@
 import { dreamingHypothesisKey } from "./dreamingHypothesisKeys";
-import { DREAMING_RUN_PREFIX } from "./dreamingRunStore";
+import { DREAMING_RUN_PREFIX, notebookKey } from "./dreamingRunStore";
 import type { DreamingRun } from "../../dreaming/run";
 import type { AiIdentity, ViewerNoteActivationEvent, ViewerNoteReflectionRun, ViewerNoteSettings, ViewerNoteVersion } from "../../aiCenter/types";
 import type { CreateJudgeRunInput, JudgeScoreRecord } from "../../judge/types";
@@ -411,7 +411,7 @@ export function purgeBrowserPermanentDelete(storage: DreamingPurgeStorage, kind:
     browserChatMessageProviderStateFreshKey(threadId),
   ]);
   const evaluationKeys=Object.keys(storage).filter(key=>[...scope.researchIds].some(id=>key.startsWith(`rvh.research.evaluation.v1:${id}:`)));
-  const dreamingKeys: string[] = [];
+  const dreamingKeys: string[] = [...scope.aiIdentityIds].map(notebookKey);
   const affectedV2 = new Set<string>();
   const v2Runs: Array<{ key: string; catalogKey: string }> = [];
   for (let index = 0; index < (storage.length ?? 0); index++) {

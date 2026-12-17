@@ -30,14 +30,14 @@ const migrationsDir = path.join(root, "src-tauri/migrations");
 const migrationNames = fs.readdirSync(migrationsDir)
   .filter((name) => /^\d{3}_.+\.sql$/.test(name))
   .sort();
-if (migrationNames.length !== 55) failures.push(`expected 55 migrations, found ${migrationNames.length}`);
+if (migrationNames.length !== 56) failures.push(`expected 56 migrations, found ${migrationNames.length}`);
 if (migrationNames[0] !== "001_initial.sql") failures.push(`unexpected first migration: ${migrationNames[0] ?? "<none>"}`);
-if (migrationNames.at(-1) !== "055_dreaming_standard.sql") failures.push(`unexpected last migration: ${migrationNames.at(-1) ?? "<none>"}`);
+if (migrationNames.at(-1) !== "056_dreaming_notebook.sql") failures.push(`unexpected last migration: ${migrationNames.at(-1) ?? "<none>"}`);
 for (let index = 0; index < migrationNames.length; index += 1) {
   const expected = String(index + 1).padStart(3, "0");
   if (!migrationNames[index].startsWith(`${expected}_`)) failures.push(`migration registry is not contiguous at ${expected}: ${migrationNames[index]}`);
 }
-requireContains("src-tauri/src/migrations.rs", "assert_eq!(CURRENT_MIGRATION_VERSION, 55);", "CURRENT_MIGRATION_VERSION = 55 test");
+requireContains("src-tauri/src/migrations.rs", "assert_eq!(CURRENT_MIGRATION_VERSION, 56);", "CURRENT_MIGRATION_VERSION = 56 test");
 
 // Step 3/4 telepathic exchange and training invariants.
 requireContains("src/telepathicExchange/packets.ts", "buildMissingResponseRevealPrompt", "NO_SUBMISSION Reveal prompt");
@@ -74,4 +74,4 @@ if (failures.length) {
   console.error(`v${appVersion} release gate failed:\n` + failures.map((item) => `- ${item}`).join("\n"));
   process.exit(1);
 }
-console.log(`v${appVersion} release-gate structure verification passed: aligned manifests, schema 55, Steps 1-5 safety markers and Step 6 runtime evidence are present.`);
+console.log(`v${appVersion} release-gate structure verification passed: aligned manifests, schema 56, Steps 1-5 safety markers and Step 6 runtime evidence are present.`);

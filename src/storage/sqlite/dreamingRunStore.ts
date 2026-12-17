@@ -17,12 +17,19 @@ interface Dependencies {
 
 function progressJson(run: DreamingRun): string {
   return JSON.stringify({ owner: run.owner, ownerEpoch: run.ownerEpoch, expiresAt: run.expiresAt, phase: run.phase,
-    attempts: run.attempts, memoryConflict: run.memoryConflict,
+    attempts: run.attempts, notebookResult: run.notebookResult, memoryConflict: run.memoryConflict,
     preflightRefusal: "preflightRefusal" in run ? run.preflightRefusal : undefined });
 }
 
 export class SqliteDreamingRunStore implements DreamingRunStore {
   constructor(private readonly io: Dependencies) {}
+
+  async notebook(scope: DreamingScope) {
+    const [row] = await this.io.select<{ document: string }[]>(
+      "SELECT document FROM dreaming_notebooks WHERE viewer_id = $1 AND profile_id = $2", [scope.viewerId, scope.profileId],
+    );
+    return row ? JSON.parse(row.document) as import("../../dreaming/notebook").Notebook : null;
+  }
 
   async listIds(scope: DreamingScope): Promise<string[]> {
     const rows = await this.io.select<{ id: string }[]>(

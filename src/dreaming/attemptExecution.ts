@@ -43,10 +43,10 @@ async function preflightAttempt(repository: AppRepository, run: DreamingRun, key
   const preparation = assertDreamingReviewPlan(run);
   const { config, model, viewer } = await currentReviewRoute(repository, run);
   const capacityTokens = key.operation === "field_guide" ? preparation.memory.fieldGuide.capacityTokens : preparation.memory.viewerNotes.capacityTokens;
-  const maximum = key.operation === "review"
+  const maximum = (key.operation === "review" || key.operation === "hypotheses_repair")
     ? key.slot === 0 ? ANALYTICAL_OUTPUT_INITIAL_TOKENS : ANALYTICAL_OUTPUT_RECOVERY_TOKENS
     : learningObjectOutputAllowance(capacityTokens, key.slot, "training_reveal");
-  const budget = preparation.resources.budgets.find(item => item.operation === key.operation && item.slot === key.slot);
+  const budget = preparation.resources.budgets.find(item => item.operation === (key.operation === "hypotheses_repair" ? "review" : key.operation) && item.slot === key.slot);
   if (!budget || (!budget.verified && !budget.unconfirmedOutput) || budget.requestedOutputTokens !== maximum || budget.settings.requested.maxOutputTokens !== maximum
     || (config.provider === "openrouter" && !budget.routing?.only?.length)) {
     throw new Error("Dreaming output budget was not verified at preparation.");
@@ -138,7 +138,16 @@ export async function dispatchDreamingAttempt(
   if (!input.attempt && !isTauriRuntime()) {
     throw new Error(run.snapshot.language === "pl" ? "Przegląd Dreaming wymaga aplikacji desktopowej." : "Dreaming review requires the desktop app.");
   }
-  const dispatch = await preflightAttempt(repository, run, key, messages);
+  let dispatch: Awaited<ReturnType<typeof preflightAttempt>>;
+  try {
+    dispatch = await preflightAttempt(repository, run, key, messages);
+  } catch (error) {
+    input.signal?.throwIfAborted();
+    if (key.operation !== "hypotheses_repair") throw error;
+    // No dispatch was made. Settle the optional correction without inventing a receipt.
+    await store.settleNotebook(scope, runId, lease, true);
+    return;
+  }
   const hash = await sha256Text(JSON.stringify({ run: run.snapshotSha256, key, messages, settings: dispatch.settings, routing: dispatch.routing }));
   let reserved = false;
   let blocked = false;
@@ -155,7 +164,7 @@ export async function dispatchDreamingAttempt(
         config: dispatch.config, modelId: dispatch.modelId,
         messages, settings: dispatch.settings, timeoutMs: dispatch.timeoutMs,
         operationId: `dreaming.${key.operation}`,
-        operationKind: key.operation === "review" ? "post_reveal_viewer"
+        operationKind: (key.operation === "review" || key.operation === "hypotheses_repair") ? "post_reveal_viewer"
           : key.operation === "field_guide" ? "field_guide_update" : "viewer_notes_reflection",
         configuredRetries: 0, capacityProtectedRouting: true, requireVerifiedRouting: true,
         providerRouting: dispatch.routing, signal: guardSignal, internalOnStreamEvent, attempt: input.attempt,

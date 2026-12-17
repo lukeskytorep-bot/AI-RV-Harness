@@ -78,7 +78,7 @@ function fixtures(provider: ProviderConfig["provider"] = "openai") {
     getExistingFieldGuideBundle: async () => guides.current ?? null,
     getExistingViewerNoteBundle: async (): Promise<ViewerNoteBundle | null> => null,
     listFieldGuideLegacyBaselines: async () => [],
-    dreaming: { list: async () => [], create },
+    dreaming: { notebook: async () => ({ content: "", capacity: 512, revision: 0 }), list: async () => [], create },
   };
   const input = {
     repository: store as unknown as AppRepository, profile, viewerId: identity.id,
@@ -117,7 +117,7 @@ describe("Dreaming preparation", () => {
     expect(JSON.stringify(preview.snapshot)).not.toMatch(/blind only|monitor only/);
     expect(preview.preparation.resources.budgets.map(budget => budget.requestedOutputTokens))
       .toEqual([32768, 49152, 34816, 51200, 33792, 50176]);
-    expect(preview.preparation.resources).toMatchObject({ maxReviewTurns: 4, maxDispatches: 12, fullSessionRead: false });
+    expect(preview.preparation.resources).toMatchObject({ maxReviewTurns: 4, maxDispatches: 13, fullSessionRead: false });
     expect(create).not.toHaveBeenCalled();
     await startPreparedDreaming(input, preview);
     expect(create).toHaveBeenCalledExactlyOnceWith(preview.scope, expect.any(String), preview.snapshot);
@@ -294,14 +294,18 @@ describe("DREAM-6 transport acceptance matrix", () => {
           responseEvidence: { version: 1 as const, transportOutcome: "response_finished" as const, boundary: "body_read" as const } };
       };
       if (data.requiredSourceIds) {
+        expect(data.hypotheses).toBe("");
         expect(data.lexicon).toBe(preview.preparation.lexicon.content);
         expect(data).not.toHaveProperty("lexiconCatalog");
         expect(payload).not.toContain("You can return READ");
         if (!data.synthesis) delivered.push(...data.postReveal.map((source: { sessionId: string }) => source.sessionId));
         else expect(data.postReveal).toEqual([]);
         return response(data.synthesis ? "synthesis" : "review", { version: 1, action: "DONE",
+          ...(data.synthesis || preview.preparation.resources.sourceBatches.length === 1 ? { hypotheses: "PRIVATE-NOTE" } : {}),
           sourceIds: data.requiredSourceIds, summary: "Hypothesis: preserve exceptions when the cues disagree." });
       }
+      expect(payload).not.toContain("PRIVATE-NOTE");
+      expect(data.acceptedReview).not.toHaveProperty("hypotheses");
       const sourceIds = [data.acceptedReview.sourceIds[0]];
       const common = { decision: "UPDATE", changeSummary: "Retain the exception", sourceIds };
       if (data.settledFieldGuide) {
@@ -319,6 +323,7 @@ describe("DREAM-6 transport acceptance matrix", () => {
     const execution = { repository, scope: run.scope, runId: run.id, attempt };
     const review = await executeDreamingReview(execution);
     expect(review.result?.sourceIds).toEqual(preview.selection.selected);
+    expect((await prepareDreaming(input)).preparation.notebook?.content).toBe("PRIVATE-NOTE");
     expect(delivered).toEqual(preview.selection.selected);
     const batches = preview.preparation.resources.sourceBatches;
     if (requestedSessions === 30) expect(batches.map(batch => batch.length)).toEqual([10, 10, 10]);

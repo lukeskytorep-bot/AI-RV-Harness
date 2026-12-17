@@ -1,3 +1,5 @@
+import { notebookPrompt, type Notebook } from "./notebook";
+
 // Only new runs opt in. A frozen run without promptVersion keeps its prior instructions.
 type Language = "pl" | "en";
 
@@ -223,7 +225,7 @@ const format = {
   en: `Write the document in {język}. The entire document has a capacity of {limit} estimated tokens. Choose NO_CHANGE or return the complete document. For UPDATE provide source IDs from the accepted review and briefly explain the change in changeSummary. Retain useful guidance. The document should be ready for use in the next session.`,
 };
 
-export function reviewPrompt(language: Language, phase: "single" | "batch" | "synthesis", limit: number) {
+export function reviewPrompt(language: Language, phase: "single" | "batch" | "synthesis", limit: number, book?: Notebook) {
   const pl = language === "pl";
   const evidence = phase === "synthesis"
     ? (pl ? "Otrzymujesz podsumowania wszystkich partii. Porównaj je i przygotuj jeden wspólny przegląd."
@@ -234,14 +236,18 @@ export function reviewPrompt(language: Language, phase: "single" | "batch" | "sy
     ? (pl ? "Podsumuj tylko tę partię. Zachowaj najważniejsze obserwacje i wyjątki do wspólnego przeglądu."
       : "Summarize only this batch. Preserve key observations and exceptions for the combined review.")
     : summary[language];
+  const finalBook = phase !== "batch" && book;
   const task = [
     intro[language], evidence,
     pl ? "Masz również dostęp do swojego aktualnego Field Guide i Viewer Notes."
       : "You also have your current Field Guide and Viewer Notes.",
-    reflection[language], lexicon(phase === "synthesis")[language], closing,
+    reflection[language], lexicon(phase === "synthesis")[language], finalBook ? notebookPrompt(finalBook, pl) : closing,
+    ...(finalBook ? [pl ? `Limit ${limit} szacowanych tokenów obejmuje DONE bez hypotheses. W summary pisz po polsku. W sourceIds podaj dokładnie wszystkie requiredSourceIds.`
+      : `The ${limit} estimated token limit applies to DONE excluding hypotheses. Write summary in English. Include exactly all requiredSourceIds in sourceIds.`,
+    '{"version":1,"action":"DONE","summary":"...","sourceIds":["session-id"],"hypotheses":"..."}'] : [
     pl ? `Zwróć DONE. W summary zapisz podsumowanie po polsku. W sourceIds uwzględnij dokładnie wszystkie identyfikatory z requiredSourceIds. Limit całej odpowiedzi wynosi ${limit} szacowanych tokenów.`
       : `Return DONE. Write your conclusions in English in the summary field. Include exactly all IDs from requiredSourceIds in sourceIds. The entire response is limited to ${limit} estimated tokens.`,
-    '{"version":1,"action":"DONE","summary":"...","sourceIds":["session-id"]}',
+    '{"version":1,"action":"DONE","summary":"...","sourceIds":["session-id"]}']),
   ].join("\n\n");
   return { system: system(phase === "synthesis")[language], task };
 }

@@ -1,4 +1,5 @@
 import { parseProviderResponseEvidence } from "../providers/responseEvidence";
+import { decideNotebook, emptyNotebook } from "../dreaming/notebook";
 import { dreamingReviewProgress } from "../dreaming/review";
 import { planDreamingSettlement, type DreamingMemoryStage, type DreamingMemoryStore, type DreamingSettlementMode } from "./dreamingSettlement";
 import { sha256Text } from "../application/sha256";
@@ -14,6 +15,35 @@ const LEASE_MS = 30_000;
 
 export class DreamingRuns {
   constructor(private readonly store: DreamingRunStore, private readonly clock = Date.now, private readonly memory?: DreamingMemoryStore) {}
+
+  async notebook(scope: DreamingScope) {
+    return await this.store.notebook?.(scope) ?? emptyNotebook();
+  }
+
+  async settleNotebook(scope: DreamingScope, id: string, lease: DreamingLease, preflightFailed = false) {
+    const current = await this.notebook(scope);
+    const settle = (observed: typeof current) => this.owned(scope, id, lease, (run, now) => {
+      const progress = dreamingReviewProgress(run);
+      const base = run.snapshot.preparation?.notebook;
+      const decision = preflightFailed && base && progress.correction && !progress.unvalidated
+        ? decideNotebook(base, progress.correction) : progress.decision;
+      if (!base || !decision || run.notebookResult) throw new Error("Missing pending notebook decision.");
+      if (base.revision !== observed.revision || base.capacity !== observed.capacity) {
+        run.notebookResult = { ...decision, status: "conflict", document: observed };
+      } else {
+        if (decision.status === "saved") decision.document.updatedAt = new Date(now).toISOString();
+        run.notebookResult = decision;
+      }
+    });
+    try {
+      await settle(current);
+    } catch (error) {
+      // A concurrent publication between read and commit failed the atomic revision check.
+      const latest = await this.notebook(scope);
+      if (latest.revision === current.revision) throw error;
+      await settle(latest);
+    }
+  }
 
   async list(scope: DreamingScope): Promise<DreamingRun[]> {
     const runs: DreamingRun[] = [];
@@ -33,12 +63,13 @@ export class DreamingRuns {
       || !Number.isSafeInteger(run.expiresAt) || run.expiresAt < 0
       || !["paused", "running", "cancelled"].includes(run.phase)
       || (run.phase === "running" ? !run.owner || run.expiresAt === 0 : run.owner !== null || run.expiresAt !== 0)
-      || !Array.isArray(run.attempts) || run.attempts.length > 12) {
+      || !Array.isArray(run.attempts) || run.attempts.length > (run.snapshot.preparation?.notebook ? 13 : 12)) {
       throw new Error("Invalid Dreaming progress.");
     }
     const preceding = new Map<string, DreamingAttemptOutcome | null>();
     for (const attempt of run.attempts) {
       assertDreamingAttemptKey(attempt);
+      if (attempt.operation === "hypotheses_repair" && !run.snapshot.preparation?.notebook) throw new Error("Unexpected notebook correction.");
       assertDreamingOutcome(attempt.outcome);
       const key = `${attempt.operation}:${attempt.turn}:${attempt.slot}`;
       const previous = preceding.get(`${attempt.operation}:${attempt.turn}:0`);
@@ -211,7 +242,7 @@ export class DreamingRuns {
   async reserve(scope: DreamingScope, id: string, lease: DreamingLease, key: DreamingAttemptKey, contractSha256: string): Promise<void> {
     assertDreamingAttemptKey(key);
     if (typeof contractSha256 !== "string" || !/^[a-f0-9]{64}$/.test(contractSha256)) throw new Error("Invalid Dreaming request contract hash.");
-    if (key.operation !== "review" && this.memory && await this.memory.result(scope, id, key.operation)) {
+    if (key.operation !== "review" && key.operation !== "hypotheses_repair" && this.memory && await this.memory.result(scope, id, key.operation)) {
       throw new Error("Dreaming memory stage is already settled.");
     }
     const guide = key.operation === "viewer_notes" && this.memory ? await this.memory.result(scope, id, "field_guide") : null;
@@ -224,12 +255,13 @@ export class DreamingRuns {
         || (attempt.outcome.kind === "response_received" && !attempt.outcome.validation))) {
         throw new Error("Resolve the uncertain Dreaming attempt before dispatch.");
       }
-      if (key.operation !== "review" && run.memorySettlements?.[key.operation]) {
+      if (key.operation !== "review" && key.operation !== "hypotheses_repair" && run.memorySettlements?.[key.operation]) {
         throw new Error("Dreaming memory stage is already settled.");
       }
       if (run.snapshot.preparation?.resources?.reviewProtocol === 1) {
         const review = dreamingReviewProgress(run);
-        if (key.operation === "review" ? review.state !== "ready" || review.unvalidated
+        if (key.operation === "hypotheses_repair" ? review.state !== "ready" || review.correction === undefined || review.unvalidated
+          : key.operation === "review" ? review.result || review.state !== "ready" || review.unvalidated
           || key.turn !== review.turn || key.slot !== review.slot : review.state !== "done") {
           throw new Error("Dreaming reservation is outside the frozen review sequence.");
         }

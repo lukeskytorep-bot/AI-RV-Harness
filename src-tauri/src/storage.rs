@@ -1479,6 +1479,12 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
             return Err("backup database is missing Dreaming V2 document checkpoint protection".to_string());
         }
     }
+    if migration_version >= 56 {
+        sqlx::query("SELECT viewer_id, profile_id, document FROM dreaming_notebooks LIMIT 0")
+            .execute(&mut connection)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
     if migration_version >= 55 {
         let valid = sqlx::query_scalar::<_, bool>(
             "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN ('dreaming_standard_insert','dreaming_standard_progress')) = 2 AND NOT EXISTS (SELECT 1 FROM dreaming_runs WHERE json_extract(snapshot_json, '$.version') IS NOT 1)",
@@ -1718,7 +1724,7 @@ mod tests {
         let database = directory.join(DATABASE_FILE_NAME);
         create_database_through(&database, MIGRATION_SPECS.len()).await;
 
-        assert_eq!(CURRENT_MIGRATION_VERSION, 55);
+        assert_eq!(CURRENT_MIGRATION_VERSION, 56);
         validate_current_database(&database)
             .await
             .expect("migration-028 database should pass live validation");

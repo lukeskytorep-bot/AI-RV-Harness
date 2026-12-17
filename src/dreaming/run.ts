@@ -26,7 +26,7 @@ export interface DreamingScope {
 export type DreamingOperation = "review" | "field_guide" | "viewer_notes";
 
 export interface DreamingAttemptKey {
-  operation: DreamingOperation;
+  operation: DreamingOperation | "hypotheses_repair";
   turn: number;
   slot: 0 | 1;
 }
@@ -74,6 +74,7 @@ export interface DreamingMemoryConflict {
 }
 
 export interface DreamingRun {
+  notebookResult?: import("./notebook").NotebookDecision;
   id: string;
   scope: DreamingScope;
   snapshot: DreamingSnapshot;
@@ -129,7 +130,7 @@ export function assertDreamingSnapshot(snapshot: DreamingSnapshot) {
 }
 
 export function assertDreamingAttemptKey(key: DreamingAttemptKey) {
-  if (!["review", "field_guide", "viewer_notes"].includes(key.operation) || ![0, 1].includes(key.slot)
+  if ((key.operation === "hypotheses_repair" && key.slot !== 0) || !["hypotheses_repair", "review", "field_guide", "viewer_notes"].includes(key.operation) || ![0, 1].includes(key.slot)
     || !Number.isInteger(key.turn) || key.turn < 0
     || key.turn >= (key.operation === "review" ? DREAMING_MAX_REVIEW_TURNS : 1)) {
     throw new Error("Dreaming generation allowance exceeded.");

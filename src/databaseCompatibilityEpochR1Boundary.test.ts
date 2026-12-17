@@ -99,7 +99,7 @@ describe("DATABASE-COMPATIBILITY-EPOCH-1-R1 boundaries", () => {
     expect(sha256(migration022)).toBe("7fcec7326bbd8083efa830155ada3552fabeabf99ac92dab1b972260854aa4d4");
     expect(sha256(migration023)).toBe("1a9d300daa180a4507c01497b52deaf84722bd710ed4617f84058932dc7838a4");
     expect(sha256(migration024)).toBe("52884ae34313a6e675ec418f32c283c00cba209ab2a88558dd82284289f06a59");
-    expect(migrationRegistry).toContain("(1_i64..=55)");
+    expect(migrationRegistry).toContain("(1_i64..=56)");
     expect(migrationRegistry).toContain('include_str!("../migrations/055_dreaming_standard.sql")');
     expect(migrationRegistry).toContain('include_str!("../migrations/024_viewer_learning_field_guide.sql")');
     expect(migrationRegistry).toContain('include_str!("../migrations/025_provider_continuation_state.sql")');

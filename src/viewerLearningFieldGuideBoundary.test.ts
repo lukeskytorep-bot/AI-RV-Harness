@@ -73,9 +73,11 @@ describe("VIEWER-LEARNING-1 Field Guide boundaries", () => {
     // Normalize only those declared additions: all accepted learning/continuation
     // deletion bytes remain protected by the original hashes.
     expect(browserControlledPurge).toContain("removeDreamingKeys(dreamingKeys)");
+    expect(browserControlledPurge).toContain("[...scope.aiIdentityIds].map(notebookKey)");
     const legacyBrowserPurge = browserControlledPurge
+      .replace("[...scope.aiIdentityIds].map(notebookKey)", "[]")
       .replace('import { dreamingHypothesisKey } from "./dreamingHypothesisKeys";\n', "")
-      .replace('import { DREAMING_RUN_PREFIX } from "./dreamingRunStore";\nimport type { DreamingRun } from "../../dreaming/run";\n', "")
+      .replace('import { DREAMING_RUN_PREFIX, notebookKey } from "./dreamingRunStore";\nimport type { DreamingRun } from "../../dreaming/run";\n', "")
       .replace(' & Partial<Pick<Storage, "length" | "key">>', "")
       .replace("  if(project.executionTermination)return true;\n", "")
       .replace('type DreamingPurgeStorage = StorageLike & { removeDreamingKeys?: (keys: readonly string[]) => void };\n', "")

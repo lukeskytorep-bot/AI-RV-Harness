@@ -1,3 +1,4 @@
+import { decideNotebook, repairedContent, type NotebookDecision } from "./notebook";
 import { reviewPrompt } from "./standardPrompts";
 import { estimateProviderInputTokens } from "../providers/inputTokenEstimate";
 import type { ProviderMessage } from "../providers/types";
@@ -14,7 +15,7 @@ export interface DreamingReviewResult {
 }
 
 type ReviewReply = { version: 1; action: "READ"; ids: string[] }
-  | ({ version: 1; action: "DONE" } & DreamingReviewResult);
+  | ({ version: 1; action: "DONE" } & DreamingReviewResult & { hypotheses?: unknown });
 
 export type ReviewState = "ready" | "done" | "failed" | "uncertain";
 export interface DreamingReviewProgress {
@@ -24,6 +25,8 @@ export interface DreamingReviewProgress {
   batch: number;
   summaries: DreamingReviewResult[];
   result?: DreamingReviewResult;
+  correction?: string;
+  decision?: NotebookDecision;
   reads: Array<{ turn: number; results: LexiconRead[]; noProgress: boolean }>;
   suppliedSessions: Set<string>;
   unvalidated?: DreamingAttempt;
@@ -40,7 +43,8 @@ export function assertDreamingReviewPlan(run: Pick<DreamingReviewRun, "snapshot"
   if (!preparation || resources?.reviewProtocol !== 1 || resources.lexiconIndexVersion !== DREAMING_LEXICON_INDEX_VERSION
     || (resources.promptVersion !== undefined && (resources.promptVersion !== 2 || preparation.lexicon.mode !== "full"))
     || resources.fullSessionRead !== false || resources.maxReviewTurns !== DREAMING_MAX_REVIEW_TURNS
-    || resources.maxDispatches !== (DREAMING_MAX_REVIEW_TURNS + 2) * 2 || resources.slotsPerOperation !== 2
+    || resources.maxDispatches !== (DREAMING_MAX_REVIEW_TURNS + 2) * 2 + (preparation.notebook ? 1 : 0)
+    || (preparation.notebook && (resources.promptVersion !== 2 || ![512, 1024].includes(preparation.notebook.capacity) || typeof preparation.notebook.content !== "string" || !Number.isSafeInteger(preparation.notebook.revision))) || resources.slotsPerOperation !== 2
     || !validReviewLimit || !Number.isFinite(resources.timeoutMs)
     || !batches?.length || batches.length >= DREAMING_MAX_REVIEW_TURNS || batches.some(batch => !batch.length)
     || assigned.length !== selectedIds.size || new Set(assigned).size !== selectedIds.size
@@ -59,19 +63,22 @@ function readIds(value: unknown, limit: number): value is string[] {
 export function parseDreamingReviewReply(
   text: string, context: ReturnType<typeof nextDreamingReviewTurn>,
 ): ReviewReply {
-  const tokens = estimateProviderInputTokens([{ role: "assistant", content: text }]).estimatedInputTokens;
-  if (tokens > context.maxResultTokens) throw new Error("Dreaming review result exceeds the agreed size.");
+  if (context.notebook && text.length > 1_000_000) throw new Error("Oversized review response.");
   const reply = decodeDreamingJson(text).value;
+  const separate = context.notebook && reply.action === "DONE";
+  const content = separate ? JSON.stringify({ version: reply.version, action: reply.action, summary: reply.summary, sourceIds: reply.sourceIds }) : text;
+  const tokens = estimateProviderInputTokens([{ role: "assistant", content }]).estimatedInputTokens;
+  if (tokens > context.maxResultTokens) throw new Error("Dreaming review result exceeds the agreed size.");
   let parsed: ReviewReply | undefined;
   if (reply.version === 1 && reply.action === "READ" && Object.keys(reply).length === 3
     && context.allowRead && readIds(reply.ids, MAX_READ_IDS)) {
     parsed = { version: 1, action: "READ", ids: reply.ids };
   }
-  if (reply.version === 1 && reply.action === "DONE" && Object.keys(reply).length === 4
+  if (reply.version === 1 && reply.action === "DONE" && Object.keys(reply).length === (separate && Object.hasOwn(reply, "hypotheses") ? 5 : 4)
     && typeof reply.summary === "string" && reply.summary.trim()
     && readIds(reply.sourceIds, 30) && reply.sourceIds.length === context.allowedSourceIds.length
     && reply.sourceIds.every(id => context.allowedSourceIds.includes(id))) {
-    parsed = { version: 1, action: "DONE", summary: reply.summary, sourceIds: reply.sourceIds };
+    parsed = { version: 1, action: "DONE", summary: reply.summary, sourceIds: reply.sourceIds, ...(separate ? { hypotheses: reply.hypotheses } : {}) };
   }
   const invalid = "Dreaming review reply violates its action or source contract.";
   if (!parsed) throw new Error(invalid);
@@ -86,6 +93,7 @@ export function nextDreamingReviewTurn(run: Pick<DreamingReviewRun, "snapshot" |
   const allowedSourceIds = synthesis ? sourceBatches.flat() : sources;
   const requiredTurns = sourceBatches.length === 1 ? 1 : sourceBatches.length - progress.batch + 1;
   return {
+    notebook: synthesis || sourceBatches.length === 1 ? preparation.notebook : undefined,
     activeSourceIds: sources, allowedSourceIds, synthesis, maxResultTokens: maxReviewResultTokens,
     allowRead: preparation.lexicon.mode === "concepts" && maxReviewTurns - progress.turn > requiredTurns && !synthesis,
   };
@@ -97,6 +105,7 @@ export function dreamingReviewProgress(run: DreamingReviewRun): DreamingReviewPr
   const index = preparation.lexicon.mode === "concepts" ? indexDreamingLexicon(preparation.lexicon, run.snapshot.language) : [];
   const known = new Set<string>();
   const progress: DreamingReviewProgress = { state: "ready", turn: 0, slot: 0, batch: 0, summaries: [], reads: [], suppliedSessions: new Set() };
+  let proposal: unknown;
   for (const attempt of run.attempts) {
     if (attempt.operation !== "review") continue;
     if (progress.state !== "ready" || progress.unvalidated || attempt.turn !== progress.turn || attempt.slot !== progress.slot) {
@@ -120,6 +129,7 @@ export function dreamingReviewProgress(run: DreamingReviewRun): DreamingReviewPr
         } else {
           const result = { summary: reply.summary, sourceIds: reply.sourceIds };
           if (preparation.resources.sourceBatches.length === 1 || turn.synthesis) {
+            proposal = reply.hypotheses;
             progress.result = result;
             progress.state = "done";
           } else {
@@ -146,6 +156,26 @@ export function dreamingReviewProgress(run: DreamingReviewRun): DreamingReviewPr
     progress.state = "failed";
     progress.failureReason = "turn_limit";
   }
+  const book = preparation.notebook;
+  if (book && progress.state === "done" && !run.notebookResult) {
+    progress.state = "ready";
+    const decision = decideNotebook(book, proposal);
+    if (decision.status !== "repair_failed") progress.decision = decision;
+    else {
+      const repair = run.attempts.find(a => a.operation === "hypotheses_repair");
+      const outcome = repair?.outcome;
+      if (!repair) progress.correction = proposal as string;
+      else if (!outcome || outcome.kind === "dispatch_unknown") progress.state = "uncertain";
+      else if (outcome.kind === "response_received" && !outcome.validation) {
+        progress.correction = proposal as string;
+        progress.unvalidated = repair;
+      } else {
+        const corrected = outcome.kind === "response_received" && outcome.validation?.kind === "accepted"
+          ? repairedContent(outcome.receipt.text, book) : undefined;
+        progress.decision = decideNotebook(book, proposal, corrected);
+      }
+    }
+  }
   return progress;
 }
 
@@ -163,7 +193,7 @@ export function buildDreamingReviewMessages(run: Pick<DreamingReviewRun, "snapsh
       : `You can return READ {"version":1,"action":"READ","ids":["lex-1"]}, up to ${MAX_READ_IDS} distinct IDs and ${MAX_READ_TOKENS} estimated tokens in the read result, or DONE.`)
     : (pl ? "W tej turze wymagane jest DONE. Kolejny odczyt jest niedostępny w planie pozostałych tur." : "DONE is required this turn. No read is available within the remaining turn plan.");
   const current = preparation.resources.promptVersion === 2
-    ? reviewPrompt(run.snapshot.language, turn.synthesis ? "synthesis" : preparation.resources.sourceBatches.length > 1 ? "batch" : "single", turn.maxResultTokens)
+    ? reviewPrompt(run.snapshot.language, turn.synthesis ? "synthesis" : preparation.resources.sourceBatches.length > 1 ? "batch" : "single", turn.maxResultTokens, preparation.notebook)
     : undefined;
   const task = current?.task ?? [
     preparation.resources.controllerInstruction,
@@ -184,6 +214,7 @@ export function buildDreamingReviewMessages(run: Pick<DreamingReviewRun, "snapsh
       ...source,
       previousUse: history[source.eventId] ?? "new",
     })),
+    ...(preparation.notebook ? { hypotheses: preparation.notebook.content } : {}),
     batchResults: progress.summaries,
     fieldGuide: preparation.memory.fieldGuide.content, viewerNotes: preparation.memory.viewerNotes.content,
     ...(preparation.lexicon.mode === "full" ? { lexicon: preparation.lexicon.content } : {

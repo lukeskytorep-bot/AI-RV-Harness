@@ -5,6 +5,7 @@ import { sha256Text } from "../../application/sha256";
 import { assertDreamingAttemptTransition, type DreamingRun, type DreamingScope } from "../../dreaming/run";
 import type { DreamingRunStore } from "../contracts/dreamingRepository";
 
+export const notebookKey = (viewerId: string) => "rvh.dev.dreaming_notebook:" + viewerId;
 export const DREAMING_RUN_PREFIX = "rvh.dev.dreaming_run:";
 const DREAMING_WRITE_LOCK = "rvh.dev.dreaming_runs:write";
 
@@ -29,6 +30,11 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
     private readonly canExecute: (run: DreamingRun) => boolean,
     private readonly atomic?: AtomicDreamingMemoryStorage,
   ) {}
+
+  async notebook(scope: DreamingScope) {
+    const entry = JSON.parse(this.storage.getItem(notebookKey(scope.viewerId)) ?? "null");
+    return entry?.profileId === scope.profileId ? entry.document as import("../../dreaming/notebook").Notebook : null;
+  }
 
   async listIds(scope: DreamingScope): Promise<string[]> {
     // Older development profiles share one atomic record with Viewer memory.
@@ -132,6 +138,18 @@ export class BrowserDreamingRunStore implements DreamingRunStore {
           || current.attempts.length !== run.attempts.length))
         || JSON.stringify(current.memorySettlements) !== JSON.stringify(run.memorySettlements)) return false;
       assertDreamingAttemptTransition(current.attempts, run.attempts);
+      if (current.notebookResult && JSON.stringify(current.notebookResult) !== JSON.stringify(run.notebookResult)) return false;
+      const decision = run.notebookResult;
+      if (!current.notebookResult && decision?.status === "saved") {
+        if (!this.atomic || !current.snapshot.preparation?.notebook) return false;
+        const previous = await this.notebook(run.scope);
+        if ((previous?.revision ?? 0) !== current.snapshot.preparation.notebook.revision) return false;
+        return this.atomic.transaction(async storage => {
+          if (!await this.save({ ...run, snapshot: current.snapshot, createdAt: current.createdAt }, storage)) return false;
+          storage.setItem(notebookKey(run.scope.viewerId), JSON.stringify({ profileId: run.scope.profileId, document: decision.document }));
+          return true;
+        });
+      }
       return this.save({ ...run, snapshot: current.snapshot, createdAt: current.createdAt });
     });
   }

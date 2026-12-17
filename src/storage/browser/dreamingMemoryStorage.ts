@@ -4,7 +4,7 @@ import { DREAMING_RUN_PREFIX } from "./dreamingRunStore";
 const KEY = "rvh.dev.atomic_memory.v1";
 
 function managed(key: string) {
-  return key.startsWith(DREAMING_RUN_PREFIX) || key.startsWith(DREAMING_HYPOTHESES_PREFIX) || /^rvh\.dev\.(?:ai_note_|field_guide_)/.test(key);
+  return key.startsWith("rvh.dev.dreaming_notebook:") || key.startsWith(DREAMING_RUN_PREFIX) || key.startsWith(DREAMING_HYPOTHESES_PREFIX) || /^rvh\.dev\.(?:ai_note_|field_guide_)/.test(key);
 }
 
 type Records = Record<string, string | null>;

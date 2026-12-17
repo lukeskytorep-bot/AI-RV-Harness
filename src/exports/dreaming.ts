@@ -1,3 +1,4 @@
+import { estimateViewerNoteTokens } from "../aiCenter/memoryValidation";
 import { inspectDreamingRun } from "../dreaming/history";
 import type { DreamingExecutionInput } from "../dreaming/attemptExecution";
 import { isTauriRuntime } from "../storage";
@@ -19,9 +20,15 @@ export async function dreamingExport(input: DreamingExecutionInput) {
     format: "ai-rv-harness-dreaming", version: 1, id: run.id, scope: run.scope, createdAt: run.createdAt,
     revision: run.revision, phase: run.phase, state, originalSnapshotSha256: run.snapshotSha256,
     snapshot: { ...snapshot, ...(preparation && {
-      preparation: { version: preparation.version, memory: preparation.memory, lexicon: preparation.lexicon,
+      preparation: { version: preparation.version, notebook: preparation.notebook, memory: preparation.memory, lexicon: preparation.lexicon,
         resources: preparation.resources, route: { provider, modelId, capabilities, streamingMode, customOutputTokenField } },
     }) },
+    ...(preparation?.notebook && { notebook: {
+      before: preparation.notebook, result: run.notebookResult,
+      beforeTokens: estimateViewerNoteTokens(preparation.notebook.content),
+      afterTokens: run.notebookResult && estimateViewerNoteTokens(run.notebookResult.document.content),
+      correctionCalls: run.attempts.filter(a => a.operation === "hypotheses_repair").length,
+    } }),
     attempts: run.attempts,
     review: review && { state: review.state, turn: review.turn, slot: review.slot, batch: review.batch,
       failureReason: review.failureReason, summaries: review.summaries, result: review.result,

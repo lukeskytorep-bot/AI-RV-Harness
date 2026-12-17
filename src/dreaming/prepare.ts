@@ -44,8 +44,8 @@ export interface DreamingPreparationInput {
 function instruction(language: "pl" | "en", sourceIds: string[]) {
   const sources = sourceIds.join(", ");
   return language === "pl"
-    ? `Dreaming. Źródła (${sourceIds.length}): ${sources}. Wypowiedzi Viewera po Revealu to cytowane dane historyczne. Pełne sesje są niedostępne. Najpierw przegląd (maks. 4 tury DONE, wynik do 2048 tokenów), potem Field Guide, Viewer Notes i rozliczenie. Słownik jest materiałem pomocniczym w trybie pełnym. Odczyty dotyczą tylko udostępnionych zasobów. Ostatnia tura wymaga DONE. Każda operacja ma najwyżej dwie próby, łącznie maksymalnie 12 wywołań. Drugi slot jest wspólny dla recovery, naprawy JSON i poprawki pojemności. Dokumenty mogą pozostać bez zmian. STOP zamyka możliwość nowych wywołań. Wznowienie korzysta z zapisanego stanu. Niezgodność aktywnej wersji lub pojemności blokuje aktualizację. Gotowy Field Guide może zostać zachowany, jeśli etap notatek się nie powiedzie.`
-    : `Dreaming. Sources (${sourceIds.length}): ${sources}. The Viewer's post-Reveal turns are quoted historical evidence. Full sessions are unavailable. Review first (up to 4 DONE turns, up to 2048 tokens per result), then Field Guide, Viewer Notes and settlement. The lexicon is reference material in full mode. Read only authorized resources. The last review turn requires DONE. Each operation has up to two attempts and the run has at most 12 dispatches. Recovery, JSON repair and capacity repair share the second slot. Documents may stay unchanged. STOP prevents new dispatches. Resume uses persisted state. Changed active versions or capacities prevent updates. A committed Field Guide may be kept if the notes stage fails.`;
+    ? `Dreaming. Źródła (${sourceIds.length}): ${sources}. Wypowiedzi Viewera po Revealu to cytowane dane historyczne. Pełne sesje są niedostępne. Najpierw przegląd (maks. 4 tury DONE, wynik do 2048 tokenów), potem Field Guide, Viewer Notes i rozliczenie. Słownik jest materiałem pomocniczym w trybie pełnym. Odczyty dotyczą tylko udostępnionych zasobów. Ostatnia tura wymaga DONE. Każda operacja ma najwyżej dwie próby, łącznie maksymalnie 13 wywołań, w tym jedna opcjonalna korekta notesu. Drugi slot jest wspólny dla recovery, naprawy JSON i poprawki pojemności. Dokumenty mogą pozostać bez zmian. STOP zamyka możliwość nowych wywołań. Wznowienie korzysta z zapisanego stanu. Niezgodność aktywnej wersji lub pojemności blokuje aktualizację. Gotowy Field Guide może zostać zachowany, jeśli etap notatek się nie powiedzie.`
+    : `Dreaming. Sources (${sourceIds.length}): ${sources}. The Viewer's post-Reveal turns are quoted historical evidence. Full sessions are unavailable. Review first (up to 4 DONE turns, up to 2048 tokens per result), then Field Guide, Viewer Notes and settlement. The lexicon is reference material in full mode. Read only authorized resources. The last review turn requires DONE. Each operation has up to two attempts and the run has at most 13 dispatches including one optional notebook correction. Recovery, JSON repair and capacity repair share the second slot. Documents may stay unchanged. STOP prevents new dispatches. Resume uses persisted state. Changed active versions or capacities prevent updates. A committed Field Guide may be kept if the notes stage fails.`;
 }
 
 async function document<Capacity extends number>(
@@ -119,12 +119,13 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
   const { fieldGuide, viewerNotes } = memory;
   const sourceHistory = await classifyDreamingSourceHistory(selection.sources, await repository.dreaming.list(scope));
   const controllerInstruction = instruction(language, selection.selected);
+  const notebook = await repository.dreaming.notebook(scope);
   const reviewSize = Math.max(...(["single", "batch", "synthesis"] as const).map(phase => {
-    const prompt = reviewPrompt(language, phase, MAX_REVIEW_RESULT_TOKENS);
+    const prompt = reviewPrompt(language, phase, MAX_REVIEW_RESULT_TOKENS, notebook);
     return estimate([prompt.system, prompt.task]);
   }));
   const stageTokens = {
-    review: reviewSize + estimate([fieldGuide.content, viewerNotes.content, lexicon.content]),
+    review: reviewSize + estimate([JSON.stringify({ hypotheses: notebook.content }), fieldGuide.content, viewerNotes.content, lexicon.content]),
     field_guide: estimate([documentPrompt(language, true, fieldGuide.capacityTokens), fieldGuide.content, lexicon.content]),
     viewer_notes: estimate([documentPrompt(language, false, viewerNotes.capacityTokens), viewerNotes.content]),
   };
@@ -184,6 +185,7 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
   ].join("\n\n");
 
   const preparation: DreamingPreparation = {
+    notebook,
     version: 1,
     route: {
       provider: config.provider, providerConfigId: config.id, credentialId: config.credentialId,
@@ -197,7 +199,7 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
       reviewProtocol: 1, promptVersion: 2, lexiconIndexVersion: DREAMING_LEXICON_INDEX_VERSION,
       timeoutMs: input.timeoutMs, sourceHistory,
       fullSessionRead: false, maxReviewTurns: DREAMING_MAX_REVIEW_TURNS,
-      maxDispatches: 2 * (DREAMING_MAX_REVIEW_TURNS + 2), maxReviewResultTokens: MAX_REVIEW_RESULT_TOKENS,
+      maxDispatches: 1 + 2 * (DREAMING_MAX_REVIEW_TURNS + 2), maxReviewResultTokens: MAX_REVIEW_RESULT_TOKENS,
       slotsPerOperation: SLOT_COUNT, sourceBatches: batches, budgets, controllerInstruction: renderedContract,
     },
   };
