@@ -69,6 +69,8 @@ export interface AppRepository extends WorkspaceSourcesRepository, CustomProtoco
   updateProviderCustomOutputTokenField(id: string, field?: CustomOpenAiOutputTokenField): Promise<void>;
   updateProviderCustomCompatibilityProfile(id: string, profile: CustomOpenAiCompatibilityProfile): Promise<void>;
   updateProviderCustomStreamingEnabled(id: string, enabled: boolean): Promise<void>;
+  updateProviderRvActivityHeaders(id: string, enabled: boolean): Promise<void>;
+  updateProviderStableViewerIdentity(id: string, enabled: boolean): Promise<void>;
   deleteProviderConfig(id: string): Promise<void>;
   updateProviderConnectionStatus(id: string, status: "ok" | "error", error?: string): Promise<void>;
   listProviderModels(providerConfigId?: string): Promise<ProviderModel[]>;

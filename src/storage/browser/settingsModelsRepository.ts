@@ -72,6 +72,20 @@ export class BrowserSettingsModelsRepository implements SettingsModelsRepository
     if (current.provider !== "custom_openai") throw new Error("Streaming transport setting is available only for Custom OpenAI-compatible providers.");
     this.write(PROVIDERS_KEY, configs.map((item) => item.id === id ? { ...item, customStreamingEnabled: enabled } : item));
   }
+  async updateProviderRvActivityHeaders(id: string, enabled: boolean): Promise<void> {
+    const configs = await this.listProviderConfigs();
+    const current = configs.find((item) => item.id === id);
+    if (!current) throw new Error("Provider connection not found.");
+    if (current.provider !== "custom_openai") throw new Error("RV activity setting is available only for Custom OpenAI-compatible providers.");
+    this.write(PROVIDERS_KEY, configs.map((item) => item.id === id ? { ...item, rvActivityHeaders: enabled } : item));
+  }
+  async updateProviderStableViewerIdentity(id: string, enabled: boolean): Promise<void> {
+    const configs = await this.listProviderConfigs();
+    const current = configs.find((item) => item.id === id);
+    if (!current) throw new Error("Provider connection not found.");
+    if (current.provider !== "custom_openai") throw new Error("Stable Viewer identity setting is available only for Custom OpenAI-compatible providers.");
+    this.write(PROVIDERS_KEY, configs.map((item) => item.id === id ? { ...item, stableViewerIdentity: enabled } : item));
+  }
 
   async updateProviderCustomCompatibilityProfile(id: string, profile: CustomOpenAiCompatibilityProfile): Promise<void> {
     const value = customCompatibilityProfile(profile);

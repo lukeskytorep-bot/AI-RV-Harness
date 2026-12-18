@@ -178,6 +178,7 @@ async function sendPostRevealTurnOwned(input: {
         signal: input.signal,
         configuredRetries: input.maxRetries,
         operationId: "post-reveal.viewer",
+        rvActivity: `${snapshot.protocol?.id === "telepathic-protocol" || snapshot.telepathicProfileTargetCode !== undefined ? "telepathy" : "rv"}/${assistantIndex ? "post_chat" : "reveal"}`,
         ...(automaticTrainingReview ? { operationKind: "post_reveal_viewer" as const } : {}),
         streamWorkflowContext: input.streamWorkflowContext,
         attempt: input.chat,

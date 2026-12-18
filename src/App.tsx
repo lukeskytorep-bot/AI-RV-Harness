@@ -105,6 +105,12 @@ export function normalizePage(page: LegacyPage): Page {
 }
 
 export default function App() {
+  const [waitingForTtt, setWaitingForTtt] = useState(0);
+  useEffect(() => {
+    const update = (event: Event) => setWaitingForTtt(n => Math.max(0, n + (event as CustomEvent<number>).detail));
+    window.addEventListener("rv-ttt-wait", update);
+    return () => window.removeEventListener("rv-ttt-wait", update);
+  }, []);
   const [repository, setRepository] = useState<AppRepository | null>(null);
   const [settings, setSettings] = useState<AppSettings>(createDefaultSettings);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -419,6 +425,7 @@ export default function App() {
     <div className={page === "home" ? "app-shell" : "app-shell compact-navigation"}>
       <Sidebar page={page} copy={copy} compact={page !== "home"} onNavigate={navigate} />
       <main className="main-pane">
+        {waitingForTtt > 0 && <div role="status" style={{ position: "fixed", bottom: 12, left: 12, zIndex: 9999, background: "#18334b", color: "white", padding: 10, borderRadius: 8, pointerEvents: "none" }}>{settings.interfaceLanguage === "pl" ? "Oczekiwanie na gotowość serwera…" : "Waiting for server readiness…"}</div>}
         <TopBar
           contextLabel={page === "training" ? copy.training : undefined}
           copy={copy}
@@ -626,6 +633,8 @@ function FirstRunSetup({
             <label>{copy.provider}<select value={setup.providerKind} onChange={(event) => setup.changeProviderKind(event.target.value as ProviderKind)} disabled={busy}>{setup.providerKinds.map((kind) => <option key={kind} value={kind}>{PROVIDER_LABELS[kind]}</option>)}</select></label>
             <label>{copy.providerLabel}<input value={setup.providerLabel} onChange={(event) => setup.setProviderLabel(event.target.value)} disabled={busy} /></label>
             {(setup.providerKind === "custom_openai" || setup.providerKind === "blackbox") && <label className="wide">{copy.baseUrl}<input type="url" value={setup.baseUrl} onChange={(event) => setup.setBaseUrl(event.target.value)} disabled={busy} placeholder={setup.providerKind === "blackbox" ? "https://enterprise.blackbox.ai" : "https://example.com/v1"} /></label>}
+            {setup.providerKind === "custom_openai" && <label className="checkbox-line"><input type="checkbox" checked={setup.rvActivityHeaders} disabled={setup.busy} onChange={event => setup.setRvActivityHeaders(event.target.checked)} />{copy.rvActivityHeaders}</label>}
+            {setup.providerKind === "custom_openai" && <label className="checkbox-line"><input type="checkbox" checked={setup.stableViewerIdentity} disabled={setup.busy} onChange={event => setup.setStableViewerIdentity(event.target.checked)} />{copy.stableViewerIdentity}</label>}
             <label className="wide">{copy.apiKey}<input type="password" autoComplete="off" value={setup.apiKey} onChange={(event) => setup.setApiKey(event.target.value)} disabled={busy} /></label>
             {setup.providerKind === "blackbox" && setup.blackboxManualModelRequired && <label className="wide">{copy.blackboxManualModelId}<input value={setup.blackboxManualModelId} onChange={(event) => setup.setBlackboxManualModelId(event.target.value)} disabled={busy} placeholder="provider/model-id" /><small>{copy.blackboxManualModelLead}</small></label>}
           </div>}

@@ -1,6 +1,7 @@
 import { createStreamPresentation } from "./streamPreviewBuffer";
 import { classifyProviderAttempt, parseProviderResponseEvidence, type ProviderAttemptOutcome, type ProviderResponseEvidence } from "./responseEvidence";
 import { assertAbortOwnership, providerAbortFromSignal } from "../application/abortOwnership";
+import { rvActivityFor, type RvActivity } from "./rvActivity";
 import { discoverOpenRouterModelEndpoints, providerChatAttempt } from "./native";
 import { normalizeProviderCallError, ProviderCallError } from "./providerError";
 import {
@@ -50,6 +51,7 @@ export class ProviderExecutionError extends Error {
 }
 
 export type ProviderChatAttempt = (request: {
+  rvActivity?: RvActivity;
   config: ProviderConfig;
   modelId: string;
   messages: ProviderMessage[];
@@ -171,6 +173,7 @@ export async function executeProviderChat(input: {
   signal?: AbortSignal;
   rejectResponseAfterAbort?: boolean;
   configuredRetries?: number;
+  rvActivity?: RvActivity;
   operationId?: string;
   operationKind?: OperationKind;
   attempt?: ProviderChatAttempt;
@@ -251,6 +254,7 @@ export async function executeProviderChat(input: {
           : undefined;
         try {
           const response = await attempt({
+            ...(input.config.provider === "custom_openai" && input.config.rvActivityHeaders ? { rvActivity: rvActivityFor(input) } : {}),
             config: input.config,
             modelId: input.modelId,
             messages: messages.map((message) => ({
@@ -301,6 +305,7 @@ export async function executeProviderChat(input: {
 
 export function createProviderChatExecutor(options: {
   configuredRetries?: number | (() => number);
+  rvActivity?: RvActivity;
   operationId?: string;
   operationKind?: OperationKind;
   attempt?: ProviderChatAttempt;

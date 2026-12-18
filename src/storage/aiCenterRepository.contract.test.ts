@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CommitViewerNoteReflectionInput, EnsureAiIdentityInput, ViewerNoteReflectionRun, ViewerNoteSourceSnapshot } from "../aiCenter/types";
+import { viewerMemoryScope } from "../aiCenter/viewerIdentityRoute";
+import type { ProviderConfig } from "../providers/types";
 import { BrowserAiCenterRepository } from "./browser/aiCenterRepository";
 import { SqliteAiCenterRepository } from "./sqlite/aiCenterRepository";
 
@@ -79,6 +81,32 @@ function browserHarness() {
 }
 
 describe("Browser AI Center repository contract", () => {
+  it("keeps Viewer Notes and its version across seven RunPod addresses with separate identity boundaries", async () => {
+    const { repository } = browserHarness();
+    const ensure = (pod: number, patch: Partial<ProviderConfig> = {}, modelId = "gemma", profileId = "profile-a", fingerprint = "key") => {
+      const config = { id: "Pod", provider: "custom_openai", baseUrl: `https://pod${pod}-8000.proxy.runpod.net/v1`, stableViewerIdentity: true, ...patch } as ProviderConfig;
+      return repository.ensureAiIdentity({ ...identityInput(), profileId, credentialFingerprint: fingerprint, provider: config.provider,
+        providerConfigId: config.id, modelId, modelRoute: "custom_openai:" + modelId, baseUrl: viewerMemoryScope(config, modelId) });
+    };
+    const first = await ensure(1);
+    await repository.beginViewerNoteReflection({ id: "reflection-a", aiIdentityId: first.id, sourceSessionId: "session-a", sourceWorkspaceId: "workspace-a", sourceSnapshot: sourceSnapshot(), reflectionPacketSha256: "packet-sha", packetJson: "{}" });
+    const saved = await repository.commitViewerNoteReflection(updateInput(first.id));
+    expect(saved.version?.id).toBeTruthy();
+    for (let pod = 2; pod <= 7; pod++) {
+      const viewer = await ensure(pod);
+      expect(viewer.id).toBe(first.id);
+      expect((await repository.getViewerNoteBundle(viewer.id))?.versions[0].id).toBe(saved.version?.id);
+    }
+    expect(await repository.listAiIdentities("profile-a")).toHaveLength(1);
+    expect((await ensure(7, { id: "pod" })).id).not.toBe(first.id);
+    expect((await ensure(7, {}, "another")).id).not.toBe(first.id);
+    expect((await ensure(7, {}, "gemma", "profile-b")).id).not.toBe(first.id);
+    expect((await ensure(7, {}, "gemma", "profile-a", "key2")).id).not.toBe(first.id);
+    const off = { stableViewerIdentity: false };
+    expect((await ensure(7, off)).id).not.toBe((await ensure(8, off)).id);
+    expect((await ensure(8)).id).toBe(first.id);
+  });
+
   it("keeps AI identity keys stable, normalizes base URLs and upserts the same identity", async () => {
     const { repository, storage } = browserHarness();
     const first = await repository.ensureAiIdentity(identityInput());

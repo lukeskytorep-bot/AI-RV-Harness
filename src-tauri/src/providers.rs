@@ -20,6 +20,7 @@ mod response_parsers;
 mod response_evidence;
 mod streaming;
 mod transport;
+mod rv_ttt;
 mod validation;
 
 use adapters::{authenticated, endpoint, normalized_credential_endpoint, provider_base_url};
@@ -181,6 +182,7 @@ pub struct ProviderChatRequest {
     custom_compatibility_profile: Option<CustomOpenAiCompatibilityProfile>,
     #[serde(default)]
     custom_streaming_enabled: bool,
+    rv_ttt: Option<String>,
     timeout_ms: Option<u64>,
     #[serde(default)]
     timeout_policy: Option<ProviderTimeoutPolicy>,
@@ -391,6 +393,8 @@ struct ProviderCallErrorMetadata {
     provider_code: Option<Box<str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_after_ms: Option<u64>,
+    #[serde(skip)]
+    ttt_retry_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     provider_request_id: Option<Box<str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -663,7 +667,11 @@ pub async fn provider_chat(
     let timeout_policy = request.timeout_policy.clone().unwrap_or_else(|| ProviderTimeoutPolicy::from_legacy(legacy_timeout_ms));
     let builder = {
         let cloud_client=matches!(request.provider,ProviderKind::OllamaCloud).then(crate::native_connection_settings::discovery_client).transpose().map_err(ProviderCallError::configuration)?;
-        let http=cloud_client.as_ref().unwrap_or(client().map_err(ProviderCallError::configuration)?);
+        let http = if matches!(request.provider, ProviderKind::CustomOpenai) && request.rv_ttt.is_some() {
+            rv_ttt::client().map_err(ProviderCallError::configuration)?
+        } else {
+            cloud_client.as_ref().unwrap_or(client().map_err(ProviderCallError::configuration)?)
+        };
         let builder = authenticated(http.post(url).json(&body), request.provider, &secret);
         if matches!(request.provider, ProviderKind::Openrouter) {
             builder.header("X-OpenRouter-Metadata", "enabled")
@@ -671,7 +679,21 @@ pub async fn provider_chat(
             builder
         }
     };
-    let (payload, request_id, semantic_output_started, continuation_diagnostics, response_evidence) = if use_ollama_streaming {
+    let (payload, request_id, semantic_output_started, continuation_diagnostics, response_evidence) = if let (ProviderKind::CustomOpenai, Some(tag)) = (request.provider, request.rv_ttt.as_deref()) {
+        let id = request.request_id.as_deref();
+        let gateway = rv_ttt::Gateway { tag, base: &base, secret: &secret, id, channel: &on_stream };
+        if use_custom_streaming {
+            let streamed = gateway.run(builder, |post| send_custom_openai_streaming_chat_request(
+                post, id, &secret, &timeout_policy, emit_stream_events.then_some(&on_stream)
+            )).await.map_err(ownership_error)?;
+            (streamed.payload, streamed.request_id, streamed.semantic_output_started, None, streamed.response_evidence)
+        } else {
+            let post = builder.timeout(Duration::from_millis(timeout_policy.non_streaming_timeout_ms));
+            let (payload, request_id) = gateway.run(post, |post| send_chat_request(post, id, &secret)).await.map_err(ownership_error)?;
+            let evidence = response_evidence::finished(Some(&payload), request_id.as_deref(), "body_read");
+            (payload, request_id, false, None, evidence)
+        }
+    } else if use_ollama_streaming {
         let result = ollama_stream::send(builder, request.request_id.as_deref(), &secret, &request.model_id, &timeout_policy, |event| {
             if emit_stream_events {
                 let event = match event {

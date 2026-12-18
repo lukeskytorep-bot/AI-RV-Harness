@@ -142,7 +142,7 @@ export async function executeLearningProposal<T>(input: {
             }
             capturedSettings = attemptSettings;
             const value = await executeProviderChat({ config: input.config, modelId: input.modelId, messages: attemptMessages, settings: attemptSettings, timeoutMs: input.timeoutMs, signal,
-              configuredRetries: 0, operationId: `${kind}.learning`, operationKind: input.analytical.operationKind,
+              configuredRetries: 0, operationId: `${kind}.learning`, rvActivity: "training", operationKind: input.analytical.operationKind,
               attempt: input.chat,
               onAttemptStart: async context => {
                 attemptId = `${context.logicalRequestId}:${context.physicalAttempt}`;

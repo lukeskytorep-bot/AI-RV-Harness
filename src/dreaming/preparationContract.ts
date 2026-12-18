@@ -37,6 +37,7 @@ export interface DreamingPreparation {
     credentialId: string;
     credentialFingerprint: string;
     normalizedBaseUrl: string | null;
+    transportBaseUrl?: string;
     modelId: string;
     capabilities: ModelCapabilities;
     streamingMode: "streaming" | "non_streaming";

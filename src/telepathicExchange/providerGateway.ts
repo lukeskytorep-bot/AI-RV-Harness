@@ -213,6 +213,9 @@ export async function executeTelepathicProviderPacket(input: {
         configuredRetries: 0,
         operationId: input.packet.scopeKey,
         operationKind: "telepathic_exchange",
+        rvActivity: input.packet.scope.callStage.endsWith("_reveal") ? "telepathy/reveal"
+          : ["series_reflection", "shared_answers_comment", "sharing_consent"].includes(input.packet.scope.callStage)
+            ? "telepathy/post_chat" : "telepathy/blind",
         attempt: input.attempt,
         signal,
         internalOnStreamEvent,

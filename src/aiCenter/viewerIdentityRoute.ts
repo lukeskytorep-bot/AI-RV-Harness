@@ -31,6 +31,17 @@ export function requireViewerRoute<T>(result: ViewerRouteResult<T>): T {
 export function normalizedViewerBaseUrl(baseUrl?: string): string | undefined {
   return baseUrl?.trim().replace(/\/+$/, "").toLowerCase() || undefined;
 }
+// Only the memory key changes. Credentials, transport and model discovery always use config.baseUrl.
+// Hex preserves case-sensitive IDs through lowercasing in both identity repositories.
+export function viewerMemoryScope(config: ProviderConfig, modelId: string): string | undefined {
+  if (config.provider !== "custom_openai" || config.stableViewerIdentity !== true) {
+    return normalizedViewerBaseUrl(config.baseUrl);
+  }
+  if (!config.id || !normalizedViewerBaseUrl(config.baseUrl)) return undefined;
+  const key = Array.from(new TextEncoder().encode(JSON.stringify([config.id, modelId])), byte => byte.toString(16).padStart(2, "0")).join("");
+  return "viewer-connection:" + key;
+}
+
 export async function resolveViewerCredential(config: ProviderConfig): Promise<ViewerRouteResult<string>> {
   // Browser has a separate, intentionally metadata-based identity namespace.
   // Desktop must never persist that fallback after keychain/IPC failure.
@@ -50,11 +61,13 @@ export async function prepareViewerRoute(config: ProviderConfig, model: Provider
   const result = await resolveViewerCredential(config);
   if (!result.ok) return result;
   const fingerprint = result.value;
+  const memoryScope = viewerMemoryScope(config, model.modelId);
+  if (config.provider === "custom_openai" && config.stableViewerIdentity && !memoryScope) return { ok: false, code: "configuration_missing" };
   return { ok: true, value: {
     credentialFingerprint: fingerprint,
     credentialDisplay: `…${fingerprint.slice(-4).toUpperCase()}`,
     providerConfigId: config.id, provider: config.provider,
-    ...(normalizedViewerBaseUrl(config.baseUrl) ? { baseUrl: normalizedViewerBaseUrl(config.baseUrl) } : {}),
+    ...(memoryScope ? { baseUrl: memoryScope } : {}),
     modelId: model.modelId, modelRoute: model.route, modelDisplayName: model.displayName, role: "viewer",
   } };
 }

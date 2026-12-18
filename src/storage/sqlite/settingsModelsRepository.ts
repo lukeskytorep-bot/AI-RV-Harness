@@ -10,10 +10,12 @@ type WriteResult = { rowsAffected: number };
 
 const customOutputTokenFieldSettingKey = (providerConfigId: string) => `provider.customOutputTokenField.${providerConfigId}`;
 const customStreamingEnabledSettingKey = (providerConfigId: string) => `provider.customStreamingEnabled.${providerConfigId}`;
+const rvActivityHeadersSettingKey = (providerConfigId: string) => `provider.rvActivityHeaders.${providerConfigId}`;
+const stableViewerIdentitySettingKey = (providerConfigId: string) => `provider.stableViewerIdentity.${providerConfigId}`;
 
 type ProviderConfigRow = {
   id: string; provider: ProviderKind; label: string; credential_id: string; credential_hint: string | null;
-  credential_fingerprint: string | null; base_url: string | null; custom_output_token_field: string | null; custom_streaming_enabled: string | null; custom_compatibility_profile: string | null; enabled: number; last_tested_at: string | null;
+  credential_fingerprint: string | null; base_url: string | null; custom_output_token_field: string | null; stable_viewer: string | null; rv_headers: string | null; custom_streaming_enabled: string | null; custom_compatibility_profile: string | null; enabled: number; last_tested_at: string | null;
   last_status: "ok" | "error" | null; last_error: string | null; created_at: string; updated_at: string;
 };
 
@@ -39,7 +41,7 @@ function mapProviderConfig(row: ProviderConfigRow): ProviderConfig {
   return {
     id: row.id, provider: row.provider, label: row.label, credentialId: row.credential_id,
     credentialHint: row.credential_hint ?? undefined, credentialFingerprint: row.credential_fingerprint ?? undefined,
-    baseUrl: row.base_url ?? undefined, customOutputTokenField: parseCustomOutputTokenField(row.custom_output_token_field), ...(row.provider === "custom_openai" ? { customStreamingEnabled: row.custom_streaming_enabled === "true", customCompatibilityProfile: customCompatibilityProfile(row.custom_compatibility_profile) } : {}), enabled: row.enabled === 1, lastTestedAt: row.last_tested_at ?? undefined,
+    baseUrl: row.base_url ?? undefined, customOutputTokenField: parseCustomOutputTokenField(row.custom_output_token_field), ...(row.provider === "custom_openai" ? { ...(row.stable_viewer === "true" ? { stableViewerIdentity: true } : {}), rvActivityHeaders: row.rv_headers === "true", customStreamingEnabled: row.custom_streaming_enabled === "true", customCompatibilityProfile: customCompatibilityProfile(row.custom_compatibility_profile) } : {}), enabled: row.enabled === 1, lastTestedAt: row.last_tested_at ?? undefined,
     lastStatus: row.last_status ?? undefined, lastError: row.last_error ?? undefined, createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
@@ -93,11 +95,13 @@ export class SqliteSettingsModelsRepository implements SettingsModelsRepository 
   async listProviderConfigs(): Promise<ProviderConfig[]> {
     const rows = await this.dependencies.select<ProviderConfigRow[]>(
       `SELECT pc.id, pc.provider, pc.label, pc.credential_id, pc.credential_hint,
-              cm.fingerprint AS credential_fingerprint, pc.base_url, wire.value AS custom_output_token_field, stream.value AS custom_streaming_enabled, compat.value AS custom_compatibility_profile, pc.enabled, pc.last_tested_at, pc.last_status, pc.last_error,
+              cm.fingerprint AS credential_fingerprint, pc.base_url, wire.value AS custom_output_token_field, stable.value AS stable_viewer, rv.value AS rv_headers, stream.value AS custom_streaming_enabled, compat.value AS custom_compatibility_profile, pc.enabled, pc.last_tested_at, pc.last_status, pc.last_error,
               pc.created_at, pc.updated_at FROM provider_configs pc
          LEFT JOIN credentials_metadata cm ON cm.id = pc.credential_id
          LEFT JOIN app_settings wire ON pc.provider = 'custom_openai'
            AND wire.key = 'provider.customOutputTokenField.' || pc.id
+         LEFT JOIN app_settings stable ON pc.provider = 'custom_openai' AND stable.key = 'provider.stableViewerIdentity.' || pc.id
+         LEFT JOIN app_settings rv ON pc.provider = 'custom_openai' AND rv.key = 'provider.rvActivityHeaders.' || pc.id
          LEFT JOIN app_settings stream ON pc.provider = 'custom_openai'
            AND stream.key = 'provider.customStreamingEnabled.' || pc.id
          LEFT JOIN app_settings compat ON pc.provider = 'custom_openai'
@@ -115,7 +119,7 @@ export class SqliteSettingsModelsRepository implements SettingsModelsRepository 
       id: input.id, provider: input.provider, label: input.label.trim(), credentialId: input.credentialId,
       credentialHint: input.credentialHint, credentialFingerprint: input.fingerprint, baseUrl: input.baseUrl?.trim() || undefined,
       ...(input.provider === "custom_openai" && input.customOutputTokenField ? { customOutputTokenField: input.customOutputTokenField } : {}),
-      ...(input.provider === "custom_openai" ? { customStreamingEnabled: input.customStreamingEnabled ?? true, customCompatibilityProfile: customCompatibilityProfile(input.customCompatibilityProfile) } : {}),
+      ...(input.provider === "custom_openai" ? { ...(input.stableViewerIdentity ? { stableViewerIdentity: true } : {}), ...(input.rvActivityHeaders ? { rvActivityHeaders: true } : {}), customStreamingEnabled: input.customStreamingEnabled ?? true, customCompatibilityProfile: customCompatibilityProfile(input.customCompatibilityProfile) } : {}),
       enabled: true, createdAt: timestamp, updatedAt: timestamp,
     };
     const statements: DatabaseTransactionStatement[] = [
@@ -135,6 +139,16 @@ export class SqliteSettingsModelsRepository implements SettingsModelsRepository 
       query: `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, $3)
               ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       values: [customStreamingEnabledSettingKey(config.id), String(config.customStreamingEnabled), timestamp],
+    });
+    if (config.rvActivityHeaders !== undefined) statements.push({
+      query: `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, $3)
+              ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      values: [rvActivityHeadersSettingKey(config.id), String(config.rvActivityHeaders), timestamp],
+    });
+    if (config.stableViewerIdentity !== undefined) statements.push({
+      query: `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, $3)
+              ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      values: [stableViewerIdentitySettingKey(config.id), String(config.stableViewerIdentity), timestamp],
     });
     if (input.customCompatibilityProfile !== undefined) {
       if (input.provider !== "custom_openai") throw new Error("Compatibility profile is available only for Custom OpenAI-compatible providers.");
@@ -183,6 +197,22 @@ export class SqliteSettingsModelsRepository implements SettingsModelsRepository 
     await this.dependencies.executeTransaction([{ query: `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, $3)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, values: [customStreamingEnabledSettingKey(id), enabled ? "true" : "false", timestamp] }]);
   }
+  async updateProviderRvActivityHeaders(id: string, enabled: boolean): Promise<void> {
+    const rows = await this.dependencies.select<{ provider: ProviderKind }[]>("SELECT provider FROM provider_configs WHERE id = $1 LIMIT 1", [id]);
+    if (!rows[0]) throw new Error("Provider connection not found.");
+    if (rows[0].provider !== "custom_openai") throw new Error("RV activity setting is available only for Custom OpenAI-compatible providers.");
+    const timestamp = (this.dependencies.now ?? nowIso)();
+    await this.dependencies.executeTransaction([{ query: `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, $3)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, values: [rvActivityHeadersSettingKey(id), enabled ? "true" : "false", timestamp] }]);
+  }
+  async updateProviderStableViewerIdentity(id: string, enabled: boolean): Promise<void> {
+    const rows = await this.dependencies.select<{ provider: ProviderKind }[]>("SELECT provider FROM provider_configs WHERE id = $1 LIMIT 1", [id]);
+    if (!rows[0]) throw new Error("Provider connection not found.");
+    if (rows[0].provider !== "custom_openai") throw new Error("Stable Viewer identity setting is available only for Custom OpenAI-compatible providers.");
+    const timestamp = (this.dependencies.now ?? nowIso)();
+    await this.dependencies.executeTransaction([{ query: `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, $3)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, values: [stableViewerIdentitySettingKey(id), enabled ? "true" : "false", timestamp] }]);
+  }
 
   async updateProviderCustomCompatibilityProfile(id: string, profile: CustomOpenAiCompatibilityProfile): Promise<void> {
     const value = customCompatibilityProfile(profile);
@@ -218,6 +248,8 @@ export class SqliteSettingsModelsRepository implements SettingsModelsRepository 
     }
     statements.push({ query: "DELETE FROM app_settings WHERE key = $1", values: [customOutputTokenFieldSettingKey(id)] });
     statements.push({ query: "DELETE FROM app_settings WHERE key = $1", values: [customStreamingEnabledSettingKey(id)] });
+    statements.push({ query: "DELETE FROM app_settings WHERE key = $1", values: [rvActivityHeadersSettingKey(id)] });
+    statements.push({ query: "DELETE FROM app_settings WHERE key = $1", values: [stableViewerIdentitySettingKey(id)] });
     statements.push({ query: "DELETE FROM app_settings WHERE key = $1", values: [`provider.customCompatibilityProfile.${id}`] });
     statements.push({ query: "DELETE FROM provider_configs WHERE id = $1", values: [id] });
     if (credentialId) statements.push({ query: "DELETE FROM credentials_metadata WHERE id = $1", values: [credentialId] });

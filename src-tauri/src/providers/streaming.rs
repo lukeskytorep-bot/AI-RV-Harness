@@ -17,6 +17,8 @@ pub(super) const MAX_ACCUMULATED_STREAM_DATA_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "event", content = "data")]
 pub(crate) enum ProviderStreamEvent {
+    TttWaiting,
+    TttReady,
     Started { provider_request_id: Option<String> },
     ContentDelta { content: String },
     Finished { finish_reason: Option<String> },
@@ -892,6 +894,7 @@ async fn send_streaming_chat_request(
 
         let status = response.status();
         let retry_after = retry_after_ms(response.headers());
+        let rv_delay = super::transport::ttt_retry_ms(response.headers());
         let provider_request_id = response_request_id(&response);
         if status.is_success() {
             if let Some(channel) = on_stream {
@@ -920,6 +923,7 @@ async fn send_streaming_chat_request(
             failure.metadata.http_status = Some(status.as_u16());
             failure.metadata.provider_error_type = provider_error_type;
             failure.metadata.provider_code = provider_code;
+            failure.metadata.ttt_retry_ms = rv_delay;
             failure.metadata.retry_after_ms = retry_after;
             failure.metadata.response_evidence = Some(super::response_evidence::finished(parsed.as_ref(), provider_request_id.as_deref(), "body_read"));
             failure.metadata.provider_request_id = provider_request_id.map(String::into_boxed_str);

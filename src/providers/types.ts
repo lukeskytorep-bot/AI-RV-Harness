@@ -45,7 +45,7 @@ export interface ProviderConfig {
   credentialFingerprint?: string;
   baseUrl?: string;
   customOutputTokenField?: CustomOpenAiOutputTokenField;
-  customStreamingEnabled?: boolean;
+  stableViewerIdentity?: boolean; rvActivityHeaders?: boolean; customStreamingEnabled?: boolean;
   customCompatibilityProfile?: CustomOpenAiCompatibilityProfile;
   enabled: boolean;
   lastTestedAt?: string;
@@ -63,7 +63,7 @@ export interface CreateProviderConfigInput {
   credentialHint?: string;
   baseUrl?: string;
   customOutputTokenField?: CustomOpenAiOutputTokenField;
-  customStreamingEnabled?: boolean;
+  stableViewerIdentity?: boolean; rvActivityHeaders?: boolean; customStreamingEnabled?: boolean;
   customCompatibilityProfile?: CustomOpenAiCompatibilityProfile;
   fingerprint?: string;
 }

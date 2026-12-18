@@ -87,6 +87,10 @@ describe("browser Settings and models repository contract", () => {
     const storage = new MemoryStorage();
     storage.setItem("rvh.dev.providers", JSON.stringify([{ ...provider("custom-stream", timestamp), provider: "custom_openai" }]));
     const repository = new BrowserSettingsModelsRepository({ storage, clearProfileReferences: () => undefined, now: () => timestamp });
+    await repository.updateProviderRvActivityHeaders("custom-stream", true);
+    expect((await repository.listProviderConfigs())[0]?.rvActivityHeaders).toBe(true);
+    await repository.updateProviderRvActivityHeaders("custom-stream", false);
+    expect((await repository.listProviderConfigs())[0]?.rvActivityHeaders).toBe(false);
     await repository.updateProviderCustomStreamingEnabled("custom-stream", true);
     expect((await repository.listProviderConfigs())[0]?.customStreamingEnabled).toBe(true);
     await repository.updateProviderCustomStreamingEnabled("custom-stream", false);
@@ -213,6 +217,8 @@ describe("SQLite Settings and models repository contract", () => {
       expect.stringContaining("DELETE FROM app_settings"),
       expect.stringContaining("DELETE FROM app_settings"),
       expect.stringContaining("DELETE FROM app_settings"),
+      expect.stringContaining("DELETE FROM app_settings"),
+      expect.stringContaining("DELETE FROM app_settings"),
       expect.stringContaining("DELETE FROM provider_configs"),
       expect.stringContaining("DELETE FROM credentials_metadata"),
     ]);
@@ -224,6 +230,10 @@ describe("SQLite Settings and models repository contract", () => {
       select: async <T>() => [{ provider: "custom_openai" }] as T, executeWrite: async () => ({ rowsAffected: 1 }),
       executeTransaction: async (statements) => { transactions.push(statements); return []; }, now: () => timestamp,
     });
+    await repository.updateProviderStableViewerIdentity("provider-a", true);
+    expect(transactions.shift()?.[0].values).toEqual(["provider.stableViewerIdentity.provider-a", "true", timestamp]);
+    await repository.updateProviderRvActivityHeaders("provider-a", true);
+    expect(transactions.shift()?.[0].values).toEqual(["provider.rvActivityHeaders.provider-a", "true", timestamp]);
     await repository.updateProviderCustomStreamingEnabled("provider-a", true);
     expect(transactions[0]?.[0].query).toContain("INSERT INTO app_settings");
     expect(transactions[0]?.[0].values).toEqual(["provider.customStreamingEnabled.provider-a", "true", timestamp]);

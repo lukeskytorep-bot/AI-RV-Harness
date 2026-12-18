@@ -1,5 +1,5 @@
 import { requireExistingViewerIdentity } from "../aiCenter/viewerIdentitySelection";
-import { normalizedViewerBaseUrl } from "../aiCenter/viewerIdentityRoute";
+import { normalizedViewerBaseUrl, viewerMemoryScope } from "../aiCenter/viewerIdentityRoute";
 import { sha256Text } from "../application/sha256";
 import { preflightProviderCapacity, streamingTransportMode } from "../providers/capacityPreflight";
 import { resolveGenerationSettings } from "../providers/capabilities";
@@ -27,7 +27,8 @@ async function currentReviewRoute(repository: AppRepository, run: DreamingReview
     && candidate.modelId === route.modelId && candidate.route === run.snapshot.modelRoute);
   if (!profiles.some(profile => profile.id === run.scope.profileId && !profile.archivedAt)
     || !config || !model || config.provider !== route.provider || config.credentialId !== route.credentialId
-    || (normalizedViewerBaseUrl(config.baseUrl) ?? null) !== route.normalizedBaseUrl
+    || (viewerMemoryScope(config, model.modelId) ?? null) !== route.normalizedBaseUrl
+    || (normalizedViewerBaseUrl(config.baseUrl) ?? null) !== (route.transportBaseUrl ?? route.normalizedBaseUrl)
     || streamingTransportMode(config, model.modelId) !== route.streamingMode
     || (config.customOutputTokenField ?? null) !== route.customOutputTokenField) {
     throw new Error("Dreaming Viewer route changed after preparation.");

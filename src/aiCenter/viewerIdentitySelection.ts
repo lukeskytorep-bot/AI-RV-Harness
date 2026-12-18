@@ -1,6 +1,6 @@
 import type { FieldGuideLanguage } from "./fieldGuideTypes";
 import type { AiIdentity } from "./types";
-import { normalizedViewerBaseUrl as normalizedBaseUrl, prepareProfileViewerRoute, requireViewerRoute, resolveViewerCredential, ViewerRouteError, type ViewerRouteFailureCode } from "./viewerIdentityRoute";
+import { viewerMemoryScope, prepareProfileViewerRoute, requireViewerRoute, resolveViewerCredential, ViewerRouteError, type ViewerRouteFailureCode } from "./viewerIdentityRoute";
 import type { ProviderConfig, ProviderModel } from "../providers/types";
 import type { AppRepository } from "../storage/repository";
 import type { Profile, Workspace } from "../types";
@@ -21,7 +21,7 @@ function exactBindingMatches(identity: AiIdentity, config: ProviderConfig, model
     && identity.providerConfigId === config.id
     && identity.provider === config.provider
     && identity.credentialFingerprint === currentCredentialFingerprint
-    && (identity.normalizedBaseUrl ?? undefined) === normalizedBaseUrl(config.baseUrl)
+    && (identity.normalizedBaseUrl ?? undefined) === viewerMemoryScope(config, model.modelId)
     && identity.modelId === model.modelId
     && identity.modelRoute === model.route
     && model.providerConfigId === config.id

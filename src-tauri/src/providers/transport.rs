@@ -37,16 +37,24 @@ pub(super) fn retry_after_ms(headers: &reqwest::header::HeaderMap) -> Option<u64
 }
 
 pub(super) fn retry_after_value_ms_at(value: &str, now: SystemTime) -> Option<u64> {
+    uncapped_delay(value, now).map(|ms| ms.min(MAX_RETRY_AFTER_MS))
+}
+
+pub(super) fn ttt_retry_ms(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    uncapped_delay(headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?, SystemTime::now())
+}
+
+fn uncapped_delay(value: &str, now: SystemTime) -> Option<u64> {
     let value = value.trim();
     if let Ok(seconds) = value.parse::<u64>() {
-        return Some(seconds.saturating_mul(1_000).min(MAX_RETRY_AFTER_MS));
+        return Some(seconds.saturating_mul(1_000));
     }
     let target = parse_http_date(value)?;
     let delay = match target.duration_since(now) {
         Ok(duration) => duration.as_millis().min(u128::from(u64::MAX)) as u64,
         Err(_) => 0,
     };
-    Some(delay.min(MAX_RETRY_AFTER_MS))
+    Some(delay)
 }
 
 fn parse_http_date(value: &str) -> Option<SystemTime> {
@@ -178,6 +186,7 @@ async fn chat_json_response(response: reqwest::Response, secret: &str) -> Result
 pub(super) async fn chat_json_response_with_limit(mut response:reqwest::Response,secret:&str,limit:Option<usize>)->Result<(Value,Option<String>),ProviderCallError>{
     let status = response.status();
     let retry_after_ms = retry_after_ms(response.headers());
+    let rv_delay = ttt_retry_ms(response.headers());
     let request_id = response
         .headers()
         .get("x-request-id")
@@ -210,6 +219,7 @@ pub(super) async fn chat_json_response_with_limit(mut response:reqwest::Response
         failure.metadata.http_status = Some(status.as_u16());
         failure.metadata.provider_error_type = provider_error_type;
         failure.metadata.provider_code = provider_code;
+        failure.metadata.ttt_retry_ms = rv_delay;
         failure.metadata.retry_after_ms = retry_after_ms;
         failure.metadata.response_evidence = Some(super::response_evidence::finished(parsed.as_ref(), request_id.as_deref(), "body_read"));
         failure.metadata.provider_request_id = request_id.map(String::into_boxed_str);

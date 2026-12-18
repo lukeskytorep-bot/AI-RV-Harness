@@ -127,6 +127,7 @@ export async function discoverOpenRouterModelEndpoints(config: ProviderConfig, m
 
 /** One physical HTTP attempt. Domain code must use requestExecutor instead. */
 export async function providerChatAttempt(input: {
+  rvActivity?: import("./rvActivity").RvActivity;
   config: ProviderConfig;
   modelId: string;
   messages: ProviderMessage[];
@@ -178,7 +179,17 @@ export async function providerChatAttempt(input: {
   };
   input.signal?.addEventListener("abort", cancel, { once: true });
   const onStream = new Channel<ProviderStreamEvent>();
-  onStream.onmessage = input.onStreamEvent ?? (() => {});
+  let waiting = false;
+  function setWaiting(value: boolean) {
+    if (waiting === value) return;
+    waiting = value;
+    window.dispatchEvent(new CustomEvent("rv-ttt-wait", { detail: value ? 1 : -1 }));
+  }
+  onStream.onmessage = event => {
+    if (String(event.event) === "tttWaiting") setWaiting(true);
+    else if (String(event.event) === "tttReady") setWaiting(false);
+    else input.onStreamEvent?.(event);
+  };
   let response: NativeChatResponse;
   try {
     response = await invoke<NativeChatResponse>("provider_chat", {
@@ -202,6 +213,7 @@ export async function providerChatAttempt(input: {
         maxOutputTokens: input.settings.effective.maxOutputTokens,
         ...(input.config.provider === "custom_openai" && input.config.customOutputTokenField ? { customOutputTokenField: input.config.customOutputTokenField } : {}),
         ...(input.config.provider === "custom_openai" ? { customCompatibilityProfile: input.settings.effective.customCompatibilityProfile ?? "generic" } : {}),
+        ...(input.config.provider === "custom_openai" && input.config.rvActivityHeaders ? { rvTtt: input.rvActivity ?? "unclassified" } : {}),
         ...(input.config.provider === "custom_openai" ? { customStreamingEnabled: input.config.customStreamingEnabled ?? false } : {}),
         timeoutMs: input.timeoutMs,
         timeoutPolicy: input.timeoutPolicy,
@@ -224,6 +236,7 @@ export async function providerChatAttempt(input: {
     if (input.signal?.aborted) throw providerAbortFromSignal(input.signal, normalized);
     throw normalized;
   } finally {
+    setWaiting(false);
     input.signal?.removeEventListener("abort", cancel);
   }
   recordProviderDebug({

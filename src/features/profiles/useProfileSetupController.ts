@@ -27,6 +27,10 @@ export interface ProfileSetupController {
   providerKind: ProviderKind;
   providerLabel: string;
   apiKey: string;
+  rvActivityHeaders: boolean;
+  stableViewerIdentity: boolean;
+  setRvActivityHeaders: (value: boolean) => void;
+  setStableViewerIdentity: (value: boolean) => void;
   baseUrl: string;
   blackboxManualModelId: string;
   blackboxManualModelRequired: boolean;
@@ -85,6 +89,8 @@ export function useProfileSetupController({ copy, repository, existingProfile = 
   const [providerKind, setProviderKind] = useState<ProviderKind>("openrouter");
   const [providerLabel, setProviderLabel] = useState(PROVIDER_LABELS.openrouter);
   const [apiKey, setApiKey] = useState("");
+  const [rvActivityHeaders, setRvActivityHeaders] = useState(false);
+  const [stableViewerIdentity, setStableViewerIdentity] = useState(false);
   const [baseUrl, setBaseUrl] = useState("");
   const [blackboxManualModelId, setBlackboxManualModelId] = useState("");
   const [viewerModelId, setViewerModelId] = useState("");
@@ -171,6 +177,8 @@ export function useProfileSetupController({ copy, repository, existingProfile = 
   const changeProviderKind = (kind: ProviderKind) => {
     setProviderKind(kind);
     setProviderLabel(PROVIDER_LABELS[kind]);
+    setRvActivityHeaders(false);
+    setStableViewerIdentity(false);
     setBaseUrl("");
     setBlackboxManualModelId("");
   };
@@ -191,6 +199,8 @@ export function useProfileSetupController({ copy, repository, existingProfile = 
           provider: providerKind,
           label: providerLabel,
           apiKey,
+          ...(providerKind === "custom_openai" && rvActivityHeaders ? { rvActivityHeaders: true } : {}),
+          ...(providerKind === "custom_openai" && stableViewerIdentity ? { stableViewerIdentity: true } : {}),
           ...((providerKind === "custom_openai" || providerKind === "blackbox") && baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
         });
         setApiKey("");
@@ -314,6 +324,8 @@ export function useProfileSetupController({ copy, repository, existingProfile = 
     providerKinds: PROVIDER_KINDS,
     setProviderLabel,
     setApiKey,
+    rvActivityHeaders, setRvActivityHeaders,
+    stableViewerIdentity, setStableViewerIdentity,
     setBaseUrl,
     setBlackboxManualModelId,
     setViewerReasoning,

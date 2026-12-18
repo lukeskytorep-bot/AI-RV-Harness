@@ -1,5 +1,6 @@
 import { documentPrompt, reviewPrompt } from "./standardPrompts";
 import { fieldPerceptionLexicon } from "../aiCenter/fieldLexicon";
+import { normalizedViewerBaseUrl } from "../aiCenter/viewerIdentityRoute";
 import { requireExistingViewerIdentity } from "../aiCenter/viewerIdentitySelection";
 import { sha256Text } from "../application/sha256";
 import { profileGenerationDefaults } from "../profileViewerDefaults";
@@ -154,7 +155,7 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
       const settings = resolveGenerationSettings(capabilities, requestedSettings, { provider: config.provider });
       const capacityForecast = await preflightProviderCapacity({
         config, model, inputTokens, settings, requestedOutputTokens,
-        credentialScope: viewer.credentialFingerprint, endpointScope: viewer.normalizedBaseUrl ?? "",
+        credentialScope: viewer.credentialFingerprint, endpointScope: normalizedViewerBaseUrl(config.baseUrl) ?? "",
         ...(selection.selected.length ? { discover: id => (discovery ??= discoverOpenRouterModelEndpoints(config, id)) } : {}),
       });
       const timeout = resolveProviderTimeoutPolicy(getOperationResourceProfile(operations[operation]).timeoutClass, input.timeoutMs);
@@ -189,6 +190,7 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
     version: 1,
     route: {
       provider: config.provider, providerConfigId: config.id, credentialId: config.credentialId,
+      ...(config.provider === "custom_openai" && config.stableViewerIdentity ? { transportBaseUrl: normalizedViewerBaseUrl(config.baseUrl) } : {}),
       credentialFingerprint: viewer.credentialFingerprint, normalizedBaseUrl: viewer.normalizedBaseUrl ?? null,
       modelId: model.modelId, capabilities: model.capabilities, streamingMode: streamingTransportMode(config, model.modelId),
       customOutputTokenField: config.customOutputTokenField ?? null,

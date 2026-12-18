@@ -1,4 +1,4 @@
-import { normalizedViewerBaseUrl, resolveViewerCredential } from "../../aiCenter/viewerIdentityRoute";
+import { viewerMemoryScope, resolveViewerCredential } from "../../aiCenter/viewerIdentityRoute";
 import { resolveTargetCodeMode } from "../../domain/targetCodeMode";
 import { targetCodePolicy } from "../../resources/rvLiteTargetCode";
 import { newRunGenerationSettings } from "../../providers/customCompatibility";
@@ -163,7 +163,7 @@ export function TrainingScreen({ copy, settings, profiles, workspaces, repositor
       const identities = await repository.listAiIdentities(profile.id);
       const viewer = credential.ok && identities.find(identity => identity.role === "viewer" && identity.routeStatus === "available"
         && identity.providerConfigId === provider.id && identity.modelRoute === viewerModel.route
-        && identity.provider === provider.provider && (identity.normalizedBaseUrl ?? undefined) === normalizedViewerBaseUrl(provider.baseUrl)
+        && identity.provider === provider.provider && (identity.normalizedBaseUrl ?? undefined) === viewerMemoryScope(provider, viewerModel.modelId)
         && identity.modelId === viewerModel.modelId && identity.credentialFingerprint === credential.value);
       if (!viewer) throw new Error(pl ? "Brak zapisanej tożsamości tego Viewera." : "This Viewer does not have a saved identity.");
       onOpenDreaming(profile.id, viewer.id);

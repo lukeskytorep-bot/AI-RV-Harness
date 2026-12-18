@@ -62,6 +62,8 @@ function setupWithModels(providerModels: ProviderModel[], viewerModelId: string)
     providerKind: provider.provider,
     providerLabel: provider.label,
     apiKey: "",
+    rvActivityHeaders: false, setRvActivityHeaders: vi.fn(),
+    stableViewerIdentity: false, setStableViewerIdentity: vi.fn(),
     baseUrl: "",
     blackboxManualModelId: "",
     blackboxManualModelRequired: false,

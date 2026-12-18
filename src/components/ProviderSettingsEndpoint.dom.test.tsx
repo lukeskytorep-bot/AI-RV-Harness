@@ -25,6 +25,11 @@ it("edits the Custom endpoint through native IPC and retains the separate key re
   const repository = {
     listProviderConfigs: async () => [{ ...custom }, other],
     listProviderModels: async () => [],
+    updateProviderCustomOutputTokenField: vi.fn(),
+    updateProviderCustomStreamingEnabled: vi.fn(),
+    updateProviderCustomCompatibilityProfile: vi.fn(),
+    updateProviderStableViewerIdentity: vi.fn(async (_id: string, value: boolean) => { custom.stableViewerIdentity = value; }),
+    updateProviderRvActivityHeaders: vi.fn(async (_id: string, value: boolean) => { custom.rvActivityHeaders = value; }),
     updateProviderCredentialMetadata: vi.fn(),
     replaceProviderModels: vi.fn(),
     updateProviderConnectionStatus: vi.fn(),
@@ -50,6 +55,26 @@ it("edits the Custom endpoint through native IPC and retains the separate key re
     await act(async () => root.render(<ProviderSettings copy={copy} repository={repository} section="providers" language="pl" />));
     expect(host.querySelectorAll(`button[title="${copy.customWireSettings}"]`)).toHaveLength(1);
     let dialog = await open();
+    const rvBox = () => Array.from(dialog.querySelectorAll<HTMLInputElement>("input[type=checkbox]"))
+      .find(box => box.parentElement?.textContent?.includes("RV Activity Headers"))!;
+    const stableBox = () => Array.from(dialog.querySelectorAll<HTMLInputElement>("input[type=checkbox]"))
+      .find(box => box.parentElement?.textContent?.includes("Stała tożsamość"))!;
+    expect(stableBox().checked).toBe(false);
+    await act(async () => stableBox().click());
+    await submit(stableBox().form!);
+    expect(repository.updateProviderStableViewerIdentity).toHaveBeenCalledWith("custom", true);
+    dialog = await open();
+    expect(stableBox().checked).toBe(true);
+    expect(rvBox().checked).toBe(false);
+    await act(async () => rvBox().click());
+    await submit(rvBox().form!);
+    expect(repository.updateProviderRvActivityHeaders).toHaveBeenCalledWith("custom", true);
+    dialog = await open();
+    expect(rvBox().checked).toBe(true);
+    await act(async () => rvBox().click());
+    await submit(rvBox().form!);
+    expect(repository.updateProviderRvActivityHeaders).toHaveBeenCalledWith("custom", false);
+    dialog = await open();
     const url = dialog.querySelector<HTMLInputElement>("input[type=url]")!;
     expect(url.value).toBe(oldUrl);
     expect(dialog.querySelector("input[type=password]")).toBeNull();
