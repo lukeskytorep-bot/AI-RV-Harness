@@ -1,6 +1,5 @@
 import {
   replayFingerprintsCompatible,
-  validateContinuationRequestBudget,
   validateProviderContinuationState,
   type ContinuationValidationCode,
   type ProviderContinuationState,
@@ -81,10 +80,4 @@ export function validateOllamaReplayForRequest(input: {
     return { ok: false, issue: { code: "incompatible_replay", message: "continuation state is not compatible with the current Ollama native route" } };
   }
   return { ok: true, state: checked.value };
-}
-
-export function validateOllamaReplayBudget(states: readonly ProviderContinuationState[]): { ok: true } | { ok: false; issue: OllamaContinuationIssue } {
-  const checked = validateContinuationRequestBudget(states);
-  if (checked.ok === false) return { ok: false, issue: { code: checked.code, message: checked.message } };
-  return { ok: true };
 }

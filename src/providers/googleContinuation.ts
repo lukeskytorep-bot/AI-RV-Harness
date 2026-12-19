@@ -1,6 +1,5 @@
 import {
   replayFingerprintsCompatible,
-  validateContinuationRequestBudget,
   validateProviderContinuationState,
   type ContinuationValidationCode,
   type ProviderContinuationState,
@@ -85,10 +84,4 @@ export function validateGoogleReplayForRequest(input: {
     return { ok: false, issue: { code: "incompatible_replay", message: "continuation state is not compatible with the current Google native route" } };
   }
   return { ok: true, state: checked.value };
-}
-
-export function validateGoogleReplayBudget(states: readonly ProviderContinuationState[]): { ok: true } | { ok: false; issue: GoogleContinuationIssue } {
-  const checked = validateContinuationRequestBudget(states);
-  if (checked.ok === false) return { ok: false, issue: { code: checked.code, message: checked.message } };
-  return { ok: true };
 }

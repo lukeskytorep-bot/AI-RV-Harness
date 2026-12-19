@@ -1,7 +1,6 @@
 import {
   CONTINUATION_LIMITS_V1,
   replayFingerprintsCompatible,
-  validateContinuationRequestBudget,
   validateProviderContinuationState,
   type ContinuationValidationCode,
   type ProviderContinuationState,
@@ -135,13 +134,4 @@ export function validateOpenRouterReplayForRequest(input: {
     return { ok: false, issue: { code: "incompatible_replay", message: "continuation state is not compatible with the current OpenRouter route" } };
   }
   return { ok: true, state: checked.value };
-}
-
-export function validateOpenRouterReplayBudget(states: readonly ProviderContinuationState[]): { ok: true } | { ok: false; issue: OpenRouterContinuationIssue } {
-  const checked = validateContinuationRequestBudget(states);
-  if (checked.ok === false) return {
-    ok: false,
-    issue: { code: checked.code, message: continuationValidationMessageForStage(checked.message, "replay_validation") },
-  };
-  return { ok: true };
 }

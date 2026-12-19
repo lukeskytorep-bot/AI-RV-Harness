@@ -1,6 +1,5 @@
 import {
   replayFingerprintsCompatible,
-  validateContinuationRequestBudget,
   validateProviderContinuationState,
   type ContinuationValidationCode,
   type ProviderContinuationState,
@@ -78,10 +77,4 @@ export function validateAnthropicReplayForRequest(input: {
     return { ok: false, issue: { code: "incompatible_replay", message: "continuation state is not compatible with the current Anthropic native route" } };
   }
   return { ok: true, state: checked.value };
-}
-
-export function validateAnthropicReplayBudget(states: readonly ProviderContinuationState[]): { ok: true } | { ok: false; issue: AnthropicContinuationIssue } {
-  const checked = validateContinuationRequestBudget(states);
-  if (checked.ok === false) return { ok: false, issue: { code: checked.code, message: checked.message } };
-  return { ok: true };
 }
