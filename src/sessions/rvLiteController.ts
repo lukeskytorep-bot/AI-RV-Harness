@@ -1,3 +1,4 @@
+import { buildRvSystemPromptSnapshot } from "./rvSystemPromptSnapshot";
 import { assertSessionTargetCodeBinding, captureSessionTargetCodeContract, validateSessionTargetCodeContract } from "./targetCodeContract";
 import { assertTargetCodeAbsent, resolveTargetCodeMode, type TargetCodeMode } from "../domain/targetCodeMode";
 import { renderResearchTargetCodeSteps, renderProfileTargetCodeSteps, targetCodePolicy, assertTargetCodePolicy, verifyTargetCodeTemplates, type TargetCodePolicy } from "../resources/rvLiteTargetCode";
@@ -12,12 +13,6 @@ import { ProviderCallError } from "../providers/providerError";
 import type { StreamWorkflowContext } from "../providers/streamPresentation";
 import type { GenerationSettings, ProviderChatResponse, ProviderConfig, ProviderMessage, ProviderModel, ProviderStreamEvent } from "../providers/types";
 import { getRvLite, renderRvLiteSteps, type RvLiteProtocolResource } from "../resources/protocolRegistry";
-import {
-  lockedViewerIdentity,
-  lockedViewerBaseVocabulary,
-  LOCKED_IDENTITY_VERSION,
-  LOCKED_BASE_VOCABULARY_VERSION,
-} from "../resources/systemPrompts";
 import type { AppRepository } from "../storage/repository";
 import { buildAutomaticTargetReveal, targetHasSupportedReveal } from "../targets/service";
 import type { TargetRecord } from "../targets/types";
@@ -373,21 +368,7 @@ async function runAutomaticRvLiteSessionOwned(input: AutomaticRvLiteRunInput): P
     },
     controllerPrompt: { id: "rv-lite-four-call-controller", version: "1.0.0", language: input.sessionLanguage },
     ...(!input.researchContext && input.rvSystemPrompt ? {
-      rvSystemPrompt: {
-        id: input.rvSystemPrompt.id,
-        version: input.rvSystemPrompt.version,
-        language: input.sessionLanguage,
-        contentSha256: input.rvSystemPrompt.contentSha256,
-        fullContent: input.rvSystemPrompt.content,
-        lockedBlocks: [
-          { id: "locked-viewer-identity", version: LOCKED_IDENTITY_VERSION, contentSha256: await sha256Text(lockedViewerIdentity(input.sessionLanguage)), fullContent: lockedViewerIdentity(input.sessionLanguage) },
-          ...(input.rvSystemPrompt.baseVocabularyEnabled === false ? [] : [
-            { id: "locked-viewer-base-vocabulary", version: LOCKED_BASE_VOCABULARY_VERSION, contentSha256: await sha256Text(lockedViewerBaseVocabulary(input.sessionLanguage)), fullContent: lockedViewerBaseVocabulary(input.sessionLanguage) },
-          ]),
-        ],
-        ...(input.rvSystemPrompt.baseVocabularyEnabled === false ? { baseVocabularyEnabled: false as const } : {}),
-        ...(input.rvSystemPrompt.fieldGuide ? { fieldGuide: input.rvSystemPrompt.fieldGuide } : {}),
-      },
+      rvSystemPrompt: await buildRvSystemPromptSnapshot(input.rvSystemPrompt, input.sessionLanguage, sha256Text),
     } : {}),
     ...(!input.researchContext && input.viewerNotes ? { viewerNotes: input.viewerNotes } : {}),
     ...(!input.researchContext && input.researchConditionInstruction ? {

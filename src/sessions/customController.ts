@@ -1,3 +1,4 @@
+import { buildRvSystemPromptSnapshot } from "./rvSystemPromptSnapshot";
 import { withAutomaticWorkflow, withRvWorkflow } from "../application/workflowOwnership";
 import { focusResumeMetrics, prepareSessionFocus, focusSnapshotFields, focusFingerprint, startFocusPass, completeFocusPass } from "./sessionFocusLifecycle";
 import { focusFeedbackIntroduction, focusTranscriptContent, focusPasses, focusMetadata, focusOpening, type SessionFocusPlan } from "./sessionFocus";
@@ -20,12 +21,6 @@ import { withEstimatedCost } from "./costGuard";
 import { sanitizeRepetitiveOutput } from "./repetitionGuard";
 import { callViewerWithOutputRecovery, viewerOutputAcceptedMetadata, viewerOutputAttemptMetadata, viewerDispatchOutcome, viewerFailureMetadata, VIEWER_OUTPUT_INITIAL_TOKENS, VIEWER_OUTPUT_POLICY_VERSION, VIEWER_OUTPUT_RECOVERY_TOKENS } from "./viewerOutputRecovery";
 import { buildViewerStepId, resolveViewerResumeStart, viewerRequestFingerprintInput } from "./viewerResumeLedger";
-import {
-  LOCKED_IDENTITY_VERSION,
-  LOCKED_BASE_VOCABULARY_VERSION,
-  lockedViewerIdentity,
-  lockedViewerBaseVocabulary,
-} from "../resources/systemPrompts";
 import { viewerNotesSystemBlock } from "../aiCenter/viewerNotes";
 import type { ViewerNotesSessionSnapshot } from "../aiCenter/types";
 import { createSessionStreamPreviewHandler, type SessionStreamPreview } from "./streamingPreview";
@@ -205,21 +200,7 @@ async function runAutomaticCustomSessionOwned(input: AutomaticCustomRunInput): P
     },
     controllerPrompt: { id: "custom-protocol-controller", version: "1.0.0", language: input.sessionLanguage },
     ...(input.rvSystemPrompt ? {
-      rvSystemPrompt: {
-        id: input.rvSystemPrompt.id,
-        version: input.rvSystemPrompt.version,
-        language: input.sessionLanguage,
-        contentSha256: input.rvSystemPrompt.contentSha256,
-        fullContent: input.rvSystemPrompt.content,
-        lockedBlocks: [
-          { id: "locked-viewer-identity", version: LOCKED_IDENTITY_VERSION, contentSha256: await sha256Text(lockedViewerIdentity(input.sessionLanguage)), fullContent: lockedViewerIdentity(input.sessionLanguage) },
-          ...(input.rvSystemPrompt.baseVocabularyEnabled === false ? [] : [
-            { id: "locked-viewer-base-vocabulary", version: LOCKED_BASE_VOCABULARY_VERSION, contentSha256: await sha256Text(lockedViewerBaseVocabulary(input.sessionLanguage)), fullContent: lockedViewerBaseVocabulary(input.sessionLanguage) },
-          ]),
-        ],
-        ...(input.rvSystemPrompt.baseVocabularyEnabled === false ? { baseVocabularyEnabled: false as const } : {}),
-        ...(input.rvSystemPrompt.fieldGuide ? { fieldGuide: input.rvSystemPrompt.fieldGuide } : {}),
-      },
+      rvSystemPrompt: await buildRvSystemPromptSnapshot(input.rvSystemPrompt, input.sessionLanguage, sha256Text),
     } : {}),
     ...(input.viewerNotes ? { viewerNotes: input.viewerNotes } : {}),
     revealSource: input.automaticTarget ? "automatic" : "external",

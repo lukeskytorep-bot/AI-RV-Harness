@@ -1,3 +1,4 @@
+import { buildRvSystemPromptSnapshot } from "./rvSystemPromptSnapshot";
 import { assertSessionTargetCodeBinding, captureSessionTargetCodeContract, validateSessionTargetCodeContract } from "./targetCodeContract";
 import { assertTargetCodeAbsent, resolveTargetCodeMode, type TargetCodeMode } from "../domain/targetCodeMode";
 import { freezeTelepathicTargetCode, restoreTelepathicTargetCode, telepathicTargetCodePolicy } from "./telepathicTargetCode";
@@ -15,10 +16,6 @@ import type { TelepathicProtocolResource } from "../resources/protocolRegistry";
 import {
   buildEffectiveTelepathicMonitorPrompt,
   lockedTelepathicMonitorExecution,
-  lockedViewerIdentity,
-  lockedViewerBaseVocabulary,
-  LOCKED_IDENTITY_VERSION,
-  LOCKED_BASE_VOCABULARY_VERSION,
   LOCKED_TELEPATHIC_MONITOR_EXECUTION_VERSION,
 } from "../resources/systemPrompts";
 import type { AppRepository } from "../storage/repository";
@@ -274,21 +271,7 @@ async function runAutomaticTelepathicSessionOwned(input: AutomaticTelepathicRunI
       },
     } : {}),
     ...(input.rvSystemPrompt ? {
-      rvSystemPrompt: {
-        id: input.rvSystemPrompt.id,
-        version: input.rvSystemPrompt.version,
-        language: input.sessionLanguage,
-        contentSha256: input.rvSystemPrompt.contentSha256,
-        fullContent: input.rvSystemPrompt.content,
-        lockedBlocks: [
-          { id: "locked-viewer-identity", version: LOCKED_IDENTITY_VERSION, contentSha256: await sha256Text(lockedViewerIdentity(input.sessionLanguage)), fullContent: lockedViewerIdentity(input.sessionLanguage) },
-          ...(input.rvSystemPrompt.baseVocabularyEnabled === false ? [] : [
-            { id: "locked-viewer-base-vocabulary", version: LOCKED_BASE_VOCABULARY_VERSION, contentSha256: await sha256Text(lockedViewerBaseVocabulary(input.sessionLanguage)), fullContent: lockedViewerBaseVocabulary(input.sessionLanguage) },
-          ]),
-        ],
-        ...(input.rvSystemPrompt.baseVocabularyEnabled === false ? { baseVocabularyEnabled: false as const } : {}),
-        ...(input.rvSystemPrompt.fieldGuide ? { fieldGuide: input.rvSystemPrompt.fieldGuide } : {}),
-      },
+      rvSystemPrompt: await buildRvSystemPromptSnapshot(input.rvSystemPrompt, input.sessionLanguage, sha256Text),
     } : {}),
     ...(input.viewerNotes ? { viewerNotes: input.viewerNotes } : {}),
     revealSource: input.automaticTarget ? "automatic" : "external",
