@@ -54,6 +54,7 @@ it("edits the Custom endpoint through native IPC and retains the separate key re
   try {
     await act(async () => root.render(<ProviderSettings copy={copy} repository={repository} section="providers" language="pl" />));
     expect(host.querySelectorAll(`button[title="${copy.customWireSettings}"]`)).toHaveLength(1);
+    expect(host.textContent).not.toContain("Starsze połączenia Ollama");
     let dialog = await open();
     const rvBox = () => Array.from(dialog.querySelectorAll<HTMLInputElement>("input[type=checkbox]"))
       .find(box => box.parentElement?.textContent?.includes("RV Activity Headers"))!;

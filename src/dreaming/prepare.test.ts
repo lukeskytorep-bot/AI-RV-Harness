@@ -201,6 +201,37 @@ describe("Dreaming preparation", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it("lets a Custom server check unknown limits while respecting reported ceilings", async () => {
+    const { input, model, addSession } = fixtures("custom_openai");
+    addSession("review", "2026-11-25");
+    delete model.capabilities.contextTokens;
+    delete model.capabilities.maxOutputTokens;
+    const plan = await prepareDreaming(input);
+    expect(plan.blockers).toEqual([]);
+    expect(plan.preparation.resources.budgets.every(b => b.unconfirmedContext)).toBe(true);
+    model.capabilities.maxOutputTokens = 100;
+    expect((await prepareDreaming(input)).blockers).toContain("capacity");
+    delete model.capabilities.maxOutputTokens;
+    model.capabilities.contextTokens = 100;
+    expect((await prepareDreaming(input)).blockers).toContain("capacity");
+    const retry = plan.preparation.resources.budgets.find(b => b.operation === "review" && b.slot === 1)!;
+    model.capabilities.contextTokens = retry.requiredContext - 1;
+    const adjusted = await prepareDreaming(input);
+    expect(adjusted.preparation.resources.budgets.some(b => b.checkAtDispatch)).toBe(true);
+  });
+
+  it("still excludes missing review, missing reveal and unfinished blind sessions", async () => {
+    const { input, store, sessions, events, addSession } = fixtures("custom_openai");
+    for (const id of ["no-review", "no-reveal", "blind"]) addSession(id, "2026-11-25");
+    Object.assign(sessions[0], {state: "Revealed", completedAt: undefined});
+    events.set("no-review", []);
+    Object.assign(store, { getReveal: async (id: string) => id === "no-reveal" ? null : {} });
+    Object.assign(sessions[2], { state: "AwaitingReveal" });
+    const preview = await prepareDreaming(input);
+    expect(preview.selection.excluded.map(e => e.reason).sort()).toEqual(["incomplete", "missing_reveal", "missing_review"]);
+    expect(preview.blockers).toContain("sources");
+  });
+
   it("blocks unverified capacity and an empty source selection before persisting", async () => {
     const { input, addSession, model, create } = fixtures();
     expect((await prepareDreaming(input)).blockers).toContain("sources");
@@ -234,10 +265,15 @@ describe("DREAM-6 transport acceptance matrix", () => {
     vi.unstubAllGlobals();
   });
 
-  it.each([10, 20, 30] as const)("runs %i sources with the full lexicon through saved memory", async requestedSessions => {
-    const fixture = fixtures();
+  it.each([[10, false], [20, false], [30, false], [10, true]] as const)("runs %i sources with the full lexicon through saved memory, Custom=%s", async (requestedSessions, custom) => {
+    const fixture = fixtures(custom ? "custom_openai" : "openai");
     const { model, config, identity, store, sessions, events, addSession } = fixture;
     model.capabilities.contextTokens = 175_000;
+    if (custom) {
+      delete model.capabilities.contextTokens;
+      delete model.capabilities.maxOutputTokens;
+      model.capabilities.source = "compatibility";
+    }
     let writes = Promise.resolve();
     vi.stubGlobal("navigator", { locks: { request: (_name: string, _options: LockOptions, callback: (lock: object) => Promise<unknown>) => {
       const next = writes.then(() => callback({}));
@@ -256,6 +292,10 @@ describe("DREAM-6 transport acceptance matrix", () => {
     for (let index = 1; index <= 30; index++) {
       const id = `review-${String(index).padStart(2, "0")}`;
       addSession(id, "2026-11-25");
+      if (custom && index <= 2) {
+        Object.assign(sessions.at(-1)!, { state: "Revealed", completedAt: undefined, updatedAt: "2026-11-26" });
+        if (index === 2) events.get(id)!.push({ eventType: "RV_USER_FINISHED", sequenceNumber: 3 } as SessionEventRecord);
+      }
       const content = `${id}: retain the exception when the cues disagree. ` + "archive observation ".repeat(750).trim();
       sessions.at(-1)!.postRevealTranscript = serializePostRevealTurn("assistant", content);
       events.get(id)![0].content = content;
@@ -273,6 +313,7 @@ describe("DREAM-6 transport acceptance matrix", () => {
     expect(preview.preparation.resources.promptVersion).toBe(2);
     expect(preview.preparation.resources.sourceBatches.flat()).toEqual(preview.selection.selected);
     expect(preview.selection.selected).toHaveLength(requestedSessions);
+    if (custom) expect(preview.selection.selected.slice(0, 2)).toEqual(["review-01", "review-02"]);
     const run = await startPreparedDreaming(input, preview);
     const delivered: string[] = [];
     const measured: Array<{ step: string; input: number; outputLimit: number }> = [];

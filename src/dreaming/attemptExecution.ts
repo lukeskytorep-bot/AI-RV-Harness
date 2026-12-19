@@ -48,7 +48,7 @@ async function preflightAttempt(repository: AppRepository, run: DreamingRun, key
     ? key.slot === 0 ? ANALYTICAL_OUTPUT_INITIAL_TOKENS : ANALYTICAL_OUTPUT_RECOVERY_TOKENS
     : learningObjectOutputAllowance(capacityTokens, key.slot === 2 ? 1 : key.slot, "training_reveal");
   const budget = preparation.resources.budgets.find(item => item.operation === (key.operation === "hypotheses_repair" ? "review" : key.operation) && item.slot === (key.slot === 2 ? 1 : key.slot));
-  if (!budget || (!budget.verified && !budget.unconfirmedOutput) || budget.requestedOutputTokens !== maximum || budget.settings.requested.maxOutputTokens !== maximum
+  if (!budget || (!budget.verified && !budget.unconfirmedOutput && !(config.provider === "custom_openai" && (budget.unconfirmedContext || budget.checkAtDispatch))) || budget.requestedOutputTokens !== maximum || budget.settings.requested.maxOutputTokens !== maximum
     || (config.provider === "openrouter" && !budget.routing?.only?.length)) {
     throw new Error("Dreaming output budget was not verified at preparation.");
   }
@@ -59,7 +59,7 @@ async function preflightAttempt(repository: AppRepository, run: DreamingRun, key
     throw new Error("Dreaming effective model settings changed after preparation.");
   }
   const capacity = await preflightProviderCapacity({
-    config, model, settings, requestedOutputTokens: maximum,
+    dreaming: true, config, model, settings, requestedOutputTokens: maximum,
     inputTokens: estimateProviderInputTokens(messages).estimatedInputTokens,
     credentialScope: viewer.credentialFingerprint, endpointScope: config.baseUrl ?? "",
     ...(config.provider === "openrouter" ? {
@@ -67,7 +67,9 @@ async function preflightAttempt(repository: AppRepository, run: DreamingRun, key
       requireFreshDiscovery: true, existingRouting: budget.routing,
     } : {}),
   });
-  if (!capacity.verified && !(budget.unconfirmedOutput && capacity.unconfirmedOutput)) throw new Error("Dreaming payload no longer fits the frozen provider route.");
+  const advisory = (budget.unconfirmedOutput || budget.checkAtDispatch || budget.unconfirmedContext) && capacity.unconfirmedOutput
+    || budget.unconfirmedContext && capacity.unconfirmedContext;
+  if (!capacity.verified && !advisory) throw new Error("Dreaming payload no longer fits the frozen provider route.");
   return { config, modelId: model.modelId, capabilities: model.capabilities, settings, routing: capacity.routing, timeoutMs: preparation.resources.timeoutMs };
 }
 

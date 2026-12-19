@@ -154,17 +154,24 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
         ? { ...model.capabilities, maxOutputTokens: undefined } : model.capabilities;
       const settings = resolveGenerationSettings(capabilities, requestedSettings, { provider: config.provider });
       const capacityForecast = await preflightProviderCapacity({
-        config, model, inputTokens, settings, requestedOutputTokens,
+        dreaming: true, config, model, inputTokens, settings, requestedOutputTokens,
         credentialScope: viewer.credentialFingerprint, endpointScope: normalizedViewerBaseUrl(config.baseUrl) ?? "",
         ...(selection.selected.length ? { discover: id => (discovery ??= discoverOpenRouterModelEndpoints(config, id)) } : {}),
       });
       const timeout = resolveProviderTimeoutPolicy(getOperationResourceProfile(operations[operation]).timeoutClass, input.timeoutMs);
-      return { operation, slot, inputTokens, requestedOutputTokens, settings, timeout, ...capacityForecast };
+      // Recovery contains the actual previous reply, often much shorter than its maximum.
+      const checkAtDispatch = config.provider === "custom_openai" && slot === 1
+        && capabilities.contextTokens !== undefined && capabilities.contextTokens < capacityForecast.requiredContext
+        && capabilities.contextTokens >= capacityForecast.requiredContext - requested(0)
+        && capabilities.inputModalities.includes("text") && capabilities.outputModalities.includes("text")
+        && capacityForecast.effectiveOutputTokens === requestedOutputTokens;
+      return { operation, slot, inputTokens, requestedOutputTokens, settings, timeout, ...capacityForecast,
+        ...(checkAtDispatch ? { checkAtDispatch: true as const } : {}) };
     })));
   };
   let batches = selection.selected.length ? [selection.selected] : [];
   let budgets = await pathBudgets(sourceTokens.reduce((sum, value) => sum + value, 0));
-  const fits = (budget: DreamingPathBudget) => budget.verified || budget.unconfirmedOutput === true;
+  const fits = (budget: DreamingPathBudget) => budget.verified || budget.unconfirmedOutput === true || budget.unconfirmedContext === true || budget.checkAtDispatch === true;
   // With multiple batches, reserve one of the four turns for synthesis.
   for (let count = 2; count < DREAMING_MAX_REVIEW_TURNS && selection.selected.length >= count
     && budgets.filter(budget => budget.operation !== "review").every(fits) && !budgets.every(fits); count++) {

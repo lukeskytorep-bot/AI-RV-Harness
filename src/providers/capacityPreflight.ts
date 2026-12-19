@@ -17,6 +17,7 @@ export async function preflightProviderCapacity(input: {
   discover?: OpenRouterEndpointDiscovery;
   existingRouting?: OpenRouterProviderRouting;
   requireFreshDiscovery?: boolean;
+  dreaming?: boolean;
 }) {
   const { config, model, inputTokens, settings, requestedOutputTokens } = input;
   const envelope = createOpenRouterCapacityEnvelope({ estimatedInputTokens: inputTokens, settings });
@@ -53,6 +54,8 @@ export async function preflightProviderCapacity(input: {
   const unconfirmedOutput = custom && acceptsText && contextFits && maxOutputTokens === undefined
     && (source === "provider" || source === "compatibility")
     && effectiveOutputTokens === requestedOutputTokens;
-  return { requiredContext, effectiveOutputTokens, verified: verified && effectiveOutputTokens === requestedOutputTokens,
+  const unconfirmedContext = input.dreaming && custom && acceptsText && contextTokens === undefined
+    && (maxOutputTokens === undefined || outputFits) && effectiveOutputTokens === requestedOutputTokens;
+  return { ...(unconfirmedContext ? { unconfirmedContext: true as const } : {}), requiredContext, effectiveOutputTokens, verified: verified && effectiveOutputTokens === requestedOutputTokens,
     ...(unconfirmedOutput ? { unconfirmedOutput: true as const } : {}), ...(routing ? { routing } : {}) };
 }

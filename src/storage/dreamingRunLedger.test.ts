@@ -268,6 +268,15 @@ describe.each([["SQLite", sqlite], ["Browser store with serialized Web Locks", b
   });
 });
 
+it("accepts a user-closed Revealed session without completed_at and keeps its original state", async () => {
+  const { source, reopen } = sqlite();
+  source.exec("UPDATE rv_sessions SET state='Revealed',completed_at=NULL WHERE id='s'; INSERT INTO session_events(id,session_id,sequence_number,event_type,role,created_at) VALUES('stop','s',2,'RV_USER_FINISHED','controller','t')");
+  const runs = new DreamingRuns(reopen(), () => baseTime);
+  await runs.create(scope, "closed", snapshot);
+  expect(source.prepare("SELECT state, completed_at FROM rv_sessions WHERE id='s'").get()).toMatchObject({state:"Revealed",completed_at:null});
+  await expect(runs.create(scope, "forged", { ...snapshot, sources: [{ ...snapshot.sources[0], text: "forged" }] })).rejects.toThrow("source mismatch");
+});
+
 it("validates source text, protects the frozen snapshot and removes copies on source deletion", async () => {
   const { source, reopen } = sqlite();
   const runs = new DreamingRuns(reopen(), () => baseTime);

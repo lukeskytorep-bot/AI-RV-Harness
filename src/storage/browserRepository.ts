@@ -80,7 +80,7 @@ export class BrowserRepository implements AppRepository {
     for (const [sessionId, reviews] of sources) {
       const session = await this.getRvSession(sessionId);
       if (!session || session.profileId !== profileId || session.archivedAt || session.researchProjectId
-        || session.state !== "Completed" || !session.completedAt || !await this.getReveal(sessionId)) return false;
+        || (session.state !== "Revealed" && (session.state !== "Completed" || !session.completedAt)) || !await this.getReveal(sessionId)) return false;
       const snapshot = await this.getSessionSnapshot(sessionId);
       if (!snapshot || snapshot.sessionId !== sessionId || snapshot.profileId !== profileId
         || snapshot.workspaceId !== session.workspaceId || snapshot.telepathic || snapshot.researchProjectId
@@ -89,7 +89,6 @@ export class BrowserRepository implements AppRepository {
       const notes = snapshot.viewerNotes?.aiIdentityId;
       if ((guide ?? notes) !== viewerId || (notes ?? viewerId) !== viewerId) return false;
       const events = await this.listSessionEvents(sessionId);
-      if (events.some(event => event.eventType === "RV_USER_FINISHED")) return false;
       if (!reviews.every(review => events.some(event => event.id === review.eventId && event.eventType === "POST_REVEAL_ASSISTANT"
         && event.role === "assistant" && event.content === review.text))) return false;
     }

@@ -224,8 +224,10 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
       timeoutMs,
     };
     try {
-      if (start && previewState) {
-        const run = await startPreparedDreaming(input, previewState);
+      if (start && (previewState || selectedViewer.provider === "custom_openai")) {
+        const plan = previewState ?? await prepareDreaming(input);
+        if (plan.blockers.length) { setPreview(plan); return; }
+        const run = await startPreparedDreaming(input, plan);
         setSaved(run.id);
         setPreview(undefined);
         if (run.snapshot?.preparation?.resources?.reviewProtocol === 1) {
@@ -372,9 +374,10 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
           <div className="dreaming-actions">
             <button className="secondary-button" disabled={!selectedViewer || busy || running} onClick={() => void prepare(false)}><ScanLine size={16} aria-hidden="true" />{pl ? "Próba na sucho" : "Dry run"}</button>
             {running ? <button className="stop-button" onClick={() => reviewAbort.current?.abort(new DreamingCancellation("user_stop"))}><Square size={15} aria-hidden="true" />STOP</button>
-              : <button className="primary-button" disabled={!preview || preview.blockers.length > 0 || busy} onClick={() => void prepare(true)}><Play size={16} aria-hidden="true" />Start</button>}
+              : <button className="primary-button" disabled={!selectedViewer || busy || (preview ? preview.blockers.length > 0 : selectedViewer.provider !== "custom_openai")} onClick={() => void prepare(true)}><Play size={16} aria-hidden="true" />Start</button>}
           </div>
-          {!preview && !running && <p className="dreaming-hint">{pl ? "Najpierw wykonaj próbę na sucho. Start uaktywni się po sprawdzeniu warunków." : "Run a dry check first. Start becomes available after validation."}</p>}
+          {!preview && !running && selectedViewer?.provider === "custom_openai" && <p className="dreaming-hint">{pl ? "Start sam sprawdzi dane. Próba na sucho jest opcjonalna. Przy nieznanym limicie serwer może odrzucić żądanie." : "Start checks the data automatically. Dry run is optional. The server may reject a request if its limits are unknown."}</p>}
+          {!preview && !running && selectedViewer?.provider !== "custom_openai" && <p className="dreaming-hint">{pl ? "Najpierw wykonaj próbę na sucho. Start uaktywni się po sprawdzeniu warunków." : "Run a dry check first. Start becomes available after validation."}</p>}
           {busy && !running && <p role="status" className="dreaming-hint">{pl ? "Sprawdzanie danych…" : "Checking inputs…"}</p>}
           {error && <p role="alert" className="provider-error dreaming-error">{error}</p>}
         </section>
@@ -392,6 +395,7 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
             <div className="dreaming-document"><NotebookPen size={20} aria-hidden="true" /><div><strong>Viewer Notes</strong><small>{number(preview.preparation.memory.viewerNotes.capacityTokens)} {pl ? "tokenów pojemności" : "token capacity"}</small></div></div>
           </div>
           {preview.blockers.length > 0 && <ul className="dreaming-blockers" role="status">{preview.blockers.map(blocker => <li key={blocker}><AlertTriangle size={15} aria-hidden="true" />{blockers[blocker]}</li>)}</ul>}
+            {preview.preparation.resources.budgets.some(budget => budget.unconfirmedContext) && <p role="status">{pl ? "Serwer nie podał limitu kontekstu. Możesz rozpocząć Dreaming." : "Context limit unknown. You can start Dreaming."}</p>}
             {preview.preparation.resources.budgets.some(budget => budget.unconfirmedOutput) && <p role="status">
             {pl ? "Provider podał pojemność kontekstu. Limit odpowiedzi pozostaje nieznany i provider może odrzucić żądanie."
               : "The provider reported its context window. The output limit is unknown and the provider may reject the request."}
@@ -408,7 +412,8 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
           <details className="dreaming-disclosure"><summary>{pl ? "Diagnostyka przygotowania" : "Preparation diagnostics"}</summary>
             <dl className="dreaming-technical"><dt>{pl ? "Trasa" : "Route"}</dt><dd>{preview.snapshot.modelRoute}</dd><dt>{pl ? "Wybrane sesje" : "Selected sessions"}</dt><dd>{preview.selection.selected.length}</dd><dt>{pl ? "Zamrożone zdarzenia dowodowe" : "Frozen evidence events"}</dt><dd>{preview.snapshot.sources?.length ?? 0}</dd><dt>Field Guide ID</dt><dd>{preview.preparation.memory.fieldGuide.versionId ?? "—"}</dd><dt>Viewer Notes ID</dt><dd>{preview.preparation.memory.viewerNotes.versionId ?? "—"}</dd><dt>{pl ? "Maks. tur" : "Max. turns"}</dt><dd>{preview.preparation.resources.maxReviewTurns}</dd></dl>
             {preview.selection.excluded.length > 0 && <p><small>{pl ? "Wykluczenia według przyczyny: " : "Exclusions by reason: "}{Object.keys(exclusions).map(reason => { const count = preview.selection.excluded.filter(item => item.reason === reason).length; return count ? `${exclusions[reason as keyof typeof exclusions]}: ${count}` : null; }).filter(Boolean).join(" · ")}</small></p>}
-            <ul className="dreaming-evidence-list">{preview.preparation.resources.budgets.map(budget => <li key={`${budget.operation}:${budget.slot}`}><strong>{operationLabel(budget.operation)} · {pl ? "próba" : "attempt"} {budget.slot + 1}</strong><br />{pl ? "Wyjście żądane / efektywne" : "Requested / effective output"} {number(budget.requestedOutputTokens)} / {budget.effectiveOutputTokens == null ? "—" : number(budget.effectiveOutputTokens)} · {pl ? "kontekst" : "context"} {number(budget.requiredContext)}{budget.unconfirmedOutput && (pl ? " (ostrzegawczo: niepotwierdzony)" : " (advisory: unconfirmed)")}{!budget.verified && !budget.unconfirmedOutput && (pl ? " (niepotwierdzony)" : " (unverified)")} · {pl ? "limit czasu" : "timeout"} {Math.round((preview.preparation.route.streamingMode === "streaming" ? budget.timeout.absoluteEmergencyTimeoutMs : budget.timeout.nonStreamingTimeoutMs) / 1000)} s</li>)}</ul>
+            <p>{pl ? "Prognoza obejmuje zapas na odpowiedź i 1024 tokeny marginesu. Przy poprawce wejście uwzględnia maksymalną długość poprzedniej odpowiedzi. Faktyczne zużycie może być niższe." : "Forecasts include an output allowance and a 1,024 token margin. Retry input assumes a maximum-length previous reply. Actual usage may be lower."}</p>
+            <ul className="dreaming-evidence-list">{preview.preparation.resources.budgets.map(budget => <li key={`${budget.operation}:${budget.slot}`}><strong>{operationLabel(budget.operation)} · {pl ? "próba" : "attempt"} {budget.slot + 1}</strong><br />{pl ? "Szacowane wejście" : "Estimated input"} {number(budget.inputTokens)} · {pl ? "Wyjście żądane / efektywne" : "Requested / effective output"} {number(budget.requestedOutputTokens)} / {budget.effectiveOutputTokens == null ? "—" : number(budget.effectiveOutputTokens)} · {pl ? "prognoza z rezerwą" : "forecast including reserve"} {number(budget.requiredContext)}{budget.checkAtDispatch && (pl ? " (do sprawdzenia przed poprawką)" : " (checked before retry)") }{budget.unconfirmedOutput && (pl ? " (ostrzegawczo: niepotwierdzony)" : " (advisory: unconfirmed)")}{!budget.verified && !budget.unconfirmedOutput && !budget.checkAtDispatch && (pl ? " (niepotwierdzony)" : " (unverified)")} · {pl ? "limit czasu" : "timeout"} {Math.round((preview.preparation.route.streamingMode === "streaming" ? budget.timeout.absoluteEmergencyTimeoutMs : budget.timeout.nonStreamingTimeoutMs) / 1000)} s</li>)}</ul>
             <details className="dreaming-disclosure"><summary>{pl ? "Kontrakt przebiegu" : "Run contract"}</summary><pre>{preview.preparation.resources.controllerInstruction}</pre></details>
           </details>
         </section>}

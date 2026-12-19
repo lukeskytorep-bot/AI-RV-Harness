@@ -82,6 +82,14 @@ it("requires a fresh dry run after a changed guide without asking for a language
 
     await click("Start");
     expect(persist).toHaveBeenCalledOnce();
+    await act(async () => root.render(<DreamingPanel key="custom"
+      repository={{} as AppRepository} profile={{ id: "p", name: "Profile", createdAt: "t", updatedAt: "t" }}
+      viewers={[{ id: "viewer", provider: "custom_openai", modelDisplayName: "Viewer" } as AiIdentity]}
+      sessionLanguage="en" interfaceLanguage="en" timeoutMs={120_000}
+    />));
+    expect(button("Start").disabled).toBe(false);
+    await click("Start");
+    expect(persist).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => root.unmount());
     environment.IS_REACT_ACT_ENVIRONMENT = previous;

@@ -18,10 +18,10 @@ it.each(["en","pl"] as const)("%s: active Cloud uses ordinary controls, no diagn
   await act(async()=>root.render(<ProviderSettings language={language} copy={copy} repository={repository} section="providers"/>));
   expect(host.textContent).toContain("Cloud account");expect(host.textContent).not.toMatch(/Multi-turn test|Test wieloturowości/);
   expect(listNativeConnections).not.toHaveBeenCalled();
-  expect(host.querySelector("details")?.open).toBe(false);
+  expect(host.querySelector("details")).toBeNull();
   await act(async()=>[...host.querySelectorAll("button")].find(b=>b.textContent===copy.addProvider)!.click());
   const select=host.querySelector<HTMLSelectElement>("[role=dialog] select")!;
-  expect([...select.options].some(o=>o.value==="ollama_cloud" && o.textContent==="Ollama Cloud")).toBe(true);
+  expect([...select.options].some(o=>o.value==="ollama_cloud" && o.textContent==="Ollama Cloud (native API)")).toBe(true);
   await act(async()=>{select.value="ollama_cloud";select.dispatchEvent(new Event("change",{bubbles:true}));});
   expect(host.querySelector("[role=dialog] input[type=password]")).toBeTruthy();
   expect(host.querySelector("[role=dialog] input[type=url]")).toBeNull();

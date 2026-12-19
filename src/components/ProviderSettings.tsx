@@ -1,4 +1,3 @@
-import { NativeConnectionSettings } from "./NativeConnectionSettings";
 import { Check, KeyRound, Plus, RefreshCw, Server, Settings2, ShieldCheck, Sparkles, Star, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { getCopy } from "../i18n";
@@ -20,14 +19,13 @@ export const PROVIDER_LABELS: Record<ProviderKind, string> = {
   mistral: "Mistral",
   blackbox: "Blackbox AI",
   custom_openai: "Custom OpenAI-compatible",
-  ollama_cloud: "Ollama Cloud",
+  ollama_cloud: "Ollama Cloud (native API)",
 };
 
 export function ProviderSettings({ copy, repository, section = "all", language = "en" }: { language?: "en" | "pl"; copy: Copy; repository: AppRepository | null; section?: "all" | "providers" | "models" }) {
   const [providers, setProviders] = useState<ProviderConfig[]>([]);
   const [models, setModels] = useState<ProviderModel[]>([]);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [legacyOpen, setLegacyOpen] = useState(false);
   const [rebindConfig, setRebindConfig] = useState<ProviderConfig | null>(null);
   const [wireConfig, setWireConfig] = useState<ProviderConfig | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -156,7 +154,6 @@ export function ProviderSettings({ copy, repository, section = "all", language =
 
   return (
     <>
-      {section !== "models" && repository && <details onToggle={event => setLegacyOpen(event.currentTarget.open)}><summary>{language === "pl" ? "Starsze połączenia Ollama" : "Legacy Ollama connections"}</summary>{legacyOpen && <NativeConnectionSettings language={language} onActivated={async id => { const configs = await repository.listProviderConfigs(); const active = configs.find(c => c.id === id); if (active) await refreshProviderModels(repository, active); await reload(); }} />}</details>}
       {section !== "models" && <section className="panel provider-settings wide-settings-panel">
         <div className="provider-heading">
           <div><span className="heading-orb"><KeyRound size={19} /></span><div><h2>{copy.providersApi}</h2><p>{copy.providersReady}</p></div></div>
@@ -270,6 +267,7 @@ function AddProviderDialog({ language, copy, busy, onClose, onSubmit }: { langua
           {provider === "ollama_cloud" && <p>{language === "pl" ? "Klucz zostanie wysłany do https://ollama.com, aby sprawdzić dostęp i pobrać modele. Wybierz model z listy i używaj połączenia w dostępnych trybach aplikacji." : "The key will be sent to https://ollama.com to verify access and list models. Choose a listed model and use the connection in the application workflows."}</p>}
           {(provider === "custom_openai" || provider === "blackbox") && <><label>{copy.baseUrl}<input type="url" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder={provider === "blackbox" ? "https://enterprise.blackbox.ai" : "https://example.com/v1"} required={provider === "custom_openai"} /></label>{provider === "custom_openai" && <label>{copy.customOutputTokenField}<select value={customOutputTokenField} onChange={(event) => setCustomOutputTokenField(event.target.value as "default" | CustomOpenAiOutputTokenField)}><option value="default">{copy.customOutputTokenDefault}</option><option value="max_completion_tokens">{copy.customOutputTokenCompletion}</option></select><small>{copy.customOutputTokenFieldHelp}</small></label>}</>}
           {provider === "custom_openai" && <>
+            <small>{language === "pl" ? "Dla serwera Ollama z interfejsem OpenAI podaj jego adres z końcówką /v1. Natywne API Ollama Cloud wybierzesz osobno na liście." : "For an Ollama server with an OpenAI-compatible API, enter its address ending in /v1. Ollama Cloud (native API) is a separate choice."}</small>
             <label className="checkbox-line"><input type="checkbox" checked={streamingEnabled} onChange={(event) => setStreamingEnabled(event.target.checked)} />{copy.customStreamingEnabled}</label>
             <small>{copy.customStreamingHelp}</small>
           <label className="checkbox-line"><input type="checkbox" checked={rv} onChange={event => setRv(event.target.checked)} />{copy.rvActivityHeaders}</label>

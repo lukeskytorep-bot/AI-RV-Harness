@@ -24,7 +24,7 @@ export async function selectDreamingSources(
     ]));
   const time = (value?: string) => value && Number.isFinite(Date.parse(value)) ? Date.parse(value) : 0;
   const ordered = [...new Map(sessions.map(session => [session.id, session])).values()]
-    .sort((a, b) => time(b.completedAt) - time(a.completedAt) || (a.id < b.id ? -1 : a.id === b.id ? 0 : 1));
+    .sort((a, b) => time(b.completedAt ?? b.updatedAt) - time(a.completedAt ?? a.updatedAt) || (a.id < b.id ? -1 : a.id === b.id ? 0 : 1));
   const selected: string[] = [];
   const sources: DreamingSource[] = [];
   const excluded: { sessionId: string; reason: DreamingSourceExclusion }[] = [];
@@ -32,7 +32,7 @@ export async function selectDreamingSources(
     if (selected.length >= limit) break;
     const reject = (reason: DreamingSourceExclusion) => excluded.push({ sessionId: session.id, reason });
     if (session.researchProjectId || session.archivedAt) { reject("other_workflow"); continue; }
-    if (session.state !== "Completed" || !Number.isFinite(Date.parse(session.completedAt ?? ""))) { reject("incomplete"); continue; }
+    if (session.state !== "Revealed" && (session.state !== "Completed" || !Number.isFinite(Date.parse(session.completedAt ?? "")))) { reject("incomplete"); continue; }
     const snapshot = await repository.getSessionSnapshot(session.id);
     if (snapshot?.telepathic || snapshot?.researchProjectId) { reject("other_workflow"); continue; }
     const guide = snapshot?.rvSystemPrompt?.fieldGuide?.aiIdentityId;
@@ -46,7 +46,6 @@ export async function selectDreamingSources(
       || (strict && !owned.some(workspace => workspace.id === session.workspaceId))) { reject("binding"); continue; }
     if (!await repository.getReveal(session.id)) { reject("missing_reveal"); continue; }
     const events = await repository.listSessionEvents(session.id);
-    if (events.some(event => event.eventType === "RV_USER_FINISHED")) { reject("incomplete"); continue; }
     const reviews = events.filter(event => event.eventType === "POST_REVEAL_ASSISTANT" && event.role === "assistant" && event.content?.trim())
       .sort((a, b) => a.sequenceNumber - b.sequenceNumber);
     if (!reviews.length) { reject("missing_review"); continue; }
