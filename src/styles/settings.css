@@ -158,3 +158,29 @@ select { min-width: 180px; height: 36px; padding: 0 10px; font-size: 11px; }
 .native-generation-preferences label { display: grid; gap: 5px; min-width: 0; }
 .native-generation-preferences input { width: 100%; min-width: 0; }
 .native-generation-preferences p { grid-column: 1 / -1; }
+
+/* Add provider and wire settings share one scroll area, including both edit forms. */
+.modal.provider-options {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.provider-options > .modal-heading,
+.provider-options > form { flex: none; min-width: 0; }
+.provider-options > form { grid-template-columns: minmax(0, 1fr); }
+.provider-options label.checkbox-line {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 9px;
+  cursor: pointer;
+}
+.provider-options .checkbox-line input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  padding: 0;
+}
+.provider-options .checkbox-line input:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}

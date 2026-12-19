@@ -25,11 +25,10 @@ it("edits the Custom endpoint through native IPC and retains the separate key re
   const repository = {
     listProviderConfigs: async () => [{ ...custom }, other],
     listProviderModels: async () => [],
-    updateProviderCustomOutputTokenField: vi.fn(),
-    updateProviderCustomStreamingEnabled: vi.fn(),
-    updateProviderCustomCompatibilityProfile: vi.fn(),
-    updateProviderStableViewerIdentity: vi.fn(async (_id: string, value: boolean) => { custom.stableViewerIdentity = value; }),
-    updateProviderRvActivityHeaders: vi.fn(async (_id: string, value: boolean) => { custom.rvActivityHeaders = value; }),
+    updateProviderCustomWireSettings: vi.fn(async (_id: string, settings: Partial<ProviderConfig>) => {
+      Object.assign(custom, settings);
+      return true;
+    }),
     updateProviderCredentialMetadata: vi.fn(),
     replaceProviderModels: vi.fn(),
     updateProviderConnectionStatus: vi.fn(),
@@ -63,18 +62,18 @@ it("edits the Custom endpoint through native IPC and retains the separate key re
     expect(stableBox().checked).toBe(false);
     await act(async () => stableBox().click());
     await submit(stableBox().form!);
-    expect(repository.updateProviderStableViewerIdentity).toHaveBeenCalledWith("custom", true);
+    expect(repository.updateProviderCustomWireSettings).toHaveBeenLastCalledWith("custom", expect.objectContaining({ stableViewerIdentity: true }));
     dialog = await open();
     expect(stableBox().checked).toBe(true);
     expect(rvBox().checked).toBe(false);
     await act(async () => rvBox().click());
     await submit(rvBox().form!);
-    expect(repository.updateProviderRvActivityHeaders).toHaveBeenCalledWith("custom", true);
+    expect(repository.updateProviderCustomWireSettings).toHaveBeenLastCalledWith("custom", expect.objectContaining({ rvActivityHeaders: true }));
     dialog = await open();
     expect(rvBox().checked).toBe(true);
     await act(async () => rvBox().click());
     await submit(rvBox().form!);
-    expect(repository.updateProviderRvActivityHeaders).toHaveBeenCalledWith("custom", false);
+    expect(repository.updateProviderCustomWireSettings).toHaveBeenLastCalledWith("custom", expect.objectContaining({ rvActivityHeaders: false }));
     dialog = await open();
     const url = dialog.querySelector<HTMLInputElement>("input[type=url]")!;
     expect(url.value).toBe(oldUrl);

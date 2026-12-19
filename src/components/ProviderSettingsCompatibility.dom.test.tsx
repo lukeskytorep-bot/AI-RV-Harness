@@ -15,8 +15,10 @@ it.each(["pl", "en"] as const)("saves and reopens both compatibility choices for
   let custom: ProviderConfig = { id: "p", provider: "custom_openai", label: "Pod", credentialId: "key", baseUrl: "https://example.test/v1", enabled: true, createdAt: "t", updatedAt: "t", customStreamingEnabled: true, customOutputTokenField: "max_completion_tokens" };
   const repository = {
     listProviderConfigs: async () => [{ ...custom }, { ...custom, id: "other", provider: "openrouter" }], listProviderModels: async () => [],
-    updateProviderCustomOutputTokenField: vi.fn(async () => undefined), updateProviderCustomStreamingEnabled: vi.fn(async () => undefined),
-    updateProviderCustomCompatibilityProfile: vi.fn(async (_id, value) => { custom = { ...custom, customCompatibilityProfile: value }; }),
+    updateProviderCustomWireSettings: vi.fn(async (_id, settings) => {
+      custom = { ...custom, ...settings };
+      return true;
+    }),
   } as unknown as AppRepository;
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   const open = async () => { await act(async () => host.querySelector<HTMLButtonElement>(`button[title="${copy.customWireSettings}"]`)!.click()); };
@@ -32,7 +34,13 @@ it.each(["pl", "en"] as const)("saves and reopens both compatibility choices for
       await act(async () => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
       const form = select.closest("form")!;
       await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
-      expect(repository.updateProviderCustomCompatibilityProfile).toHaveBeenLastCalledWith("p", value);
+      expect(repository.updateProviderCustomWireSettings).toHaveBeenLastCalledWith("p", {
+        customOutputTokenField: "max_completion_tokens",
+        customStreamingEnabled: true,
+        customCompatibilityProfile: value,
+        rvActivityHeaders: false,
+        stableViewerIdentity: false,
+      });
       expect(custom).toMatchObject({ credentialId: "key", baseUrl: "https://example.test/v1", customStreamingEnabled: true, customOutputTokenField: "max_completion_tokens" });
       await open();
       expect([...host.querySelectorAll('select')].find(item => [...item.options].some(o => o.value === "llama_cpp"))?.value).toBe(value);

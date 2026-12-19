@@ -19,6 +19,14 @@ export type CustomOpenAiOutputTokenField = "max_tokens" | "max_completion_tokens
 export type CustomReasoningMode = "default" | "on" | "off";
 export type CustomOpenAiCompatibilityProfile = "generic" | "llama_cpp";
 
+export interface CustomOpenAiWireSettings {
+  customOutputTokenField?: CustomOpenAiOutputTokenField;
+  customStreamingEnabled: boolean;
+  customCompatibilityProfile: CustomOpenAiCompatibilityProfile;
+  rvActivityHeaders: boolean;
+  stableViewerIdentity: boolean;
+}
+
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type CapabilityConfidence = "provider_metadata" | "verified" | "unknown";
 export type ReasoningOptionVerification = "registry" | "provider_metadata" | "unverified";

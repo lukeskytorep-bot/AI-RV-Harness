@@ -1,4 +1,4 @@
-import type { CustomOpenAiCompatibilityProfile, CustomOpenAiOutputTokenField, ProviderConfig, ProviderModel } from "../../providers/types";
+import type { CustomOpenAiCompatibilityProfile, CustomOpenAiOutputTokenField, CustomOpenAiWireSettings, ProviderConfig, ProviderModel } from "../../providers/types";
 import { applyReasoningRegistryToProviderModel } from "../../providers/modelReasoningRegistry";
 import { customCompatibilityProfile } from "../../providers/customCompatibility";
 import type { AppSettings } from "../../types";
@@ -8,6 +8,25 @@ import { nowIso } from "../repository";
 const SETTINGS_KEY = "rvh.dev.settings";
 const PROVIDERS_KEY = "rvh.dev.providers";
 const MODELS_KEY = "rvh.dev.models";
+
+function validateWireSettings(settings: CustomOpenAiWireSettings): CustomOpenAiWireSettings {
+  if (settings.customOutputTokenField !== undefined && settings.customOutputTokenField !== "max_tokens" && settings.customOutputTokenField !== "max_completion_tokens") {
+    throw new Error("Invalid Custom OpenAI output-token wire setting.");
+  }
+  if (settings.customCompatibilityProfile !== "generic" && settings.customCompatibilityProfile !== "llama_cpp") {
+    throw new Error("Invalid Custom OpenAI compatibility profile.");
+  }
+  if (typeof settings.customStreamingEnabled !== "boolean" || typeof settings.rvActivityHeaders !== "boolean" || typeof settings.stableViewerIdentity !== "boolean") {
+    throw new Error("Invalid Custom OpenAI boolean wire setting.");
+  }
+  return {
+    ...(settings.customOutputTokenField !== undefined ? { customOutputTokenField: settings.customOutputTokenField } : {}),
+    customStreamingEnabled: settings.customStreamingEnabled,
+    customCompatibilityProfile: settings.customCompatibilityProfile,
+    rvActivityHeaders: settings.rvActivityHeaders,
+    stableViewerIdentity: settings.stableViewerIdentity,
+  };
+}
 
 export interface BrowserSettingsModelsRepositoryDependencies {
   storage?: Storage;
@@ -53,6 +72,39 @@ export class BrowserSettingsModelsRepository implements SettingsModelsRepository
 
   async updateProviderCredentialMetadata(_id: string, _credentialHint: string, _fingerprint: string): Promise<void> {
     throw new Error("Provider connections and credential metadata require the desktop runtime.");
+  }
+
+  async updateProviderCustomWireSettings(id: string, rawSettings: CustomOpenAiWireSettings): Promise<boolean> {
+    const settings = validateWireSettings(rawSettings);
+    const configs = await this.listProviderConfigs();
+    const current = configs.find((item) => item.id === id);
+    if (!current) throw new Error("Provider connection not found.");
+    if (current.provider !== "custom_openai") throw new Error("Wire settings are available only for Custom OpenAI-compatible providers.");
+    const unchanged =
+      current.customOutputTokenField === settings.customOutputTokenField &&
+      !!current.customStreamingEnabled === settings.customStreamingEnabled &&
+      customCompatibilityProfile(current.customCompatibilityProfile) === settings.customCompatibilityProfile &&
+      !!current.rvActivityHeaders === settings.rvActivityHeaders &&
+      !!current.stableViewerIdentity === settings.stableViewerIdentity;
+    if (unchanged) return false;
+    const nextConfigs = configs.map((item) => {
+      if (item.id !== id) return item;
+      const next: ProviderConfig = {
+        ...item,
+        customStreamingEnabled: settings.customStreamingEnabled,
+        customCompatibilityProfile: settings.customCompatibilityProfile,
+        rvActivityHeaders: settings.rvActivityHeaders,
+        stableViewerIdentity: settings.stableViewerIdentity,
+      };
+      if (settings.customOutputTokenField !== undefined) {
+        next.customOutputTokenField = settings.customOutputTokenField;
+      } else {
+        delete next.customOutputTokenField;
+      }
+      return next;
+    });
+    this.write(PROVIDERS_KEY, nextConfigs);
+    return true;
   }
 
   async updateProviderCustomOutputTokenField(id: string, field?: CustomOpenAiOutputTokenField): Promise<void> {

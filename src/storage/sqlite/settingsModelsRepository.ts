@@ -1,4 +1,4 @@
-import type { CustomOpenAiCompatibilityProfile, CustomOpenAiOutputTokenField, ProviderConfig, ProviderKind, ProviderModel } from "../../providers/types";
+import type { CustomOpenAiCompatibilityProfile, CustomOpenAiOutputTokenField, CustomOpenAiWireSettings, ProviderConfig, ProviderKind, ProviderModel } from "../../providers/types";
 import { applyReasoningRegistryToProviderModel } from "../../providers/modelReasoningRegistry";
 import { customCompatibilityProfile } from "../../providers/customCompatibility";
 import type { AppSettings } from "../../types";
@@ -169,6 +169,43 @@ export class SqliteSettingsModelsRepository implements SettingsModelsRepository 
                 last_tested_at = NULL, updated_at = $2 WHERE id = $3`, values: [credentialHint, timestamp, id] },
       { query: "UPDATE credentials_metadata SET fingerprint = $1, updated_at = $2 WHERE id = $3", values: [fingerprint, timestamp, credentialId] },
     ]);
+  }
+
+  async updateProviderCustomWireSettings(id: string, settings: CustomOpenAiWireSettings): Promise<boolean> {
+    if (settings.customOutputTokenField !== undefined && settings.customOutputTokenField !== "max_tokens" && settings.customOutputTokenField !== "max_completion_tokens") {
+      throw new Error("Invalid Custom OpenAI output-token wire setting.");
+    }
+    if (settings.customCompatibilityProfile !== "generic" && settings.customCompatibilityProfile !== "llama_cpp") {
+      throw new Error("Invalid Custom OpenAI compatibility profile.");
+    }
+    if (typeof settings.customStreamingEnabled !== "boolean" || typeof settings.rvActivityHeaders !== "boolean" || typeof settings.stableViewerIdentity !== "boolean") {
+      throw new Error("Invalid Custom OpenAI boolean wire setting.");
+    }
+    const configs = await this.listProviderConfigs();
+    const current = configs.find((item) => item.id === id);
+    if (!current) throw new Error("Provider connection not found.");
+    if (current.provider !== "custom_openai") throw new Error("Wire settings are available only for Custom OpenAI-compatible providers.");
+    const unchanged =
+      current.customOutputTokenField === settings.customOutputTokenField &&
+      !!current.customStreamingEnabled === settings.customStreamingEnabled &&
+      customCompatibilityProfile(current.customCompatibilityProfile) === settings.customCompatibilityProfile &&
+      !!current.rvActivityHeaders === settings.rvActivityHeaders &&
+      !!current.stableViewerIdentity === settings.stableViewerIdentity;
+    if (unchanged) return false;
+    const timestamp = (this.dependencies.now ?? nowIso)();
+    const upsertSql = `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, $3)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`;
+    const statements: DatabaseTransactionStatement[] = [
+      settings.customOutputTokenField !== undefined
+        ? { query: upsertSql, values: [customOutputTokenFieldSettingKey(id), settings.customOutputTokenField, timestamp] }
+        : { query: "DELETE FROM app_settings WHERE key = $1", values: [customOutputTokenFieldSettingKey(id)] },
+      { query: upsertSql, values: [stableViewerIdentitySettingKey(id), settings.stableViewerIdentity ? "true" : "false", timestamp] },
+      { query: upsertSql, values: [rvActivityHeadersSettingKey(id), settings.rvActivityHeaders ? "true" : "false", timestamp] },
+      { query: upsertSql, values: [customStreamingEnabledSettingKey(id), settings.customStreamingEnabled ? "true" : "false", timestamp] },
+      { query: upsertSql, values: [`provider.customCompatibilityProfile.${id}`, settings.customCompatibilityProfile, timestamp] },
+    ];
+    await this.dependencies.executeTransaction(statements);
+    return true;
   }
 
   async updateProviderCustomOutputTokenField(id: string, field?: CustomOpenAiOutputTokenField): Promise<void> {

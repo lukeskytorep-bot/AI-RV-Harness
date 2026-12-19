@@ -2,7 +2,7 @@ import { Check, KeyRound, Plus, RefreshCw, Server, Settings2, ShieldCheck, Spark
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { getCopy } from "../i18n";
 import { useAppDialogs } from "./AppDialogProvider";
-import { addProvider, rebindProviderCredential, refreshProviderModels, removeProvider, updateCustomOpenAiBaseUrl, updateCustomOpenAiOutputTokenField, updateCustomOpenAiStreamingEnabled, updateCustomOpenAiCompatibilityProfile } from "../providers/service";
+import { addProvider, rebindProviderCredential, refreshProviderModels, removeProvider, updateCustomOpenAiBaseUrl, updateCustomOpenAiWireSettings } from "../providers/service";
 import { PROVIDER_KINDS, type CustomOpenAiCompatibilityProfile, type CustomOpenAiOutputTokenField, type ProviderConfig, type ProviderKind, type ProviderModel } from "../providers/types";
 import { isTauriRuntime } from "../storage";
 import type { AppRepository } from "../storage/repository";
@@ -30,19 +30,41 @@ export function ProviderSettings({ copy, repository, section = "all", language =
   const [wireConfig, setWireConfig] = useState<ProviderConfig | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [wireError, setWireError] = useState<string | null>(null);
   const [endpointError, setEndpointError] = useState<string | null>(null);
   const [missingModels, setMissingModels] = useState<string[]>([]);
   const desktop = isTauriRuntime();
   const dialogs = useAppDialogs();
 
-  const reload = async () => {
+  const reload = async (failurePrefix?: string): Promise<boolean> => {
+    if (!repository) return true;
+    try {
+      const [nextProviders, nextModels] = await Promise.all([
+        repository.listProviderConfigs(),
+        repository.listProviderModels(),
+      ]);
+      setProviders(nextProviders);
+      setModels(nextModels);
+      setRefreshFailed(false);
+      return true;
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      setRefreshFailed(true);
+      setError(failurePrefix ? `${failurePrefix} ${detail}`.trim() : detail);
+      return false;
+    }
+  };
+
+  const retryReload = async () => {
     if (!repository) return;
-    const [nextProviders, nextModels] = await Promise.all([
-      repository.listProviderConfigs(),
-      repository.listProviderModels(),
-    ]);
-    setProviders(nextProviders);
-    setModels(nextModels);
+    setBusyId("reload");
+    setError(null);
+    try {
+      await reload();
+    } finally {
+      setBusyId(null);
+    }
   };
 
   useEffect(() => {
@@ -81,18 +103,31 @@ export function ProviderSettings({ copy, repository, section = "all", language =
   const updateWireField = async (config: ProviderConfig, field: CustomOpenAiOutputTokenField | undefined, streamingEnabled: boolean, compatibilityProfile: CustomOpenAiCompatibilityProfile, rv: boolean, stable: boolean) => {
     if (!repository) return;
     setBusyId(config.id);
+    setWireError(null);
     setError(null);
+    let saved = false;
     try {
-      await updateCustomOpenAiOutputTokenField(repository, config, field);
-      if (stable !== !!config.stableViewerIdentity) await repository.updateProviderStableViewerIdentity(config.id, stable);
-      if (rv !== !!config.rvActivityHeaders) await repository.updateProviderRvActivityHeaders(config.id, rv);
-      await updateCustomOpenAiStreamingEnabled(repository, config, streamingEnabled);
-      await updateCustomOpenAiCompatibilityProfile(repository, config, compatibilityProfile);
+      const settings = {
+        ...(field !== undefined ? { customOutputTokenField: field } : {}),
+        customStreamingEnabled: streamingEnabled,
+        customCompatibilityProfile: compatibilityProfile,
+        rvActivityHeaders: rv,
+        stableViewerIdentity: stable,
+      };
+      await updateCustomOpenAiWireSettings(repository, config, settings);
+      // A failed refresh must not reopen Wire with the pre-save values.
+      setProviders(previous => previous.map(item => item.id === config.id
+        ? { ...item, ...settings, customOutputTokenField: field }
+        : item));
+      saved = true;
       setWireConfig(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      setWireError(`${copy.wireSaveFailed} ${detail}`.trim());
     } finally {
-      await reload();
+      if (saved) {
+        await reload(copy.wireSavedRefreshFailed);
+      }
       setBusyId(null);
     }
   };
@@ -109,8 +144,8 @@ export function ProviderSettings({ copy, repository, section = "all", language =
     } catch (cause) {
       setEndpointError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setBusyId(null);
       await reload();
+      setBusyId(null);
     }
   };
 
@@ -140,8 +175,6 @@ export function ProviderSettings({ copy, repository, section = "all", language =
       await refresh(config);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      await reload();
       setBusyId(null);
     }
   };
@@ -160,7 +193,7 @@ export function ProviderSettings({ copy, repository, section = "all", language =
           <button className="primary-button" onClick={() => setDialogOpen(true)} disabled={!desktop || !repository || busyId !== null}><Plus size={15} />{copy.addProvider}</button>
         </div>
         {!desktop && <div className="runtime-warning"><ShieldCheck size={16} />{copy.desktopProviderOnly}</div>}
-        {error && <div className="provider-error" role="alert">{error}</div>}
+        {error && <div className="provider-error" role="alert"><span>{error}</span>{refreshFailed && <button type="button" className="secondary-button" disabled={busyId !== null} onClick={() => void retryReload()}>{copy.retryRefresh}</button>}</div>}
         {missingModels.length > 0 && <div className="runtime-warning" role="status">
           {copy.customEndpointMissingModels} {missingModels.join(", ")}
         </div>}
@@ -178,7 +211,7 @@ export function ProviderSettings({ copy, repository, section = "all", language =
                 <button className="secondary-button" disabled={!desktop || busyId !== null} onClick={() => void refresh(config)} title={copy.testRefresh}>
                   <RefreshCw size={14} className={busyId === config.id ? "spin-icon" : ""} />{busyId === config.id ? copy.refreshing : copy.testRefresh}
                 </button>
-                {config.provider === "custom_openai" && <button className="secondary-button" disabled={!desktop || busyId !== null} onClick={() => { setEndpointError(null); setWireConfig(config); }} title={copy.customWireSettings}>
+                {config.provider === "custom_openai" && <button className="secondary-button" disabled={!desktop || busyId !== null} onClick={() => { setEndpointError(null); setWireError(null); setWireConfig(config); }} title={copy.customWireSettings}>
                   <Settings2 size={14} />{copy.customWireSettings}
                 </button>}
                 <button className="secondary-button" disabled={!desktop || busyId !== null} onClick={() => setRebindConfig(config)} title={copy.apiKey}>
@@ -190,10 +223,10 @@ export function ProviderSettings({ copy, repository, section = "all", language =
           ))}
         </div>
       </section>}
-      {section !== "providers" && <ModelRegistry copy={copy} repository={repository} providers={providers} models={models} onChanged={reload} />}
+      {section !== "providers" && <ModelRegistry copy={copy} repository={repository} providers={providers} models={models} onChanged={async () => { await reload(); }} />}
       {dialogOpen && <AddProviderDialog language={language} copy={copy} busy={busyId === "new"} onClose={() => setDialogOpen(false)} onSubmit={add} />}
       {rebindConfig && <RebindCredentialDialog copy={copy} config={rebindConfig} busy={busyId === rebindConfig.id} onClose={() => setRebindConfig(null)} onSubmit={(apiKey) => rebind(rebindConfig, apiKey)} />}
-      {wireConfig && <CustomWireSettingsDialog copy={copy} config={wireConfig} endpointError={endpointError} onSaveEndpoint={(baseUrl) => updateEndpoint(wireConfig, baseUrl)} busy={busyId === wireConfig.id} onClose={() => setWireConfig(null)} onSubmit={(field, streamingEnabled, compatibilityProfile, rv, stable) => updateWireField(wireConfig, field, streamingEnabled, compatibilityProfile, rv, stable)} />}
+      {wireConfig && <CustomWireSettingsDialog copy={copy} config={wireConfig} endpointError={endpointError} wireError={wireError} onSaveEndpoint={(baseUrl) => updateEndpoint(wireConfig, baseUrl)} busy={busyId === wireConfig.id} onClose={() => { setWireError(null); setWireConfig(null); }} onSubmit={(field, streamingEnabled, compatibilityProfile, rv, stable) => updateWireField(wireConfig, field, streamingEnabled, compatibilityProfile, rv, stable)} />}
     </>
   );
 }
@@ -259,7 +292,7 @@ function AddProviderDialog({ language, copy, busy, onClose, onSubmit }: { langua
   };
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={busy ? undefined : onClose}>
-      <section className="modal form-modal" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
+      <section className="modal form-modal provider-options" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
         <div className="modal-heading"><div><small>{copy.providersApi}</small><h2>{copy.addProvider}</h2><p>{copy.providersReady}</p></div><button className="icon-button" type="button" disabled={busy} onClick={onClose}><X size={19} /></button></div>
         <form onSubmit={submit}>
           <label>{copy.provider}<select value={provider} onChange={(event) => changeProvider(event.target.value as ProviderKind)}>{PROVIDER_KINDS.map((kind) => <option key={kind} value={kind}>{PROVIDER_LABELS[kind]}</option>)}</select></label>
@@ -281,8 +314,8 @@ function AddProviderDialog({ language, copy, busy, onClose, onSubmit }: { langua
   );
 }
 
-function CustomWireSettingsDialog({ copy, config, busy, endpointError, onClose, onSubmit, onSaveEndpoint }: {
-  copy: Copy; config: ProviderConfig; busy: boolean; endpointError: string | null; onClose: () => void;
+function CustomWireSettingsDialog({ copy, config, busy, endpointError, wireError, onClose, onSubmit, onSaveEndpoint }: {
+  copy: Copy; config: ProviderConfig; busy: boolean; endpointError: string | null; wireError: string | null; onClose: () => void;
   onSubmit: (field: CustomOpenAiOutputTokenField | undefined, streamingEnabled: boolean, compatibilityProfile: CustomOpenAiCompatibilityProfile, rv: boolean, stable: boolean) => Promise<void>;
   onSaveEndpoint: (baseUrl: string) => Promise<void>;
 }) {
@@ -298,7 +331,7 @@ function CustomWireSettingsDialog({ copy, config, busy, endpointError, onClose, 
   };
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={busy ? undefined : onClose}>
-      <section className="modal form-modal" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
+      <section className="modal form-modal provider-options" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
         <div className="modal-heading"><div><small>{PROVIDER_LABELS[config.provider]}</small><h2>{copy.customWireSettings}</h2><p>{config.label}</p></div><button className="icon-button" type="button" disabled={busy} onClick={onClose}><X size={19} /></button></div>
         <form onSubmit={(event) => { event.preventDefault(); if (stable === !!config.stableViewerIdentity) void onSaveEndpoint(baseUrl.trim()); }}>
           <label>{copy.customApiBaseUrl}<input type="url" value={baseUrl} required disabled={busy} onChange={(event) => setBaseUrl(event.target.value)} /></label>
@@ -313,6 +346,7 @@ function CustomWireSettingsDialog({ copy, config, busy, endpointError, onClose, 
           <small>{copy.customStreamingHelp}</small>
           <label className="checkbox-line"><input type="checkbox" checked={rv} onChange={event => setRv(event.target.checked)} />{copy.rvActivityHeaders}</label>
           <label className="checkbox-line"><input type="checkbox" checked={stable} onChange={event => setStable(event.target.checked)} />{copy.stableViewerIdentity}</label>
+          {wireError && <div className="provider-error" role="alert">{wireError}</div>}
           <div className="modal-actions"><button className="secondary-button" type="button" disabled={busy} onClick={onClose}>{copy.cancel}</button><button className="primary-button" type="submit" disabled={busy}>{copy.saveWireSettings}</button></div>
         </form>
       </section>

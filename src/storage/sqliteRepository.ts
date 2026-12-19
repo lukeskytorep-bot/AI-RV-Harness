@@ -365,6 +365,7 @@ export class SqliteRepository implements AppRepository {
   createProviderConfig: AppRepository["createProviderConfig"] = (input) => this.settingsModelsRepository.createProviderConfig(input);
 
   updateProviderCredentialMetadata: AppRepository["updateProviderCredentialMetadata"] = (id, credentialHint, fingerprint) => this.settingsModelsRepository.updateProviderCredentialMetadata(id, credentialHint, fingerprint);
+  updateProviderCustomWireSettings: AppRepository["updateProviderCustomWireSettings"] = (id, settings) => this.settingsModelsRepository.updateProviderCustomWireSettings(id, settings);
   updateProviderCustomOutputTokenField: AppRepository["updateProviderCustomOutputTokenField"] = (id, field) => this.settingsModelsRepository.updateProviderCustomOutputTokenField(id, field);
   updateProviderCustomCompatibilityProfile: AppRepository["updateProviderCustomCompatibilityProfile"] = (id, profile) => this.settingsModelsRepository.updateProviderCustomCompatibilityProfile(id, profile);
   updateProviderCustomStreamingEnabled: AppRepository["updateProviderCustomStreamingEnabled"] = (id, enabled) => this.settingsModelsRepository.updateProviderCustomStreamingEnabled(id, enabled);

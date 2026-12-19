@@ -1,4 +1,4 @@
-import type { CustomOpenAiCompatibilityProfile, CustomOpenAiOutputTokenField, ProviderConfig, ProviderModel, CreateProviderConfigInput } from "../../providers/types";
+import type { CustomOpenAiCompatibilityProfile, CustomOpenAiOutputTokenField, CustomOpenAiWireSettings, ProviderConfig, ProviderModel, CreateProviderConfigInput } from "../../providers/types";
 import type { AppSettings } from "../../types";
 
 /** Internal persistence contract for application settings and the provider/model registry. */
@@ -8,6 +8,7 @@ export interface SettingsModelsRepository {
   listProviderConfigs(): Promise<ProviderConfig[]>;
   createProviderConfig(input: CreateProviderConfigInput): Promise<ProviderConfig>;
   updateProviderCredentialMetadata(id: string, credentialHint: string, fingerprint: string): Promise<void>;
+  updateProviderCustomWireSettings(id: string, settings: CustomOpenAiWireSettings): Promise<boolean>;
   updateProviderCustomOutputTokenField(id: string, field?: CustomOpenAiOutputTokenField): Promise<void>;
   updateProviderCustomStreamingEnabled(id: string, enabled: boolean): Promise<void>;
   updateProviderRvActivityHeaders(id: string, enabled: boolean): Promise<void>;

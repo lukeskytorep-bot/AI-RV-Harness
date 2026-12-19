@@ -217,3 +217,25 @@ export async function updateCustomOpenAiCompatibilityProfile(repository: AppRepo
   await repository.updateProviderCustomCompatibilityProfile(config.id, profile);
   notifyProviderRoutesChanged();
 }
+
+export async function updateCustomOpenAiWireSettings(
+  repository: AppRepository,
+  config: ProviderConfig,
+  settings: import("./types").CustomOpenAiWireSettings,
+): Promise<boolean> {
+  if (config.provider !== "custom_openai") {
+    throw new Error("Wire settings are available only for Custom OpenAI-compatible providers.");
+  }
+  if (settings.customOutputTokenField !== undefined && settings.customOutputTokenField !== "max_tokens" && settings.customOutputTokenField !== "max_completion_tokens") {
+    throw new Error("Invalid Custom OpenAI output-token wire setting.");
+  }
+  if (settings.customCompatibilityProfile !== "generic" && settings.customCompatibilityProfile !== "llama_cpp") {
+    throw new Error("Invalid Custom OpenAI compatibility profile.");
+  }
+  if (typeof settings.customStreamingEnabled !== "boolean" || typeof settings.rvActivityHeaders !== "boolean" || typeof settings.stableViewerIdentity !== "boolean") {
+    throw new Error("Invalid Custom OpenAI boolean wire setting.");
+  }
+  const changed = await repository.updateProviderCustomWireSettings(config.id, settings);
+  if (changed) notifyProviderRoutesChanged();
+  return changed;
+}
