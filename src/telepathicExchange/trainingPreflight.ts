@@ -1,22 +1,16 @@
 import type { ProviderModel } from "../providers/types";
 import type { AppRepository } from "../storage/repository";
+import {
+  estimateTelepathicConfigProviderCalls,
+  summarizeTelepathicParticipantPreflight,
+  type TelepathicParticipantPreflight,
+} from "./configPreflightSummary";
 import { buildReceiverFirstPacket, buildSenderTargetPacket } from "./packets";
-import { preflightTelepathicPacket, type TelepathicHardCostLimitEligibility } from "./preflight";
+import { preflightTelepathicPacket } from "./preflight";
 import { freezeTelepathicTrainingLearning, withTelepathicTrainingLearning } from "./trainingLearning";
 import type { TelepathicParticipant, TelepathicSeriesConfig } from "./types";
 
-export interface TelepathicTrainingParticipantPreflight {
-  participantId: string;
-  displayName: string;
-  modelId: string;
-  route: string;
-  estimatedInputTokens: number;
-  estimatedTotalTokens: number;
-  contextLimit?: number;
-  estimatedCostPerRepresentativeCallUsd?: number;
-  hardCostLimitEligibility: TelepathicHardCostLimitEligibility;
-  exceeded: boolean;
-}
+export type TelepathicTrainingParticipantPreflight = TelepathicParticipantPreflight;
 
 export interface TelepathicTrainingConfigPreflight {
   ok: boolean;
@@ -87,39 +81,19 @@ export async function preflightTelepathicTrainingConfig(input: {
       }),
     });
 
-    const sender = preflightTelepathicPacket({ packet: senderPacket, model });
-    const receiver = preflightTelepathicPacket({ packet: receiverPacket, model });
-    const representative = sender.budget.estimatedTotalTokens >= receiver.budget.estimatedTotalTokens ? sender : receiver;
-
-    const representativeCost = Math.max(
-      sender.estimatedCostUsd ?? 0,
-      receiver.estimatedCostUsd ?? 0,
-    );
-    if (sender.estimatedCostUsd === undefined || receiver.estimatedCostUsd === undefined) {
+    const summary = summarizeTelepathicParticipantPreflight({
+      participant,
+      model,
+      sender: preflightTelepathicPacket({ packet: senderPacket, model }),
+      receiver: preflightTelepathicPacket({ packet: receiverPacket, model }),
+      roundCount: frozen.roundCount,
+    });
+    if (!summary.pricingComplete) {
       pricingComplete = false;
     } else {
-      // Maximum normal workflow is 5 AI calls per participant per round
-      // (sender/receiver path including optional post-sharing comment),
-      // plus one final-series reflection per participant.
-      totalBaselineCost += representativeCost * (frozen.roundCount * 5 + 1);
+      totalBaselineCost += summary.baselineCostUsd;
     }
-
-    participants.push({
-      participantId: participant.id,
-      displayName: participant.displayName,
-      modelId: model.modelId,
-      route: model.route,
-      estimatedInputTokens: Math.max(sender.budget.estimatedInputTokens, receiver.budget.estimatedInputTokens),
-      estimatedTotalTokens: representative.budget.estimatedTotalTokens,
-      contextLimit: representative.budget.contextLimit,
-      estimatedCostPerRepresentativeCallUsd: sender.estimatedCostUsd === undefined || receiver.estimatedCostUsd === undefined
-        ? undefined
-        : representativeCost,
-      hardCostLimitEligibility: sender.hardCostLimitEligibility === "eligible"
-        ? receiver.hardCostLimitEligibility
-        : sender.hardCostLimitEligibility,
-      exceeded: sender.budget.exceeded || receiver.budget.exceeded,
-    });
+    participants.push(summary.participant);
   }
 
   const signature = frozen.participants.map((participant: TelepathicParticipant) => [
@@ -132,7 +106,7 @@ export async function preflightTelepathicTrainingConfig(input: {
 
   return {
     ok: participants.every((item) => !item.exceeded),
-    estimatedProviderCalls: frozen.roundCount * frozen.participants.length * 5 + frozen.participants.length,
+    estimatedProviderCalls: estimateTelepathicConfigProviderCalls(frozen.roundCount, frozen.participants.length),
     estimatedBaselineCostUsd: pricingComplete ? totalBaselineCost : undefined,
     pricingComplete,
     participants,

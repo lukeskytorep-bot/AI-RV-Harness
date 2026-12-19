@@ -1,20 +1,14 @@
 import type { ProviderModel } from "../providers/types";
+import {
+  estimateTelepathicConfigProviderCalls,
+  summarizeTelepathicParticipantPreflight,
+  type TelepathicParticipantPreflight,
+} from "./configPreflightSummary";
 import { buildReceiverFirstPacket, buildSenderTargetPacket } from "./packets";
-import { preflightTelepathicPacket, type TelepathicHardCostLimitEligibility } from "./preflight";
+import { preflightTelepathicPacket } from "./preflight";
 import type { TelepathicSeriesConfig } from "./types";
 
-export interface TelepathicConversationParticipantPreflight {
-  participantId: string;
-  displayName: string;
-  modelId: string;
-  route: string;
-  estimatedInputTokens: number;
-  estimatedTotalTokens: number;
-  contextLimit?: number;
-  estimatedCostPerRepresentativeCallUsd?: number;
-  hardCostLimitEligibility: TelepathicHardCostLimitEligibility;
-  exceeded: boolean;
-}
+export type TelepathicConversationParticipantPreflight = TelepathicParticipantPreflight;
 
 export interface TelepathicConversationConfigPreflight {
   ok: boolean;
@@ -61,49 +55,33 @@ export function preflightTelepathicConversationConfig(input: {
       topicLabel: input.config.topic,
     };
 
-    const sender = preflightTelepathicPacket({
-      packet: buildSenderTargetPacket(common),
+    const summary = summarizeTelepathicParticipantPreflight({
+      participant,
       model,
-    });
-    const receiver = preflightTelepathicPacket({
-      packet: buildReceiverFirstPacket({
-        ...common,
-        discloseTopic: input.config.discloseTopicToReceivers,
+      sender: preflightTelepathicPacket({
+        packet: buildSenderTargetPacket(common),
+        model,
       }),
-      model,
+      receiver: preflightTelepathicPacket({
+        packet: buildReceiverFirstPacket({
+          ...common,
+          discloseTopic: input.config.discloseTopicToReceivers,
+        }),
+        model,
+      }),
+      roundCount: input.config.roundCount,
     });
-
-    const representative = sender.budget.estimatedTotalTokens >= receiver.budget.estimatedTotalTokens ? sender : receiver;
-    const representativeCost = Math.max(sender.estimatedCostUsd ?? 0, receiver.estimatedCostUsd ?? 0);
-    if (sender.estimatedCostUsd === undefined || receiver.estimatedCostUsd === undefined) {
+    if (!summary.pricingComplete) {
       pricingComplete = false;
     } else {
-      // Upper-bound workflow estimate: up to five AI calls per participant per
-      // round, plus one final-series reflection after all rounds.
-      estimatedBaselineCostUsd += representativeCost * (input.config.roundCount * 5 + 1);
+      estimatedBaselineCostUsd += summary.baselineCostUsd;
     }
-
-    participants.push({
-      participantId: participant.id,
-      displayName: participant.displayName,
-      modelId: model.modelId,
-      route: model.route,
-      estimatedInputTokens: Math.max(sender.budget.estimatedInputTokens, receiver.budget.estimatedInputTokens),
-      estimatedTotalTokens: representative.budget.estimatedTotalTokens,
-      contextLimit: representative.budget.contextLimit,
-      estimatedCostPerRepresentativeCallUsd: sender.estimatedCostUsd === undefined || receiver.estimatedCostUsd === undefined
-        ? undefined
-        : representativeCost,
-      hardCostLimitEligibility: sender.hardCostLimitEligibility === "eligible"
-        ? receiver.hardCostLimitEligibility
-        : sender.hardCostLimitEligibility,
-      exceeded: sender.budget.exceeded || receiver.budget.exceeded,
-    });
+    participants.push(summary.participant);
   }
 
   return {
     ok: participants.every((item) => !item.exceeded),
-    estimatedProviderCalls: input.config.roundCount * aiParticipants.length * 5 + aiParticipants.length,
+    estimatedProviderCalls: estimateTelepathicConfigProviderCalls(input.config.roundCount, aiParticipants.length),
     estimatedBaselineCostUsd: pricingComplete ? estimatedBaselineCostUsd : undefined,
     pricingComplete,
     participants,
