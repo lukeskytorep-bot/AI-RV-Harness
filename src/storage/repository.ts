@@ -1,10 +1,10 @@
 import type { CustomProtocolsRepository } from "./contracts/customProtocolsRepository";
+import type { SettingsModelsRepository } from "./contracts/settingsModelsRepository";
 import type { WorkspaceSourcesRepository } from "./contracts/workspaceSourcesRepository";
 import type { TelepathicHistoryQuery, TelepathicHistoryPage } from "../telepathicExchange/historySummaries";
 import type { ProviderContinuationState } from "../providers/continuationContract";
 import type { ProviderContinuationStateBinding } from "./providerContinuationState";
-import type { AppSettings, ChatMessage, ChatMode, ChatThread, CreateProfileInput, CreateWorkspaceInput, Profile, ProfileAiConfigurationInput, UpdateProfileInput, Workspace } from "../types";
-import type { CreateProviderConfigInput, CustomOpenAiCompatibilityProfile, CustomOpenAiOutputTokenField, ProviderConfig, ProviderModel } from "../providers/types";
+import type { ChatMessage, ChatMode, ChatThread, CreateProfileInput, CreateWorkspaceInput, Profile, ProfileAiConfigurationInput, UpdateProfileInput, Workspace } from "../types";
 import type { CreateRvSessionInput, RevealInput, RvSession, RvSessionState, SessionEventInput, SessionEventRecord, SessionSnapshot, TargetClarificationRecord } from "../sessions/types";
 import type { CreateMonitorRunInput, MonitorInterventionInput, MonitorInterventionRecord, MonitorRunRecord } from "../monitor/types";
 import type { CreateJudgeRunInput, FrozenJudgeResultInput, FrozenJudgeScoreInput, JudgeScoreRecord } from "../judge/types";
@@ -17,7 +17,7 @@ import type { CreateFieldGuideVersionInput, FieldGuideActivationEvent, FieldGuid
 import type { TelepathicSeriesState } from "../telepathicExchange/types";
 
 
-export interface AppRepository extends WorkspaceSourcesRepository, CustomProtocolsRepository {
+export interface AppRepository extends WorkspaceSourcesRepository, CustomProtocolsRepository, SettingsModelsRepository {
   readonly dreaming: import("./dreamingRuns").DreamingRuns;
   readonly nativeConnections: import("./contracts/nativeConnectionsRepository").NativeConnectionsRepository;
   listResearchEvaluations(projectId: string): Promise<import("../research/evaluationTypes").ResearchEvaluation[]>;
@@ -61,23 +61,6 @@ export interface AppRepository extends WorkspaceSourcesRepository, CustomProtoco
   appendAssistantMessageWithProviderState(threadId: string, content: string, state: ProviderContinuationState): Promise<ChatMessage>;
   listChatMessageProviderStates(threadId: string): Promise<ProviderContinuationStateBinding[]>;
   resetChatMessageProviderStates(threadId: string): Promise<void>;
-  loadSettings(): Promise<Partial<AppSettings>>;
-  saveSettings(settings: AppSettings): Promise<void>;
-  listProviderConfigs(): Promise<ProviderConfig[]>;
-  createProviderConfig(input: CreateProviderConfigInput): Promise<ProviderConfig>;
-  updateProviderCredentialMetadata(id: string, credentialHint: string, fingerprint: string): Promise<void>;
-  updateProviderCustomWireSettings(id: string, settings: import("../providers/types").CustomOpenAiWireSettings): Promise<boolean>;
-  updateProviderCustomOutputTokenField(id: string, field?: CustomOpenAiOutputTokenField): Promise<void>;
-  updateProviderCustomCompatibilityProfile(id: string, profile: CustomOpenAiCompatibilityProfile): Promise<void>;
-  updateProviderCustomStreamingEnabled(id: string, enabled: boolean): Promise<void>;
-  updateProviderRvActivityHeaders(id: string, enabled: boolean): Promise<void>;
-  updateProviderStableViewerIdentity(id: string, enabled: boolean): Promise<void>;
-  deleteProviderConfig(id: string): Promise<void>;
-  updateProviderConnectionStatus(id: string, status: "ok" | "error", error?: string): Promise<void>;
-  listProviderModels(providerConfigId?: string): Promise<ProviderModel[]>;
-  replaceProviderModels(providerConfigId: string, models: ProviderModel[]): Promise<void>;
-  setProviderModelFavorite(providerConfigId: string, modelId: string, favorite: boolean): Promise<void>;
-  clearProviderModelCache(): Promise<void>;
   listTargets(collection?: TargetRecord["collection"]): Promise<TargetRecord[]>;
   listArchivedTargets(): Promise<TargetRecord[]>;
   createTarget(input: CreateTargetInput): Promise<TargetRecord>;
