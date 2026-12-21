@@ -160,27 +160,31 @@ select { min-width: 180px; height: 36px; padding: 0 10px; font-size: 11px; }
 .native-generation-preferences p { grid-column: 1 / -1; }
 
 /* Add provider and wire settings share one scroll area, including both edit forms. */
-.modal.provider-options {
+/* Also cover Custom dialogs rendered without the provider-options marker. */
+.modal.form-modal:is(.provider-options, :has(> form > label.checkbox-line > input[type="checkbox"])) {
+  max-height: calc(100dvh - 2 * clamp(10px, 3vh, 28px));
+  min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
 }
-.provider-options > .modal-heading,
-.provider-options > form { flex: none; min-width: 0; }
-.provider-options > form { grid-template-columns: minmax(0, 1fr); }
-.provider-options label.checkbox-line {
+.modal.form-modal:is(.provider-options, :has(> form > label.checkbox-line > input[type="checkbox"])) > .modal-heading,
+.modal.form-modal:is(.provider-options, :has(> form > label.checkbox-line > input[type="checkbox"])) > form { flex: none; min-width: 0; }
+.modal.form-modal:is(.provider-options, :has(> form > label.checkbox-line > input[type="checkbox"])) > form { grid-template-columns: minmax(0, 1fr); }
+.modal.form-modal:is(.provider-options, :has(> form > label.checkbox-line > input[type="checkbox"])) label.checkbox-line {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
   gap: 9px;
   cursor: pointer;
 }
-.provider-options .checkbox-line input[type="checkbox"] {
+.modal.form-modal:is(.provider-options, :has(> form > label.checkbox-line > input[type="checkbox"])) .checkbox-line input[type="checkbox"] {
   width: 15px;
   height: 15px;
   margin: 0;
   padding: 0;
 }
-.provider-options .checkbox-line input:focus-visible {
+.modal.form-modal:is(.provider-options, :has(> form > label.checkbox-line > input[type="checkbox"])) .checkbox-line input:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }
