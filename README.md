@@ -6,9 +6,9 @@ AI RV Harness is a local-first desktop application for AI conversations, blind R
 
 ## Development branch: ai-rv-2
 
-This is the working source branch, using application version **0.7.15** and SQLite schema **057**. It includes Target Code Mode for supported workflows and frozen Research conditions. Native CI, desktop acceptance and publication are separate checks; this README does not certify a release. The retained v0.7.13 internal data epoch is a compatibility identifier.
+This is the working source branch, using application version **0.7.15** and SQLite schema **058**. It includes Target Code Mode for supported workflows and frozen Research conditions. Native CI, desktop acceptance and publication are separate checks; this README does not certify a release. The retained v0.7.13 internal data epoch is a compatibility identifier.
 
-Dreaming uses the full Field Perception Lexicon for new reviews. Schema 055 retires experimental Dreaming V2 runs and their hypothesis catalogues. Standard Dreaming history, saved Field Guide and Viewer Notes versions, and Training are retained. Back up your database before upgrading.
+[Dreaming](docs/DREAMING.md) accepts eligible RV sessions after Reveal and checks their saved Viewer reviews. Dreaming uses the full Field Perception Lexicon for new reviews. Schema 055 retires experimental Dreaming V2 runs and their hypothesis catalogues. Standard Dreaming history, saved Field Guide and Viewer Notes versions, and Training are retained. Back up your database before upgrading.
 
 Use the Wiki links for user guides. Wiki publication is independent of this branch and may lag newer source changes. When merging into `main`, retain the public-facing README supplied for `main`; do not replace it with this branch-status introduction or with the `docs/README.md` documentation index.
 
@@ -39,7 +39,7 @@ The application records model outputs and evaluations; it does not establish the
 | Archive, backup, restore and export | [Data Lifecycle, Backup, Restore and Exports](https://github.com/lukeskytorep-bot/AI-RV-Harness/wiki/Data-Lifecycle-Backup-Restore-and-Exports) |
 | Problems and recovery | [Troubleshooting](https://github.com/lukeskytorep-bot/AI-RV-Harness/wiki/Troubleshooting) |
 
-Supported adapter families include OpenRouter, OpenAI, Google, Anthropic, Z.AI, DeepSeek, Mistral, Blackbox and Custom OpenAI-compatible endpoints. DeepSeek direct Chat Completions supports model-scoped thinking and SSE for verified Flash/V4 Pro models; see the [DIRECT-5 contract](docs/development/DIRECT_DEEPSEEK.md). Available models, streaming and individual parameters depend on the selected route and its actual capabilities. A Custom endpoint must implement the API contract used by the application.
+Supported adapter families include OpenRouter, OpenAI, Google, Anthropic, Z.AI, DeepSeek, Mistral, Blackbox, Ollama Cloud and Custom OpenAI-compatible endpoints. DeepSeek direct Chat Completions supports model-scoped thinking and SSE for verified Flash/V4 Pro models; see the [DIRECT-5 contract](docs/development/DIRECT_DEEPSEEK.md). Available models, streaming and individual parameters depend on the selected route and its actual capabilities. A Custom endpoint must implement the API contract used by the application.
 
 ## Development
 

@@ -1,10 +1,10 @@
 # AI RV Harness documentation
 
-## Current development documentation — reviewed 27 November 2026
+## Development documentation
 
-The reviewed `ai-rv-2` source uses package version **0.7.14** and SQLite schema **38**. See [Target Code Mode](wiki/Sessions-and-Protocols.md#target-code-mode) and the [development status](wiki/Development-Status.md) for implementation and acceptance details.
+The `ai-rv-2` development source uses package **0.7.15** and SQLite schema **058**. See [Dreaming](DREAMING.md) for source selection, notebook limits and retries. See [Target Code Mode](wiki/Sessions-and-Protocols.md#target-code-mode) and the [development status](wiki/Development-Status.md) for implementation and acceptance details.
 
-Start with the English [Developer Guide](development/README.md), [current workflows](architecture/CURRENT_WORKFLOWS_v0.7.14_EN.md) ([PL](architecture/CURRENT_WORKFLOWS_v0.7.14_PL.md)), [user/wiki mirror](wiki/Home.md), and [architecture index](architecture/README.md). Current references cover output-policy versions, two-dispatch learning settlement, finished versus uncertain responses, native ownership and interrupted checkpoint exports. Historical release/checkpoint/audit evidence below is not rewritten into present-day instructions.
+Start with the English [Developer Guide](development/README.md), [v0.7.14 workflow snapshot](architecture/CURRENT_WORKFLOWS_v0.7.14_EN.md) ([PL](architecture/CURRENT_WORKFLOWS_v0.7.14_PL.md)), [user/wiki mirror](wiki/Home.md), and [architecture index](architecture/README.md). Current references cover output-policy versions, two-dispatch learning settlement, finished versus uncertain responses, native ownership and interrupted checkpoint exports. Historical release/checkpoint/audit evidence below is not rewritten into present-day instructions.
 
 This directory contains project documentation that is useful for development, review, release reconstruction and historical audit but is not required in the repository root.
 
@@ -53,7 +53,7 @@ The documented public release baseline here is v0.7.13 for Windows and Linux. It
 - [Source package hygiene report](reports/SOURCE_PACKAGE_HYGIENE_1_v0.7.13_PL.md)
 - [Training/targets/typed Workspaces — Stage 6 closeout](reports/TRAINING_TARGETS_TYPED_WORKSPACES_STAGE_6_CLOSEOUT_v0.7.13_PL.md)
 
-The current source registry is **001–031**: Viewer Learning (024), continuation (025), typed Workspaces (026), factory classification (027), telepathic exchange (028), cross-instance series lease (029), Conversation attachment metadata (030) and post-Reveal review lease (031). Native current-epoch fixtures protect the accepted upgrade chain without moving historical ownership. Legacy databases are classified before normal loading; current development does not authorize an unverified legacy migration.
+The current source registry spans **001–058**. Earlier milestones include Viewer Learning (024), continuation (025), typed Workspaces (026), factory classification (027), telepathic exchange (028), cross-instance series lease (029), Conversation attachment metadata (030) and post-Reveal review lease (031). Native current-epoch fixtures protect the accepted upgrade chain without moving historical ownership. Legacy databases are classified before normal loading; current development does not authorize an unverified legacy migration.
 
 The v0.7.12 records below remain historical implementation and release documentation:
 
@@ -111,9 +111,11 @@ The authoritative project-level files remain in the repository root:
 - [Credits and attribution records](credits/)
 
 
+See [Ollama Cloud](development/OLLAMA_CLOUD_GENERATION.md) for hosted setup and [Custom connections](wiki/Providers-Models-and-AI-Monitor.md#custom-connections) for optional activity headers and stable Viewer identity.
+
 ### Custom OpenAI wire parameter override
 
-Custom OpenAI-compatible connections keep `max_tokens` as the compatibility default. A connection may explicitly override only the maximum-output-token wire field to `max_completion_tokens`. The override is scoped to that Custom OpenAI provider configuration, stored in existing application settings, and never changes the built-in OpenRouter, OpenAI, Google, Anthropic, Z.AI, DeepSeek, Mistral, or Blackbox mappings. The override introduced no migration; the current registry subsequently advanced through schema 032.
+Custom OpenAI-compatible connections keep `max_tokens` as the compatibility default. A connection may explicitly override only the maximum-output-token wire field to `max_completion_tokens`. The override is scoped to that Custom OpenAI provider configuration, stored in existing application settings, and never changes the built-in OpenRouter, OpenAI, Google, Anthropic, Z.AI, DeepSeek, Mistral, or Blackbox mappings. The override required no migration.
 
 ## Developer documentation language
 

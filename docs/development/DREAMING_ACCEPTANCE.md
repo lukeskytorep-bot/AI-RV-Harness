@@ -1,5 +1,9 @@
 # Dreaming acceptance
 
+## Source eligibility
+
+Compare a Revealed session with a Completed session that has a valid completion time. Both must have matching Viewer, language, route, Reveal and review evidence. Repeat with a missing review and a mismatched transcript. Verify the exclusion reasons. For a Custom retry flagged for dispatch-time checking, compare the forecast with the request containing the actual first reply.
+
 ## Automated regression
 
 ```sh
@@ -53,7 +57,7 @@ reference reviews and version IDs with the evaluation.
 | Back up the test DB after completion and restore into a separate test environment | Matching run ID, source/snapshot hashes, attempt keys, outcomes and active memory versions. Export before and after and compare the durable fields. |
 | Create a new Viewer session with Notes enabled, then reopen a previously locked Research study | The new session uses the updated documents. The saved Research inputs retain their original versions and hashes. |
 
-## Notebook acceptance on schema 057
+## Notebook acceptance on schema 058
 
 Run the full Vitest suite plus the native tests and Clippy. Check the following in a disposable desktop profile.
 
@@ -61,7 +65,7 @@ Run the full Vitest suite plus the native tests and Clippy. Check the following 
 2. With a 512-token notebook, compare proposals estimated at 512 and 513. Repeat with 1024 and 1025. Only the larger member of each pair triggers a correction. The model sees goals of 350 and 800 respectively. Compare actual provider messages with the isolated correction. Check both document retry messages for accidental inclusion of the notebook.
 3. Exercise omitted, empty, whitespace-only and invalid values. A malformed correction must retain the saved notebook and permit both document stages. An uncertain correction requires acknowledgement and must never be resent.
 4. Save around 780 tokens, then reduce capacity from 1024 to 512. Check the warning, exact text and timestamp after restart. A competing old run must preserve the newer state. Export both runs and compare their historical documents.
-5. On separate backup copies test upgrade from 054, 055 and 056 to 057, restore, source deletion and Viewer deletion. Check standard memory and Training before and after. Never downgrade a migrated database in place.
+5. On separate backup copies test upgrade from 054, 055, 056 and 057 to 058, restore, source deletion and Viewer deletion. Check standard memory and Training before and after. Never downgrade a migrated database in place.
 6. In a narrow desktop window inspect the three tabs, long unbroken text, keyboard navigation and warning labels in both languages. Record the platform and actual viewport.
 
 Use controlled replies to exercise all fifteen dispatches. Four review turns with two slots each, one isolated correction and six memory attempts exhaust the budget. Historical runs without a notebook retain their original contract. A successful run demonstrates workflow completion only. Evaluate the usefulness of the resulting guidance separately.

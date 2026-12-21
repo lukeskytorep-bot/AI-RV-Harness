@@ -1,6 +1,6 @@
 # Dreaming in AI RV Harness
 
-Open **AI Center → Dreaming**, choose the Viewer, review language and session count, then run **Dry Run**. This previews eligible sources, input size and available capacity without generating a response. Start the run when the selection is correct. Provider calls can incur charges.
+Open **AI Center → Dreaming**, choose the Viewer, session language and session count, then run **Dry Run**. This previews eligible sources, input size and available capacity without generating a response. Start the run when the selection is correct. Provider calls can incur charges.
 
 Dreaming uses the Viewer’s saved post-Reveal reflections. The review compares the selected experiences with the full AI Field Perception Lexicon. Larger selections may be reviewed in batches and combined into one summary. The final review can also return personal hypotheses.
 
@@ -23,6 +23,12 @@ STOP prevents further dispatches. Reopen the run to see whether Resume is availa
 An export includes the review, provider responses and private hypothesis text. Inspect it before sharing. After an upgrade, historical runs can differ in layout and available documents. New runs always use the full lexicon for review and Field Guide.
 
 Before upgrading, create a database backup using the application’s backup controls and keep it outside the application data directory. Schema 055 removes experimental Dreaming V2 history and catalogues. Schema 056 adds the notebook. To roll back, restore a matching pre-upgrade backup with the previous build. Keep the current database separately so later work is not lost.
+
+## Source selection and capacity estimates (schema 058)
+
+A session can qualify in the Revealed state or in Completed with a valid completion time. It needs a saved Reveal and matching post-Reveal Viewer evidence for the selected Viewer, route and language. Training review failures can exclude a session. Research and telepathy are excluded. Closing a session cannot supply a missing review.
+
+Dry Run estimates include room for output. A retry forecast may also reserve the entire previous output allowance. These numbers are planning estimates, not measured usage. An unconfirmed limit can produce a warning. For Custom OpenAI-compatible retries marked for checking at dispatch, the application checks the actual request before sending it. A known insufficient limit can still block a request.
 
 ## Final size correction (schema 057)
 

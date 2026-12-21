@@ -1,6 +1,6 @@
 # Engineering Design and Integrity Safeguards
 
-Current development: schema 31, through Training Continuity T5. See the full [engineering record](https://github.com/lukeskytorep-bot/AI-RV-Harness/blob/ai-rv-2/docs/architecture/ENGINEERING_DESIGN_AND_INTEGRITY_SAFEGUARDS.md) and [Developer Guide](https://github.com/lukeskytorep-bot/AI-RV-Harness/blob/ai-rv-2/docs/development/README.md).
+The `ai-rv-2` development source uses package **0.7.15** and SQLite schema **058**. See the full [engineering record](https://github.com/lukeskytorep-bot/AI-RV-Harness/blob/ai-rv-2/docs/architecture/ENGINEERING_DESIGN_AND_INTEGRITY_SAFEGUARDS.md) and [Developer Guide](https://github.com/lukeskytorep-bot/AI-RV-Harness/blob/ai-rv-2/docs/development/README.md).
 
 - Blind Viewer/Monitor packets exclude target and Reveal until evidence is sealed. Telepathic receiver packets also exclude hidden geography and other receivers' blind answers.
 - Immutable Session snapshots, sealed evidence, Research Lock, frozen Judge scores and learned versions are not silently replaced by current defaults.

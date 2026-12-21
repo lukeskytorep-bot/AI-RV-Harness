@@ -1,5 +1,7 @@
 # Dreaming implementation contract
 
+> Historical design baseline. For the current workflow see [Dreaming](../DREAMING.md) and [acceptance tests](DREAMING_ACCEPTANCE.md). New runs use the full lexicon, a separate hypotheses notebook and up to 15 dispatches. Schema 058 includes eligible Revealed sessions. Older saved runs retain their original contracts.
+
 DREAM-0 design baseline `7509712982feb9951c96b2cd44477ee3386550ef` (`ai-rv-2`).
 This contract implements the design decisions in Dreaming V1.1, revision 3.
 DREAM-1 is the persistence foundation. Dreaming is manually started by the

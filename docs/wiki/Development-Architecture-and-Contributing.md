@@ -1,6 +1,6 @@
 # Development Architecture and Contributing
 
-This page and the primary [Developer Guide](../development/README.md) are English. Reviewed against the current development source through T5, schema 31. Historical Polish audits are records, not the current build recipe.
+The `ai-rv-2` development source uses package **0.7.15** and SQLite schema **058**. Follow the [Developer Guide](../development/README.md) for build and verification commands.
 
 ## Setup
 

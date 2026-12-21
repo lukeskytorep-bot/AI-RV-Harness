@@ -14,6 +14,6 @@ On first start, create/test a provider connection, load models, explicitly selec
 
 Choose Conversations for ordinary chat; RV Sessions for Manual/Automatic RV; classic Training for learning; AI–AI Training for separate read-only-learning telepathy; Research for frozen studies. New installations default to English and the Blue theme in the reviewed source; saved settings remain.
 
-Development source uses schema 31; the recorded public v0.7.13 baseline uses schema 27. Keep a backup before upgrades. Legacy databases are classified before normal load; do not force an unverified migration. Linux AppImage may need executable permission; install DEB with your distribution's package tools.
+Development source uses schema 058. The recorded public v0.7.13 baseline uses schema 27. Keep a backup before upgrades. Legacy databases are classified before normal load; do not force an unverified migration. Linux AppImage may need executable permission; install DEB with your distribution's package tools.
 
 Records are local, but a selected AI provider receives permitted request content. Review its privacy/retention terms. For source builds use the English [Developer Guide](../development/README.md).

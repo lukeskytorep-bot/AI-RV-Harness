@@ -1,6 +1,6 @@
 # AI RV Harness code map
 
-> **Documentation scope:** `ai-rv-2` development source through Training Continuity T5; reviewed 16 October 2026 against commit `9c92bdbb94d1125406e0094779102458cdeee87c`. SQLite schema **031**. This is not a claim that v0.7.14 binaries have been published or desktop smoke completed. Historical release evidence remains unchanged.
+The `ai-rv-2` development source uses package **0.7.15** and SQLite schema **058**. The original T5 inventory below describes the October 2026 baseline. For current Viewer settings and model access, follow `AppRepository` to `SettingsModelsRepository` in `src/storage/repository.ts`. For Dreaming, start with `src/dreaming/sources.ts`, `prepare.ts` and `notebook.ts`.
 > **Current workflow reference:** [Recovery, presentation and Training history](CURRENT_WORKFLOWS_v0.7.14_EN.md).
 
 **Status:** current architecture map for the accepted AI RV development source
@@ -74,7 +74,7 @@ This document maps responsibilities, not every source file. Historical release r
 | Export audit persistence contract | `src/storage/contracts/exportRepository.ts` | Shared cross-domain ledger for exported Training, Session, Monitor and Research artifacts; it is not owned by Research execution. |
 | Desktop SQLite implementation | `src/storage/sqliteRepository.ts`, `src/storage/databaseWriteOperations.ts`, `src-tauri/src/database.rs`, delegating under `src/storage/sqlite/` | SECURITY-IPC-1C-R1 removes plugin-SQL select/execute from production. Reads use a native SQLite connection opened `read_only(true)` with `query_only`; writes cross IPC only as named operations with fixed Rust-owned SQL. Plugin SQL is retained only for load/close lifecycle. Snapshot and controlled purge use dedicated native commands. |
 | Browser preview implementation | `src/storage/browserRepository.ts`, delegating under `src/storage/browser/` | Preserve contracts and local-storage keys; the facade supplies explicit cross-domain callbacks where required. |
-| Database migrations and native transactions | `src-tauri/src/migrations.rs`, `src-tauri/src/database.rs` and `src-tauri/src/storage.rs` | `migrations.rs` is the single ordered 001–031 registry and current-version source. The current epoch retains exact-green v23 → v24 Viewer Learning, v24 → v25 continuation-state, v25 → v26 typed-Workspace, and v26 → v27 factory Training classification gates; older public/legacy schemas are stopped by the compatibility epoch gate before plugin migration. Transactions and database validation remain with their focused native owners. |
+| Database migrations and native transactions | `src-tauri/src/migrations.rs`, `src-tauri/src/database.rs` and `src-tauri/src/storage.rs` | `migrations.rs` is the single ordered 001–058 registry and current-version source. The current epoch retains exact-green v23 → v24 Viewer Learning, v24 → v25 continuation-state, v25 → v26 typed-Workspace, and v26 → v27 factory Training classification gates; older public/legacy schemas are stopped by the compatibility epoch gate before plugin migration. Transactions and database validation remain with their focused native owners. |
 | Credentials and route binding | `src-tauri/src/secrets.rs`, `src-tauri/src/providers.rs`, `src/providers/native.ts`, `src/providers/service.ts` | Secrets remain in the OS credential store. New/rebound credentials are stored as versioned records bound to credential ID, provider kind and normalized provider endpoint; provider calls retrieve a secret only after that native binding matches. SQLite `provider_configs` is metadata, not the authorization source for credential routing. |
 | Profile/credential model-route resolution | `src/modelRoutes.ts` | New/current Viewer/Monitor/Judge choices are scoped through the active Profile credential. Feature modules must not reconstruct `providerConfigId::modelId` or independently widen the scope to the global model cache. |
 | Human-readable and research exports | `src/exports/`, `src/artifacts/` | Preserve evidence-domain separation and existing formats. |
@@ -162,7 +162,7 @@ The accepted stages after the earlier modularization closeout are documented in 
 - Manual RV presented under RV Sessions while reusing the public Conversation chat engine;
 - Workspace kinds `conversation`, `rv`, and `legacy_combined`;
 - separate active Conversation/RV Workspace IDs;
-- SQLite schema 031, retaining the factory classification boundary (027) and later telepathic/lease/attachment/review migrations (028–031).
+- SQLite schema 058, retaining the factory classification boundary (027) and later telepathic/lease/attachment/review migrations (028–031).
 
 
 ## Etap 9 — final validation

@@ -1,6 +1,6 @@
 # Data Lifecycle, Backup, Restore and Exports
 
-Current development schema: **31**, registry **001–031**. The schema-27 public baseline is a separate historical record. Current-epoch migration fixtures preserve ownership through Viewer Learning (024), continuation (025), typed Workspaces (026), factory classification (027), telepathy (028), series leases (029), attachment metadata (030) and review leases (031). Legacy databases are classified before normal load; do not silently force an unverified migration.
+The `ai-rv-2` development source uses package **0.7.15** and SQLite schema **058**. Back up before upgrading. Migration 055 removes experimental Dreaming V2 runs and catalogues. See [Dreaming](../DREAMING.md) for rollback guidance. The schema-27 public baseline is a separate historical record. Current-epoch migration fixtures preserve ownership through Viewer Learning (024), continuation (025), typed Workspaces (026), factory classification (027), telepathy (028), series leases (029), attachment metadata (030) and review leases (031). Legacy databases are classified before normal load; do not silently force an unverified migration.
 
 ## Lifecycle
 

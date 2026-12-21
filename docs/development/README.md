@@ -1,6 +1,6 @@
 # Developer Guide
 
-Reviewed 16 October 2026 against `ai-rv-2` commit `9c92bdbb94d1125406e0094779102458cdeee87c` (Training Continuity T5). This is the primary English contributor entry point. Package version: 0.7.13; SQLite schema: 31. The v0.7.14 name describes development scope, not a published binary.
+The `ai-rv-2` development source uses package **0.7.15** and SQLite schema **058**. See [Dreaming acceptance](DREAMING_ACCEPTANCE.md) and [hosted Ollama Cloud](OLLAMA_CLOUD_GENERATION.md). Dated contracts describe their respective milestones.
 
 ## Prerequisites and local start
 
@@ -32,7 +32,7 @@ Run these from the repository root:
 npm run verify:source
 npm run verify:ux-data
 npm run verify:architecture
-npm run verify:v0.7.14-release-gate
+npm run verify:release-gate
 npm run typecheck
 npm test
 npm run build
@@ -86,7 +86,7 @@ See [Fixed-lead telepathy](../architecture/TELEPATHY_FIXED_LEAD_v0.7.14_EN.md) f
 
 ## Database and native IPC changes
 
-Migrations `001–031` are registered in `src-tauri/src/migrations.rs`. Keep accepted migration bytes unchanged; introduce a new additive migration only with matching registry/compatibility tests. Legacy databases are classified before normal loading; an unverified legacy upgrade must not be made automatic.
+Migrations `001–058` are registered in `src-tauri/src/migrations.rs`. Keep accepted migration bytes unchanged; introduce a new additive migration only with matching registry/compatibility tests. Legacy databases are classified before normal loading; an unverified legacy upgrade must not be made automatic.
 
 Use named writes and native transactional fencing, not generic renderer SQL writes. Native command additions require matching command registration, permissions/ACL and corresponding bridge/tests. Do not commit generated native permission output as hand-written source. Backup/restore and controlled purge stay in their explicit native/use-case boundaries.
 
@@ -126,10 +126,10 @@ for persistence, legacy Resume and endpoint acceptance rules.
 
 DeepSeek direct reasoning, sampling compatibility and Chat Completions SSE for verified models are described in [DIRECT-5 DeepSeek](DIRECT_DEEPSEEK.md). This requires native Windows/provider smoke and CI before production acceptance.
 
-Mistral and Blackbox now include direct additional Viewer sampling and Chat Completions SSE. Mistral also preserves compatible thinking/text continuation. Blackbox supports explicit account endpoints and manual model IDs for non-legacy routes without guessed discovery. See [Mistral and Blackbox configuration and engineering contract](DIRECT_MISTRAL_BLACKBOX.md) for exact scope, code map and acceptance limits. Ollama Native is planned, not implemented. This update does not change the package/release version or claim live/Windows acceptance.
+Mistral and Blackbox now include direct additional Viewer sampling and Chat Completions SSE. Mistral also preserves compatible thinking/text continuation. Blackbox supports explicit account endpoints and manual model IDs for non-legacy routes without guessed discovery. See [Mistral and Blackbox configuration and engineering contract](DIRECT_MISTRAL_BLACKBOX.md) for exact scope, code map and acceptance limits. Local Ollama generation remains disabled. This update does not change the package/release version or claim live/Windows acceptance.
 
 ## Reviewed integration plans
 
-- [Ollama Native API — DIRECT-3A](OLLAMA_NATIVE_IMPLEMENTATION_PLAN.md): planning candidate, source inventory and synthetic fixtures; no runtime Ollama support yet.
+- [Ollama Native API — DIRECT-3A](OLLAMA_NATIVE_IMPLEMENTATION_PLAN.md): planning candidate, source inventory and synthetic fixtures; historical scope before hosted Cloud support.
 
 - [Ollama Native identity/storage foundation — DIRECT-3B1](OLLAMA_NATIVE_IDENTITY_FOUNDATION.md): disabled pending connections, migration 035 and explicit connection identities; no native generation yet.

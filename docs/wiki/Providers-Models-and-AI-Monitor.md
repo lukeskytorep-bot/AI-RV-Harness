@@ -1,6 +1,6 @@
 # Providers, Models and AI Monitor
 
-The source supports native adapters for OpenRouter, OpenAI, Google, Anthropic, Z.AI, DeepSeek, Mistral, Blackbox and Custom OpenAI-compatible endpoints. A deployment must actually support the required chat/model/capability contract; an HTTP URL alone is not proof of compatibility. Custom connections normally use max_tokens and may explicitly choose max_completion_tokens for that connection.
+The source supports native adapters for OpenRouter, OpenAI, Google, Anthropic, Z.AI, DeepSeek, Mistral, Blackbox, Ollama Cloud and Custom OpenAI-compatible endpoints. A deployment must actually support the required chat/model/capability contract; an HTTP URL alone is not proof of compatibility. Custom connections normally use max_tokens and may explicitly choose max_completion_tokens for that connection.
 
 Credentials bind to provider/endpoint identity. Reasoning controls are exact-model/advertised capability contracts, not invented settings. An output allowance can be limited by the chosen endpoint/model and available input context. Reasoning may consume that allowance.
 
@@ -57,4 +57,17 @@ Blackbox supports optional top_p, top_k and seed plus direct SSE. The legacy api
 
 Auto omits sampler fields. A successful request does not prove that the selected backend applies every sampler; a seed is not a guarantee of repeatability. No OpenRouter routing object is added. Existing budgets, Training behavior and STOP/Resume remain unchanged.
 
-See the [direct provider guide](../development/DIRECT_MISTRAL_BLACKBOX.md) for details. Ollama Native is planned as the next separate adapter; it is not available through these changes. Copying these wiki source files to the application branch does not publish the separate GitHub Wiki.
+See the [direct provider guide](../development/DIRECT_MISTRAL_BLACKBOX.md) for details.
+
+## Ollama Cloud
+
+Choose **Ollama Cloud** in Add Provider, save your key and select a discovered model. The hosted adapter uses the Ollama API. Local Ollama Native remains disabled. See [Cloud generation](../development/OLLAMA_CLOUD_GENERATION.md).
+
+## Custom connections
+
+For a server exposing an OpenAI-compatible API, select **Custom OpenAI-compatible**. Keep Generic and `max_tokens` unless your server requires different settings. The llama.cpp variant sends explicit reasoning choices through `chat_template_kwargs.enable_thinking`. Support depends on the chat template. A GGUF file alone does not determine the wire format.
+
+Two independent options are off by default.
+
+- **Stable Viewer identity** keeps memory when you change the Base URL on the same connection with the same model and credentials. Enable it before the first session on a rotating endpoint such as RunPod. When editing, save the wire settings first, then reopen the connection to change the URL. This mode has separate memory. It does not merge earlier address-based Viewers or rewrite saved runs.
+- **RV Activity Headers** shares the activity and, when applicable, the session phase with the endpoint through `X-RV-Activity` and `X-RV-Phase`. Enable this only for a server that uses these signals. The server controls its own learning and sleep policy.

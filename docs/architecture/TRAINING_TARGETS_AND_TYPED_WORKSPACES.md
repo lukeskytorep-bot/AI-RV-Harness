@@ -4,7 +4,7 @@
 > **Current workflow reference:** [Recovery, presentation and Training history](CURRENT_WORKFLOWS_v0.7.14_EN.md).
 
 > **Status:** implemented in the accepted v0.7.14 development baseline
-> **Introduced typed-Workspace schema:** 026; **current application schema:** 031
+> **Introduced typed-Workspace schema:** 026; **current application schema:** 058
 > **Scope:** Training stages 1–3 and navigation/Workspace stages 4–5
 
 This page is the living description of the current Training and Workspace model. Historical requirements and candidate reports may describe the earlier 84-target curriculum, seven-session blocks, or one shared Workspace selection; those documents remain historical evidence and do not define current runtime behavior.
