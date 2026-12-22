@@ -75,6 +75,7 @@ fn chat_request(provider: ProviderKind, model_id: &str) -> ProviderChatRequest {
         custom_output_token_field: None,
         custom_compatibility_profile: None,
         rv_ttt: None,
+        rv_run_busy: false,
         custom_streaming_enabled: false,
         timeout_ms: None,
         timeout_policy: None,

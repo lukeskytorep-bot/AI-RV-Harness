@@ -16,6 +16,7 @@ const APP_COMMANDS: &[&str] = &[
     "provider_discover_model_endpoints",
     "provider_binding_endpoint",
     "provider_chat",
+    "provider_rv_idle",
     "cancel_provider_request",
     "store_reveal_artifact",
     "store_target_artifact",

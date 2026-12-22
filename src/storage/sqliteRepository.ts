@@ -1,3 +1,4 @@
+import { inheritAutomaticRun } from "../application/automaticRun";
 import { SqliteDreamingMemoryStore } from "./sqlite/dreamingMemoryStore";
 import { SqliteDreamingRunStore } from "./sqlite/dreamingRunStore";
 import { DreamingRuns } from "./dreamingRuns";
@@ -200,6 +201,7 @@ export class SqliteRepository implements AppRepository {
       const nested={...context,entities:[...context.entities.filter(entity=>entity.kind!==scope.entity.kind).map(entity=>({...entity,allowEnded:scope.entity.kind==="research"?entity.allowEnded:false})),scope.entity]};
       await workflowOwnershipNative({action:"check",profileId:context.profileId,owner:context.owner,version:context.version,entities:nested.entities});
       const ended=new AbortController();nested.signal=AbortSignal.any([context.signal,...(scope.signal?[scope.signal]:[]),ended.signal]);
+      inheritAutomaticRun(nested.signal, scope.signal, context.signal);
       registerAbortOwnership(nested.signal,async()=>{if(nested.closed)throw new Error("Workflow ownership has settled");await workflowOwnershipNative({action:"check",profileId:nested.profileId,owner:nested.owner,version:nested.version,entities:nested.entities.map(entity=>({...entity,allowEnded:false}))});},()=>({profileId:nested.profileId,owner:nested.owner,version:nested.version,entities:nested.entities.map(entity=>({...entity,allowEnded:false}))}));
       try{return await task(new SqliteRepository(this.db,nested,this.recoveryOwner),nested.signal);}finally{nested.closed=true;ended.abort(new WorkflowAbortError("workflow_settled","Workflow settled"));}
     }

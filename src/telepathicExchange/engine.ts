@@ -1,3 +1,4 @@
+import { inheritAutomaticRun } from "../application/automaticRun";
 import { pendingTelepathicManualRetry, telepathicManualRetryCandidate } from "./recovery";
 import { AUTOMATIC_TELEPATHIC_RECOVERY, validateTelepathicRecoveryLedger, automaticTelepathicRecovery, canRetryTelepathicTransport, hasRecoverableTelepathicResponse, pendingTelepathicTransportRetry, telepathicRecoveryDecision, telepathicRecoveryMessage } from "./recovery";
 import { parseLeadDecisionResponse } from "./leadDecisionResponse";
@@ -54,7 +55,10 @@ class TelepathicConfigurationError extends Error {
 function checkStop(deps: TelepathicExchangeEngineDependencies): void { deps.signal?.throwIfAborted(); }
 function combinedSignal(deps: TelepathicExchangeEngineDependencies, seriesId: string): AbortSignal | undefined {
   const signals = [deps.signal, deps.store.telepathicSeriesLeaseSignal(seriesId)].filter((s): s is AbortSignal => Boolean(s));
-  return signals.length ? AbortSignal.any(signals) : undefined;
+  if (!signals.length) return undefined;
+  const signal = AbortSignal.any(signals);
+  inheritAutomaticRun(signal, ...signals);
+  return signal;
 }
 // Keep a received result across a failed local save while this repository is alive.
 // A later explicit run first reads the durable checkpoint; it never blindly

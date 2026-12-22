@@ -1,3 +1,4 @@
+import { inheritAutomaticRun } from "./automaticRun";
 import type { WorkflowEntity, WorkflowToken } from "./workflowOwnership";
 export interface NativeWorkflowBinding extends WorkflowToken { entities: WorkflowEntity[]; }
 const verifiers = new WeakMap<AbortSignal, () => Promise<void>>();
@@ -7,6 +8,7 @@ export function registerAbortOwnership(signal: AbortSignal, verify: () => Promis
   if (binding) bindings.set(signal, binding);
 }
 export function inheritAbortOwnership(signal: AbortSignal, ...parents: Array<AbortSignal | undefined>): void {
+  inheritAutomaticRun(signal, ...parents);
   const checks = parents.flatMap(parent => parent && verifiers.has(parent) ? [verifiers.get(parent)!] : []);
   const contexts = parents.flatMap(parent => parent && bindings.has(parent) ? [bindings.get(parent)!] : []);
   if (checks.length) registerAbortOwnership(signal, async () => { for (const check of checks) await check(); }, contexts.length ? () => {

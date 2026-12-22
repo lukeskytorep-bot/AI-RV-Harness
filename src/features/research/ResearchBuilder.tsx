@@ -1,3 +1,4 @@
+import { beginAutomaticRun } from "../../application/automaticRun";
 import { researchConditionDisplayLabel, researchAssignmentDisplayStatus } from "../../i18n/researchDisplay";
 import { formatResearchPreflightMessage } from "../../i18n/researchPreflight";
 import { withResearchSelectedBlocks } from "../../research/contextRuntime";
@@ -728,6 +729,7 @@ export function ResearchProjectView({ copy, repository, project, onRefresh, onBa
     operationGuard.current=true;setBusy(phase);setStopping(false);setError(null);
     let refreshed=false;
     const controller=["sessions","judging","unblind"].includes(phase)?new AbortController():null;abortRef.current=controller;
+    const endAutomatic = controller && beginAutomaticRun(controller.signal);
     try{
       if(phase==="end" || phase==="export"){await work(repository);await onRefresh();await refreshRuntime();refreshed=true;}
       else {
@@ -736,7 +738,7 @@ export function ResearchProjectView({ copy, repository, project, onRefresh, onBa
         await repository.withWorkflowOwnership(scope,async(owned,signal)=>{try{await work(owned,signal);}finally{await onRefresh();await refreshRuntime();refreshed=true;}});
       }
     }catch(cause){setError(message(cause));if(!refreshed)await onRefresh().catch(refreshError=>setError(message(refreshError)));}
-    finally{abortRef.current=null;setStopping(false);setBusy(null);operationGuard.current=false;}
+    finally{endAutomatic?.();abortRef.current=null;setStopping(false);setBusy(null);operationGuard.current=false;}
   };
   const stop=()=>{if(!abortRef.current || abortRef.current.signal.aborted)return;setStopping(true);abortRef.current.abort(new DOMException("Research stopped by user","AbortError"));};
 

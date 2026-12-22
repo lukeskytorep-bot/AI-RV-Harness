@@ -1,3 +1,4 @@
+import { beginAutomaticRun } from "../../application/automaticRun";
 import { viewerMemoryScope, resolveViewerCredential } from "../../aiCenter/viewerIdentityRoute";
 import { resolveTargetCodeMode } from "../../domain/targetCodeMode";
 import { targetCodePolicy } from "../../resources/rvLiteTargetCode";
@@ -291,6 +292,7 @@ export function TrainingScreen({ copy, settings, profiles, workspaces, repositor
     pauseRequested.current = false;
     const controller = new AbortController();
     executionAbort.current = controller;
+    const endAutomatic = beginAutomaticRun(controller.signal);
     setStopping(false);
     setBusy(true); setError(null); setExportMessage(null); setActiveRun({ ...initial, status: "Running" });
     let usageRefreshCount = initial.completedTargetIds.length;
@@ -321,6 +323,7 @@ export function TrainingScreen({ copy, settings, profiles, workspaces, repositor
       if (outcome.error) setError(outcome.error);
       await refresh();
     } finally {
+      endAutomatic();
       if (executionAbort.current === controller) executionAbort.current = null;
       setStopping(false);
       setBusy(false);

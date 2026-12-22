@@ -1,3 +1,4 @@
+import { beginAutomaticRun } from "../../application/automaticRun";
 import { useEffect, useRef, useState } from "react";
 import type { AppRepository } from "../../storage/repository";
 import type { ResearchProjectRecord } from "../../research/types";
@@ -19,9 +20,9 @@ export function ResearchEvaluationPanels({repository,project,pl,sourceBusy=false
  const refresh=async()=>{if(typeof repository.listResearchEvaluations==="function")setPanels(await repository.listResearchEvaluations(project.id));};
  useEffect(()=>{let closed=false;void (async()=>{try{const [ps,ms,cs]=await Promise.all([typeof repository.listResearchEvaluations==="function"?repository.listResearchEvaluations(project.id):Promise.resolve([]),repository.listProviderModels(),repository.listProviderConfigs()]);if(!closed){setPanels(ps);setModels(ms);setProviders(cs);}}catch(cause){if(!closed)setError(String(cause));}})();return()=>{closed=true;abort.current?.abort(new DOMException("Evaluation view closed","AbortError"));};},[repository,project.id]);
  const perform=async(id:string,work:(signal:AbortSignal)=>Promise<void>)=>{
-  if(guard.current || unavailable)return;guard.current=true;const controller=new AbortController();abort.current=controller;setBusy(id);onBusyChange?.(true);setError("");
+  if(guard.current || unavailable)return;guard.current=true;const controller=new AbortController();abort.current=controller;const endAutomatic = beginAutomaticRun(controller.signal);setBusy(id);onBusyChange?.(true);setError("");
   try{await work(controller.signal);}catch(cause){if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:String(cause));}
-  finally{try{await refresh();}catch(cause){setError(String(cause));}abort.current=null;guard.current=false;setBusy(null);onBusyChange?.(false);}
+  finally{endAutomatic();try{await refresh();}catch(cause){setError(String(cause));}abort.current=null;guard.current=false;setBusy(null);onBusyChange?.(false);}
  };
  const update=(p:ResearchEvaluation)=>setPanels(current=>current.some(x=>x.id===p.id)?current.map(x=>x.id===p.id?p:x):[...current,p]);
  const create=()=>perform("new",async signal=>{

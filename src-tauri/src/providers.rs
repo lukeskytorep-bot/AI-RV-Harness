@@ -183,6 +183,8 @@ pub struct ProviderChatRequest {
     #[serde(default)]
     custom_streaming_enabled: bool,
     rv_ttt: Option<String>,
+    #[serde(default)]
+    rv_run_busy: bool,
     timeout_ms: Option<u64>,
     #[serde(default)]
     timeout_policy: Option<ProviderTimeoutPolicy>,
@@ -615,6 +617,21 @@ fn parse_finished_chat_response(
 }
 
 #[tauri::command]
+pub async fn provider_rv_idle(
+    db_instances: State<'_, DbInstances>,
+    credential_id: String,
+    base_url: String,
+) -> Result<(), String> {
+    let provider = ProviderKind::CustomOpenai;
+    let base = provider_base_url(provider, Some(&base_url))?;
+    let binding = normalized_credential_endpoint(&base)?;
+    let secret = custom_endpoint::get_credential_for_binding(
+        &db_instances, provider, &credential_id, &binding,
+    ).await?;
+    rv_ttt::notify_idle(&base, &secret).await
+}
+
+#[tauri::command]
 pub async fn provider_chat(
     db_instances: State<'_, DbInstances>,
     window: tauri::WebviewWindow,
@@ -681,7 +698,7 @@ pub async fn provider_chat(
     };
     let (payload, request_id, semantic_output_started, continuation_diagnostics, response_evidence) = if let (ProviderKind::CustomOpenai, Some(tag)) = (request.provider, request.rv_ttt.as_deref()) {
         let id = request.request_id.as_deref();
-        let gateway = rv_ttt::Gateway { tag, base: &base, secret: &secret, id, channel: &on_stream };
+        let gateway = rv_ttt::Gateway { busy: request.rv_run_busy, tag, base: &base, secret: &secret, id, channel: &on_stream };
         if use_custom_streaming {
             let streamed = gateway.run(builder, |post| send_custom_openai_streaming_chat_request(
                 post, id, &secret, &timeout_policy, emit_stream_events.then_some(&on_stream)

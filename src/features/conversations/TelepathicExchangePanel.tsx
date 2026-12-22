@@ -1,3 +1,4 @@
+import { beginAutomaticRun } from "../../application/automaticRun";
 import { newRunGenerationSettings } from "../../providers/customCompatibility";
 import { useTelepathicCheckpointRefresh } from "../../components/useTelepathicCheckpointRefresh";
 import { authorizeTelepathicStepRetry } from "../../telepathicExchange/engine";
@@ -286,6 +287,7 @@ export function TelepathicExchangePanel({ copy, settings, profile, workspace, re
     runGuardRef.current = true;
     const epoch = executionEpoch.current;
     stopController.current = new AbortController();
+    const endAutomatic = beginAutomaticRun(stopController.current.signal);
     setStopping(false);
     onBusyChange?.(true);
     setBusy(true);
@@ -316,6 +318,7 @@ export function TelepathicExchangePanel({ copy, settings, profile, workspace, re
       return false;
     } finally {
       runGuardRef.current = false;
+      endAutomatic();
       stopController.current = null;
       setStopping(false);
       setExecution(null);

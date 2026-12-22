@@ -1,3 +1,4 @@
+import { inheritAutomaticRun } from "../../application/automaticRun";
 import { registerAbortOwnership } from "../../application/abortOwnership";
 import { assertRvNotEnded, type WorkflowScope } from "../../application/workflowOwnership";
 import type { AppRepository } from "../repository";
@@ -31,6 +32,7 @@ export async function ownBrowserWorkflow<T>(repository:AppRepository,scope:Workf
  const parent=contexts.get(repository);
  const run=async()=>{
   const settled=new AbortController();const signals=[scope.signal,parent?.signal,settled.signal].filter((signal):signal is AbortSignal=>Boolean(signal));const signal=AbortSignal.any(signals);
+  inheritAutomaticRun(signal, ...signals);
   const context={profileId:scope.profileId,closed:false,signal};let createdSession:string|undefined;let createdProfile:string|undefined;
   const check=async()=>{if(context.closed || parent?.closed)throw new Error("Workflow ownership has settled; late work is refused");await guard(repository,scope);if(createdSession)await guard(repository,{...scope,entity:{kind:"rv",id:createdSession,profileId:createdProfile}});};
   await check();

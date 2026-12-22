@@ -1,3 +1,4 @@
+import { registerAutomaticEndpoint } from "../application/automaticRun";
 import { assertDeepSeekDirectSettings } from "./deepseekDirect";
 import { canonicalZaiReasoningEffort, isKnownZaiModel, isSupportedZaiReasoningEffort, ZAI_TOP_P_MIN } from "./zaiDirectReasoning";
 import { nativeWorkflowBinding, providerAbortFromSignal } from "../application/abortOwnership";
@@ -173,6 +174,11 @@ export async function providerChatAttempt(input: {
       });
     }
   }
+  const { provider, rvActivityHeaders, credentialId, baseUrl } = input.config;
+  const busy = provider === "custom_openai" && rvActivityHeaders && baseUrl
+    ? await registerAutomaticEndpoint(input.signal, baseUrl, () => invoke<void>("provider_rv_idle", { credentialId, baseUrl }))
+    : false;
+  if (input.signal?.aborted) throw providerAbortFromSignal(input.signal);
   const requestId = crypto.randomUUID();
   const cancel = () => {
     void invoke("cancel_provider_request", { requestId }).catch(() => undefined);
@@ -196,6 +202,7 @@ export async function providerChatAttempt(input: {
       request: {
         ...nativeConfig(input.config),
         providerConfigId: input.config.id,
+        ...(busy ? { rvRunBusy: true } : {}),
         requestId,
         ...(nativeWorkflowBinding(input.signal) ? { workflowOwnership: nativeWorkflowBinding(input.signal) } : {}),
         modelId: input.modelId,

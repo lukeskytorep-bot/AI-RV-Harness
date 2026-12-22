@@ -1,3 +1,4 @@
+import { beginAutomaticRun } from "../../application/automaticRun";
 import { documentReply } from "../../dreaming/documentCompression";
 import { HypothesesResult, notebookWarning } from "./Hypotheses";
 import { DreamingCancellation } from "../../dreaming/cancellation";
@@ -176,6 +177,7 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
     if (!mounted.current || reviewAbort.current) return;
     const controller = new AbortController();
     reviewAbort.current = controller;
+    const endAutomatic = beginAutomaticRun(controller.signal);
     setReviewRun(run);
     setDetail(undefined);
     setMemory(undefined);
@@ -192,6 +194,7 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      endAutomatic();
       try {
         showRun(await loadRun(run));
       } catch {

@@ -1,3 +1,4 @@
+import { beginAutomaticRun } from "../../application/automaticRun";
 import { capturedSessionTargetCode } from "./capturedSessionTargetCode";
 import { newRunGenerationSettings } from "../../providers/customCompatibility";
 import { prepareViewerSessionResume } from "../../sessions/viewerResumeDecision";
@@ -487,6 +488,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
     const batchTargets = executionScope === "batch" ? selectBatchTargets(batchPool, batchCount) : [];
     if (!runGuardRef.current.tryAcquire()) return;
     const controller = new AbortController();
+    const endAutomatic = beginAutomaticRun(controller.signal);
     abortRef.current = controller;setStopping(false);setSessionRunning(true);onBusyChange?.(true);
     try {
     await withWorkflow(repository,{profileId:profile.id,entity:{kind:"profile",id:profile.id},signal:controller.signal},async(repository,signal)=>{
@@ -619,6 +621,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
     });
     } catch(cause) {setRunError(cause instanceof Error?cause.message:String(cause));}
     finally {
+      endAutomatic();
       runGuardRef.current.release();setSessionRunning(false);setBatchRunning(false);onBusyChange?.(false);setManualQuestionHandle(null);
       if(abortRef.current===controller)abortRef.current=null;setStopping(false);
     }
@@ -721,6 +724,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
     setManualQuestionHandle(null);
     setManualQuestionText("");
     const controller = new AbortController();
+    const endAutomatic = beginAutomaticRun(controller.signal);
     abortRef.current = controller;
     setStopping(false);
     try {
@@ -757,6 +761,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
     } catch (cause) {
       setRunError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      endAutomatic();
       runGuardRef.current.release();
       setSessionRunning(false);
       onBusyChange?.(false);
@@ -781,6 +786,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
     setManualQuestionHandle(null);
     setManualQuestionText("");
     const controller = new AbortController();
+    const endAutomatic = beginAutomaticRun(controller.signal);
     abortRef.current = controller;
     setStopping(false);
     try {
@@ -880,6 +886,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
     } catch (cause) {
       setRunError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      endAutomatic();
       runGuardRef.current.release();
       setSessionRunning(false);
       onBusyChange?.(false);
@@ -963,6 +970,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
     if (sessionRunning || batchRunning || !runGuardRef.current.tryAcquire()) return;
     postRevealBusyGuardRef.current = true;
     const controller = new AbortController();
+    const endAutomatic = beginAutomaticRun(controller.signal);
     abortRef.current = controller;
     setStopping(false);
     setHistoryReview({ id: session.id, sessionCode: session.sessionCode });
@@ -978,6 +986,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
       setRunError(cause instanceof Error ? cause.message : String(cause));
       await refreshPostRevealRecovery(session).catch(() => undefined);
     } finally {
+      endAutomatic();
       postRevealBusyGuardRef.current = false;
       if (abortRef.current === controller) abortRef.current = null;
       setStopping(false);

@@ -1,3 +1,4 @@
+import { inheritAutomaticRun } from "../../application/automaticRun";
 import { registerAbortOwnership, WorkflowAbortError, workflowOwnershipFailure } from "../../application/abortOwnership";
 import { workflowOwnershipNative } from "../databaseNative";
 import type { WorkflowContext, WorkflowScope, WorkflowToken } from "../../application/workflowOwnership";
@@ -10,6 +11,7 @@ export async function ownSqliteWorkflow<T>(scope: WorkflowScope, makeRepository:
     if (!context?.closed) lost.abort(new WorkflowAbortError(failure.kind, failure.message));
   });
   const signal = scope.signal ? AbortSignal.any([scope.signal, lost.signal]) : lost.signal;
+  inheritAutomaticRun(signal, scope.signal);
   context = { ...token, entities: [scope.entity], closed: false, signal };
   const owned = context;
   onOwner(token.owner);

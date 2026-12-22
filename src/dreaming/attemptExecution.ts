@@ -1,3 +1,4 @@
+import { inheritAutomaticRun } from "../application/automaticRun";
 import { requireExistingViewerIdentity } from "../aiCenter/viewerIdentitySelection";
 import { normalizedViewerBaseUrl, viewerMemoryScope } from "../aiCenter/viewerIdentityRoute";
 import { sha256Text } from "../application/sha256";
@@ -158,6 +159,7 @@ export async function dispatchDreamingAttempt(
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let renewal = Promise.resolve();
   const signal = input.signal ? AbortSignal.any([input.signal, heartbeatAbort.signal]) : heartbeatAbort.signal;
+  inheritAutomaticRun(signal, input.signal);
   let response: ProviderChatResponse;
   try {
     signal.throwIfAborted();

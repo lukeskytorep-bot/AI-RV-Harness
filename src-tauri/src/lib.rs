@@ -55,6 +55,7 @@ pub fn run() {
             providers::provider_discover_model_endpoints,
             providers::provider_binding_endpoint,
             providers::provider_chat,
+            providers::provider_rv_idle,
             providers::cancel_provider_request,
             artifacts::store_reveal_artifact,
             artifacts::store_target_artifact,
