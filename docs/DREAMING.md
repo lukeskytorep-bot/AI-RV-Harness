@@ -30,6 +30,10 @@ A session can qualify in the Revealed state or in Completed with a valid complet
 
 Dry Run estimates include room for output. A retry forecast may also reserve the entire previous output allowance. These numbers are planning estimates, not measured usage. An unconfirmed limit can produce a warning. For Custom OpenAI-compatible retries marked for checking at dispatch, the application checks the actual request before sending it. A known insufficient limit can still block a request.
 
-## Final size correction (schema 057)
+## Session references and document corrections
 
-In new runs only, if the second Field Guide or Viewer Notes proposal fails capacity validation, the Viewer gets one last request to shorten just that document. It sees character counts and an 80% target. The configured capacity remains the acceptance limit. The previous proposal supplies the source references and change summary. A rejected final edit preserves the current document. Older runs retain their original allowances.
+New runs assign short labels such as `S01` and `S02` in the frozen order of selected sessions. The same label refers to the same session in every batch, synthesis and document update within that run. Harness resolves structured citations against the saved session IDs. It never guesses an unknown citation. Earlier runs retain their own contract.
+
+For Field Guide and Viewer Notes, Harness can fix unambiguous JSON punctuation locally before validation. Original replies remain available in the history. If a complete text field can be read, the retry can report size, invalid references and formatting problems together. A partially extracted field is diagnostic evidence only. Training also checks both documents and retains its two-attempt budget.
+
+If the second Dreaming proposal is oversized, the third and final request aims for 80% of capacity. With valid metadata, only the replacement text is requested. When other errors remain, the Viewer must also return the corrected summary and citations. The configured capacity remains the acceptance limit. A rejected final edit preserves the current document.

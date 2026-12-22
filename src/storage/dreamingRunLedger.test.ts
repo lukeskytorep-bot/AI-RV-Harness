@@ -454,7 +454,7 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     expect(await fixture.open().resizeNotebook(scope, 512, 1)).toEqual({ capacity: 512, revision: 2, content: "" });
   });
 
-  it.each(["third", "exhaust", "resize", "repair", "keep", "partial", "guide conflict", "notes conflict", "notes preflight conflict"] as const)("reopens execution with %s", async scenario => {
+  it.each(["mixed", "third", "exhaust", "resize", "repair", "keep", "partial", "guide conflict", "notes conflict", "notes preflight conflict"] as const)("reopens execution with %s", async scenario => {
     const fixture = setup();
     let changeDuringPreflight = false;
     const modelRoute = "provider:m";
@@ -509,7 +509,8 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
         sourceBatches: [["s"]], controllerInstruction: "Review → Field Guide → Viewer Notes", budgets },
     };
     const store = fixture.open();
-    const compression = scenario === "third" || scenario === "exhaust";
+    const mixed = scenario === "mixed";
+    const compression = mixed || scenario === "third" || scenario === "exhaust";
     const withBook = compression || scenario === "resize" || scenario === "repair" || scenario === "keep";
     if (withBook) {
       prepared.preparation.lexicon.mode = "full";
@@ -518,6 +519,7 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
     }
     if (scenario === "resize") prepared.preparation.notebook = await store.resizeNotebook(scope, 1024, 0);
     if (compression) Object.assign(prepared.preparation.resources, { maxDispatches: 15, finalCompression: true });
+    if (mixed) prepared.preparation.resources.shortSources = true;
     const runId = "execution";
     await store.create(scope, runId, prepared);
     const oversize = "High and low contours. ".repeat(310);
@@ -527,18 +529,21 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
       responseEvidence: { version: 1 as const, transportOutcome: "response_finished" as const, boundary: "body_read" as const },
     });
     const update = (fieldGuide: string) => response("```json\n" + JSON.stringify({
-      decision: "UPDATE", fieldGuide, changeSummary: "Hypothesis grounded in the review.", sourceIds: ["s"],
+      decision: "UPDATE", fieldGuide, changeSummary: "Hypothesis grounded in the review.", sourceIds: [mixed ? "S01" : "s"],
     }) + "\n```");
     if (withBook) {
       if (scenario === "repair") await store.create(scope, "stale", prepared);
       if (compression) {
-        const notes = (text: string) => response(JSON.stringify({ decision: "UPDATE", notes: text, changeSummary: "retain", sourceIds: ["s"] }));
+        const notes = (text: string) => {
+          const json = JSON.stringify({ decision: "UPDATE", notes: text, changeSummary: "retain", sourceIds: [mixed ? "S99" : "s"] });
+          return response(mixed ? json.slice(0, -1) + "\\n}" : json);
+        };
         const attempt = vi.fn<ProviderChatAttempt>()
-          .mockResolvedValueOnce(response(JSON.stringify({ version: 1, action: "DONE", summary: "shared-review", sourceIds: ["s"], hypotheses: "personal-book" })))
+          .mockResolvedValueOnce(response(JSON.stringify({ version: 1, action: "DONE", summary: "shared-review", sourceIds: [mixed ? "S01" : "s"], hypotheses: "personal-book" })))
           .mockResolvedValueOnce(update(oversize)).mockResolvedValueOnce(update(oversize + "second-FG"))
-          .mockResolvedValueOnce(response(JSON.stringify({ fieldGuide: scenario === "third" ? guide : oversize })))
+          .mockResolvedValueOnce(response(JSON.stringify({ fieldGuide: scenario !== "exhaust" ? guide : oversize })))
           .mockResolvedValueOnce(notes(oversize)).mockResolvedValueOnce(notes(oversize + "second-VN"))
-          .mockResolvedValueOnce(response(scenario === "third" ? JSON.stringify({ notes: "Keep concrete details." }) : "{"));
+          .mockResolvedValueOnce(response(mixed ? JSON.stringify({ decision: "UPDATE", notes: "Keep concrete details.", changeSummary: "retain", sourceIds: ["S01"] }).slice(0, -1) : scenario !== "exhaust" ? JSON.stringify({ notes: "Keep concrete details." }) : "{"));
         const input = { repository: repository(store), scope, runId, attempt };
         await executeDreamingReview(input);
         const controller = new AbortController();
@@ -546,7 +551,7 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
           if (attempt.mock.calls.length === 4) controller.abort();
         } })).rejects.toThrow();
         const resumed = { ...input, repository: repository(fixture.open()) };
-        expect((await executeDreamingMemory(resumed)).state).toBe(scenario === "third" ? "complete" : "failed");
+        expect((await executeDreamingMemory(resumed)).state).toBe(scenario !== "exhaust" ? "complete" : "failed");
         expect(attempt).toHaveBeenCalledTimes(7);
         const saved = (await fixture.open().get(scope, runId))!;
         expect(saved.attempts.map(a => a.slot)).toEqual([0, 0, 1, 2, 0, 1, 2]);
@@ -556,9 +561,15 @@ describe.each([["SQLite", sqliteMemory], ["Browser", browserMemory]] as const)("
           expect(payload).not.toContain("shared-review");
           expect(payload).not.toContain("personal-book");
           expect(payload).not.toContain(prepared.preparation!.lexicon.content.slice(0, 60));
-          expect(payload).not.toContain("sourceIds");
+          if (mixed && index === 6) {
+            expect(payload).toContain("S99");
+            expect(payload).toContain("S01");
+            expect(payload).toContain("1024");
+            expect(payload).toContain("sourceIds");
+            expect(JSON.stringify(attempt.mock.calls[5][0].messages)).toContain("S99");
+          } else expect(payload).not.toContain("sourceIds");
         }
-        expect((await executeDreamingMemory(resumed)).state).toBe(scenario === "third" ? "complete" : "failed");
+        expect((await executeDreamingMemory(resumed)).state).toBe(scenario !== "exhaust" ? "complete" : "failed");
         expect(attempt).toHaveBeenCalledTimes(7);
         return;
       }

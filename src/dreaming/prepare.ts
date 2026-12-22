@@ -208,7 +208,7 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
       reviewProtocol: 1, promptVersion: 2, lexiconIndexVersion: DREAMING_LEXICON_INDEX_VERSION,
       timeoutMs: input.timeoutMs, sourceHistory,
       fullSessionRead: false, maxReviewTurns: DREAMING_MAX_REVIEW_TURNS,
-      finalCompression: true, maxDispatches: 3 + 2 * (DREAMING_MAX_REVIEW_TURNS + 2), maxReviewResultTokens: MAX_REVIEW_RESULT_TOKENS,
+      shortSources: true, finalCompression: true, maxDispatches: 3 + 2 * (DREAMING_MAX_REVIEW_TURNS + 2), maxReviewResultTokens: MAX_REVIEW_RESULT_TOKENS,
       slotsPerOperation: SLOT_COUNT, sourceBatches: batches, budgets, controllerInstruction: renderedContract,
     },
   };

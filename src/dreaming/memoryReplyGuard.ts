@@ -1,3 +1,5 @@
+import { repairEnvelope } from "../aiCenter/documentDiagnostics";
+import { sourceTable, expand } from "./sourceLabels";
 import { validateFieldGuideUpdateContent, FieldGuideCapacityError, validateViewerNoteContent, ViewerNoteCapacityError } from "../aiCenter/memoryValidation";
 import { decodeDreamingJson } from "./responseJson";
 import type { DreamingRun } from "./run";
@@ -10,7 +12,8 @@ export function memoryRepairCandidate(run: DreamingRun, stage: DreamingMemorySta
   const outcome = first?.outcome;
   if (outcome?.kind !== "response_received" || outcome.validation?.kind !== "rejected" || outcome.validation.reason !== "invalid_schema") return undefined;
   try {
-    const { value } = decodeDreamingJson(outcome.receipt.text);
+    const table = sourceTable(run);
+    const value = expand(decodeDreamingJson(table ? repairEnvelope(outcome.receipt.text) : outcome.receipt.text).value, table);
     // Recognize the observed five-field reply, with a single-line description and a multiline document.
     // Never silently promote an arbitrary alias or relax the four-field response contract.
     if (Object.keys(value).length !== 5 || value.decision !== "UPDATE"

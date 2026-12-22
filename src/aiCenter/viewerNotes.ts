@@ -1,9 +1,10 @@
+import { repairEnvelope } from "./documentDiagnostics";
 import { memoryCompressionTarget, estimateViewerNoteTokens, parseViewerNoteReflection, ViewerNoteCapacityError, validateViewerNoteContent, type ParsedReflection } from "./memoryValidation";
 import { assertTrainingLearningMessages, validateTrainingSessionTargetCode } from "../training/targetCode";
 import { withRvWorkflow } from "../application/workflowOwnership";
 import { assertLearningBudgetPolicy, type LearningBudgetPolicy } from "../providers/operationResourceProfiles";
 import { resolveGenerationSettings } from "../providers/capabilities";
-import { evaluateLearningDocument, executeLearningProposal, learningAuditHasKnownResult, LearningProposalFailure, readLearningSettlement, saveLearningSettlement } from "./learningExecution";
+import { evaluateTrainingDocument, executeLearningProposal, learningAuditHasKnownResult, LearningProposalFailure, readLearningSettlement, saveLearningSettlement } from "./learningExecution";
 import { assertAbortOwnership } from "../application/abortOwnership";
 import type { ProviderChatResponse, ProviderConfig, ProviderMessage, ProviderModel } from "../providers/types";
 import { sha256Text } from "../application/sha256";
@@ -280,7 +281,7 @@ export function buildCapacityRetryPrompt(language: InterfaceLanguage, packet: Vi
 
 export function renderViewerNotesCapacityRetry(
   language: InterfaceLanguage, originalContext: string, currentDocument: string, capacityTokens: number, rejectedNotes: string,
-  dreaming = false,
+  dreaming = false, extraCompression = false,
 ): string {
   const currentSize = estimateViewerNoteTokens(currentDocument);
   const rejectedSize = estimateViewerNoteTokens(rejectedNotes);
@@ -295,11 +296,11 @@ Aktualne notatki: ${currentSize} szacowanych tokenów.
 Odrzucona propozycja: ${rejectedSize} szacowanych tokenów.
 ${measurement}
 
-Podejmij drugą i ostatnią próbę. ${dreaming ? "Ponownie rozważ zaakceptowany przegląd i dokładny rozliczony Field Guide." : "Ponownie przeanalizuj pełne doświadczenie z sesji podane niżej: zapieczętowaną część blind, Reveal oraz swoją własną ocenę po Revealu."} Nie działaj jedynie jak redaktor lub skryba mechanicznie skracający dwa dokumenty. Sam zdecyduj, które wnioski są wystarczająco ważne, aby zajmować ograniczoną pamięć.
+Podejmij ${extraCompression ? "drugą" : "drugą i ostatnią"} próbę. ${dreaming ? "Ponownie rozważ zaakceptowany przegląd i dokładny rozliczony Field Guide." : "Ponownie przeanalizuj pełne doświadczenie z sesji podane niżej: zapieczętowaną część blind, Reveal oraz swoją własną ocenę po Revealu."} Nie działaj jedynie jak redaktor lub skryba mechanicznie skracający dwa dokumenty. Sam zdecyduj, które wnioski są wystarczająco ważne, aby zajmować ograniczoną pamięć.
 
 Możesz skrócić lub scalić wcześniejsze wskazówki, zastąpić mniej trafne wnioski nowymi, usunąć mniej przydatne informacje, skrócić własną propozycję albo wybrać NO_CHANGE. Jeżeli wybierzesz UPDATE, zwróć cały dokument zastępujący aktywną wersję i zmieść go w limicie.
 
-Pamiętaj, że Twoje oszacowanie liczby tokenów może różnić się od oszacowania używanego przez Harness. Ponieważ jest to druga i ostatnia próba, nie celuj w samą granicę pojemności. Dla całego tekstu nowych Viewer Notes przyjmij cel wynoszący najwyżej ${targetTokens} szacowanych tokenów, czyli 10% poniżej maksymalnej pojemności ${capacityTokens}. Ten margines ma zmniejszyć ryzyko ponownego przekroczenia limitu. Dotyczy całej nowej wersji notatek, a nie tylko dopisywanego fragmentu.
+Pamiętaj, że Twoje oszacowanie liczby tokenów może różnić się od oszacowania używanego przez Harness. Ponieważ jest to ${extraCompression ? "druga" : "druga i ostatnia"} próba, nie celuj w samą granicę pojemności. Dla całego tekstu nowych Viewer Notes przyjmij cel wynoszący najwyżej ${targetTokens} szacowanych tokenów, czyli 10% poniżej maksymalnej pojemności ${capacityTokens}. Ten margines ma zmniejszyć ryzyko ponownego przekroczenia limitu. Dotyczy całej nowej wersji notatek, a nie tylko dopisywanego fragmentu.
 
 ${originalContext}
 
@@ -317,11 +318,11 @@ Current notes: ${currentSize} estimated tokens.
 Rejected proposal: ${rejectedSize} estimated tokens.
 ${measurement}
 
-Make a second and final attempt. ${dreaming ? "Reconsider the accepted review and the exact settled Field Guide." : "Reconsider the complete session experience supplied below: the sealed blind evidence, Reveal, and your own post-Reveal assessment."} Do not act merely as an editor or scribe mechanically shortening two documents. Decide which insights are important enough to occupy the limited memory.
+Make a ${extraCompression ? "second" : "second and final"} attempt. ${dreaming ? "Reconsider the accepted review and the exact settled Field Guide." : "Reconsider the complete session experience supplied below: the sealed blind evidence, Reveal, and your own post-Reveal assessment."} Do not act merely as an editor or scribe mechanically shortening two documents. Decide which insights are important enough to occupy the limited memory.
 
 You may shorten or merge earlier guidance, replace less useful conclusions, remove lower-value information, shorten your proposed additions, or choose NO_CHANGE. If you choose UPDATE, return the complete replacement document and keep it within capacity.
 
-Remember that your token-count estimate may differ from the estimate used by Harness. Since this is the second and final attempt, do not aim at the capacity boundary. Aim for no more than ${targetTokens} estimated tokens for the complete new Viewer Notes text, which is 10% below the maximum capacity of ${capacityTokens}. This margin is intended to reduce the risk of exceeding the limit again. It applies to the entire replacement notes document, not just the additions.
+Remember that your token-count estimate may differ from the estimate used by Harness. Since this is the ${extraCompression ? "second" : "second and final"} attempt, do not aim at the capacity boundary. Aim for no more than ${targetTokens} estimated tokens for the complete new Viewer Notes text, which is 10% below the maximum capacity of ${capacityTokens}. This margin is intended to reduce the risk of exceeding the limit again. It applies to the entire replacement notes document, not just the additions.
 
 ${originalContext}
 
@@ -530,13 +531,13 @@ async function runViewerNoteReflectionOwned(input: {
         recoveryInstruction: viewerNotesOutputRecoveryInstruction(snapshot.sessionLanguage), recoveryReasoningMaxTokens: 10_000, recoveryReasoningMaxTokensSupported: frozenSupportsExactReasoningMaxTokens(snapshot.capabilitySnapshot), allowOpenRouterEndpointRecoveryEscalation: true },
       assertMessages: messages => assertTrainingLearningMessages(snapshot, messages),
       messages: [{ role: "system", content: system }, { role: "user", content: buildReflectionPrompt(snapshot.sessionLanguage, packet), ...(images.length ? { images } : {}) }],
-      parse: response => evaluateLearningDocument(response, parseViewerNoteReflection, value => {
+      parse: response => evaluateTrainingDocument(response, "notes", packet.capacityTokens, parseViewerNoteReflection, value => {
         if (value.decision === "UPDATE") validateViewerNoteContent(value.notes, packet.capacityTokens);
       }, cause => cause instanceof ViewerNoteCapacityError),
-      repairMessages: (response, failure) => [{ role: "system", content: system }, { role: "user", content: failure.status === "FAILED_CAPACITY"
-        ? buildCapacityRetryPrompt(snapshot.sessionLanguage, packet, parseViewerNoteReflection(response.content).notes ?? "")
-        : failure.status === "FAILED_PARSE" ? buildReflectionRepairPrompt(response.content)
-        : `${buildReflectionPrompt(snapshot.sessionLanguage, packet)}\nRepair the rejected response: ${failure.message}\n[BEGIN DATA: REJECTED RESPONSE]\n${response.content}\n[END DATA: REJECTED RESPONSE]`, ...(images.length ? { images } : {}) }],
+      repairMessages: (response, failure) => [{ role: "system", content: system }, { role: "user", content: (snapshot.sessionLanguage === "pl" ? "Popraw wszystkie błędy. W razie przekroczenia limitu skróć dokument. Diagnostyka: " : "Fix all errors. Shorten the document if oversized. Diagnostics: ") + JSON.stringify(failure.message) + "\n" + (failure.status === "FAILED_CAPACITY"
+        ? buildCapacityRetryPrompt(snapshot.sessionLanguage, packet, parseViewerNoteReflection(repairEnvelope(response.content)).notes ?? "")
+        : failure.status === "FAILED_PARSE" && !failure.needsShortening ? buildReflectionRepairPrompt(response.content)
+        : `${buildReflectionPrompt(snapshot.sessionLanguage, packet)}\nRepair the rejected response: ${failure.message}\n[BEGIN DATA: REJECTED RESPONSE]\n${response.content}\n[END DATA: REJECTED RESPONSE]`), ...(images.length ? { images } : {}) }],
     });
   } catch (cause) { if (!(cause instanceof LearningProposalFailure)) throw cause; return fail(cause); }
   await assertAbortOwnership(input.signal);

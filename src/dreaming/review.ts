@@ -1,3 +1,4 @@
+import { sourceTable, label, expand } from "./sourceLabels";
 import { decideNotebook, repairedContent, type NotebookDecision } from "./notebook";
 import { reviewPrompt } from "./standardPrompts";
 import { estimateProviderInputTokens } from "../providers/inputTokenEstimate";
@@ -44,6 +45,7 @@ export function assertDreamingReviewPlan(run: Pick<DreamingReviewRun, "snapshot"
     || (resources.promptVersion !== undefined && (resources.promptVersion !== 2 || preparation.lexicon.mode !== "full"))
     || resources.fullSessionRead !== false || resources.maxReviewTurns !== DREAMING_MAX_REVIEW_TURNS
     || resources.maxDispatches !== (DREAMING_MAX_REVIEW_TURNS + 2) * 2 + (preparation.notebook ? 1 : 0) + (resources.finalCompression ? 2 : 0)
+    || (resources.shortSources !== undefined && (resources.shortSources !== true || !resources.finalCompression))
     || (resources.finalCompression !== undefined && (resources.finalCompression !== true || !preparation.notebook))
     || (preparation.notebook && (resources.promptVersion !== 2 || ![512, 1024].includes(preparation.notebook.capacity) || typeof preparation.notebook.content !== "string" || !Number.isSafeInteger(preparation.notebook.revision))) || resources.slotsPerOperation !== 2
     || !validReviewLimit || !Number.isFinite(resources.timeoutMs)
@@ -65,9 +67,10 @@ export function parseDreamingReviewReply(
   text: string, context: ReturnType<typeof nextDreamingReviewTurn>,
 ): ReviewReply {
   if (context.notebook && text.length > 1_000_000) throw new Error("Oversized review response.");
-  const reply = decodeDreamingJson(text).value;
+  const wire = decodeDreamingJson(text).value;
+  const reply = expand(wire, context.table);
   const separate = context.notebook && reply.action === "DONE";
-  const content = separate ? JSON.stringify({ version: reply.version, action: reply.action, summary: reply.summary, sourceIds: reply.sourceIds }) : text;
+  const content = separate ? JSON.stringify({ version: reply.version, action: reply.action, summary: reply.summary, sourceIds: wire.sourceIds }) : text;
   const tokens = estimateProviderInputTokens([{ role: "assistant", content }]).estimatedInputTokens;
   if (tokens > context.maxResultTokens) throw new Error("Dreaming review result exceeds the agreed size.");
   let parsed: ReviewReply | undefined;
@@ -94,6 +97,7 @@ export function nextDreamingReviewTurn(run: Pick<DreamingReviewRun, "snapshot" |
   const allowedSourceIds = synthesis ? sourceBatches.flat() : sources;
   const requiredTurns = sourceBatches.length === 1 ? 1 : sourceBatches.length - progress.batch + 1;
   return {
+    ...(sourceTable(run) ? { table: sourceTable(run) } : {}),
     notebook: synthesis || sourceBatches.length === 1 ? preparation.notebook : undefined,
     activeSourceIds: sources, allowedSourceIds, synthesis, maxResultTokens: maxReviewResultTokens,
     allowRead: preparation.lexicon.mode === "concepts" && maxReviewTurns - progress.turn > requiredTurns && !synthesis,
@@ -203,20 +207,20 @@ export function buildDreamingReviewMessages(run: Pick<DreamingReviewRun, "snapsh
     action, '{"version":1,"action":"DONE","summary":"...","sourceIds":["session-id"]}',
   ].join("\n\n");
   const contract = [
-    task,
+    turn.table ? task.replace("session-id", label(turn.allowedSourceIds[0], turn.table)) : task,
     progress.slot === 1 && run.snapshot.version === 1 ? dreamingRetryInstruction(pl, dreamingReplyFailure(run.attempts.at(-1)?.outcome)) : "",
   ].filter(Boolean).join("\n\n");
   const history = preparation.resources.sourceHistory ?? {};
   const data = {
     turn: progress.turn + 1, remainingTurns: preparation.resources.maxReviewTurns - progress.turn,
     slot: progress.slot + 1, synthesis: turn.synthesis,
-    requiredSourceIds: turn.allowedSourceIds,
+    requiredSourceIds: turn.allowedSourceIds.map(id => label(id, turn.table)),
     postReveal: run.snapshot.sources.filter(source => turn.activeSourceIds.includes(source.sessionId)).map(source => ({
-      ...source,
+      ...(turn.table ? { sessionId: label(source.sessionId, turn.table), text: source.text } : source),
       previousUse: history[source.eventId] ?? "new",
     })),
     ...(preparation.notebook ? { hypotheses: preparation.notebook.content } : {}),
-    batchResults: progress.summaries,
+    batchResults: progress.summaries.map(item => ({ ...item, sourceIds: item.sourceIds.map(id => label(id, turn.table)) })),
     fieldGuide: preparation.memory.fieldGuide.content, viewerNotes: preparation.memory.viewerNotes.content,
     ...(preparation.lexicon.mode === "full" ? { lexicon: preparation.lexicon.content } : {
       lexiconCatalog: index.map(({ id, section, label }) => ({ id, section, label })),

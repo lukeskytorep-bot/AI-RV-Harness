@@ -1,3 +1,4 @@
+import { repairEnvelope, trainingDiagnostics, type DocumentField } from "./documentDiagnostics";
 import { newRunGenerationSettings } from "../providers/customCompatibility";
 import { parseProviderFinalCandidate } from "../providers/finalCandidate";
 import { assertAbortOwnership } from "../application/abortOwnership";
@@ -25,6 +26,19 @@ export function evaluateLearningDocument<T>(
   return value;
 }
 
+export function evaluateTrainingDocument<T>(
+  response: ProviderChatResponse, field: DocumentField, limit: number,
+  parse: (text: string) => T, validate: (value: T) => void, isCapacityError: (cause: unknown) => boolean,
+): T {
+  try {
+    return evaluateLearningDocument(response, raw => parse(repairEnvelope(raw)), validate, isCapacityError);
+  } catch (error) {
+    if (!(error instanceof LearningProposalFailure) || error.status === "FAILED_PROVIDER") throw error;
+    const { issues, oversized } = trainingDiagnostics(response.content, field, limit);
+    throw new LearningProposalFailure(error.status, [error.message, ...issues].join(" "), 0, undefined, false, oversized);
+  }
+}
+
 export interface LearningSettlement {
   kind: "field_guide" | "viewer_notes";
   sessionId: string;
@@ -37,7 +51,7 @@ export interface LearningSettlement {
   failureMessage?: string;
 }
 export class LearningProposalFailure extends Error {
-  constructor(public readonly status: "FAILED_PROVIDER" | "FAILED_PARSE" | "FAILED_SCHEMA" | "FAILED_CAPACITY" | "FAILED_OUTPUT_PREFLIGHT", message: string, public readonly attempts: number, public readonly response?: ProviderChatResponse, public readonly outputRecoveryRequired = false) { super(message); }
+  constructor(public readonly status: "FAILED_PROVIDER" | "FAILED_PARSE" | "FAILED_SCHEMA" | "FAILED_CAPACITY" | "FAILED_OUTPUT_PREFLIGHT", message: string, public readonly attempts: number, public readonly response?: ProviderChatResponse, public readonly outputRecoveryRequired = false, public readonly needsShortening = false) { super(message); }
 }
 /** Shared by execution recovery and the Resume decision; provider/PENDING alone prove nothing. */
 export function learningAuditHasKnownResult(audit: { status: string; rawFinalResponseSha256?: string }): boolean {
@@ -199,7 +213,7 @@ export async function executeLearningProposal<T>(input: {
     catch (cause) {
       if (!(cause instanceof LearningProposalFailure)) throw cause;
       if (responseOutcome === "dispatch_unknown") unconfirmed(slot + 1);
-      lastFailure = new LearningProposalFailure(cause.status, cause.message, slot + 1, response, cause.status === "FAILED_PROVIDER" && requiresFinalOutputRecovery(cause));
+      lastFailure = new LearningProposalFailure(cause.status, cause.message, slot + 1, response, cause.status === "FAILED_PROVIDER" && requiresFinalOutputRecovery(cause), cause.needsShortening);
       await assertAbortOwnership(signal);
       await repository.appendSessionEvent(sessionId, { eventType: "LEARNING_CANDIDATE_VALIDATION", metadata: { kind, packetHash, slot, attemptId, validation: "learning_rejected", status: cause.status, message: cause.message, responseHash: await sha256Text(response.content) } });
       messages = input.repairMessages(response, lastFailure);

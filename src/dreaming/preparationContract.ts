@@ -62,6 +62,7 @@ export interface DreamingPreparation {
     maxDispatches: number;
     maxReviewResultTokens: number;
     finalCompression?: true;
+    shortSources?: true;
     slotsPerOperation: 2;
     sourceBatches: string[][];
     budgets: DreamingPathBudget[];

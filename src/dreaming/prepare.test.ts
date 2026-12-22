@@ -365,7 +365,7 @@ describe("DREAM-6 transport acceptance matrix", () => {
     const review = await executeDreamingReview(execution);
     expect(review.result?.sourceIds).toEqual(preview.selection.selected);
     expect((await prepareDreaming(input)).preparation.notebook?.content).toBe("PRIVATE-NOTE");
-    expect(delivered).toEqual(preview.selection.selected);
+    expect(delivered).toEqual(preview.selection.selected.map((_, i) => "S" + String(i + 1).padStart(2, "0")));
     const batches = preview.preparation.resources.sourceBatches;
     if (requestedSessions === 30) expect(batches.map(batch => batch.length)).toEqual([10, 10, 10]);
     if (batches.length === 3) {
