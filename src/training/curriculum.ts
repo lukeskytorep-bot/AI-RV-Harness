@@ -1,6 +1,6 @@
 import type { TargetRecord, TargetUsageRecord } from "../targets/types";
 import { BUNDLED_TRAINING_TARGETS, FACTORY_TARGET_PACK_VERSION, TRAINING_CATEGORIES, type TrainingCategory, validateFactoryTrainingPack } from "../targets/bundled";
-import { userTargetKind } from "../targets/service";
+import { userTargetKind, usedTargetIdsForProfile } from "../targets/service";
 
 export const FACTORY_CURRICULUM_ID = "factory-training-curriculum";
 export const LEGACY_FACTORY_CURRICULUM_VERSION = "1.0.0";
@@ -197,10 +197,6 @@ export function selectPartialTrainingTargets(
 /** Baseline paid Viewer calls per Training session, excluding any conditional recovery/repair call. */
 export function baselineTrainingViewerCallsPerSession(viewerNotesEnabled: boolean): number {
   return 4 + 1 + 1 + (viewerNotesEnabled ? 1 : 0);
-}
-
-function usedTargetIdsForProfile(usage: TargetUsageRecord[], profileId: string): Set<string> {
-  return new Set(usage.filter((item) => item.profileId === profileId).map((item) => item.targetId));
 }
 
 function secureRandomWord(): number {

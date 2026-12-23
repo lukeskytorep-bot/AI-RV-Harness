@@ -1322,8 +1322,18 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
         .await
         .map_err(|error| format!("backup database cannot be opened: {error}"))?;
 
+    // Wait for the SQLite worker to release the file even when validation fails.
+    let result = validate_backup_connection(&mut connection).await;
+    let closed = connection.close().await
+        .map_err(|error| format!("backup database could not close cleanly: {error}"));
+    let version = result?;
+    closed?;
+    Ok(version)
+}
+
+async fn validate_backup_connection(connection: &mut SqliteConnection) -> Result<i64, String> {
     let integrity = sqlx::query("PRAGMA integrity_check")
-        .fetch_all(&mut connection)
+        .fetch_all(&mut *connection)
         .await
         .map_err(|error| format!("backup database integrity check failed: {error}"))?;
     if integrity.len() != 1 || integrity[0].try_get::<String, _>(0).ok().as_deref() != Some("ok") {
@@ -1331,7 +1341,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
     }
 
     let foreign_key_violations = sqlx::query("PRAGMA foreign_key_check")
-        .fetch_all(&mut connection)
+        .fetch_all(&mut *connection)
         .await
         .map_err(|error| format!("backup database foreign-key check failed: {error}"))?;
     if !foreign_key_violations.is_empty() {
@@ -1341,7 +1351,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
     let rows = sqlx::query(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('profiles','workspaces','rv_sessions','chat_threads','provider_configs')",
     )
-    .fetch_all(&mut connection)
+    .fetch_all(&mut *connection)
     .await
     .map_err(|error| format!("backup database schema check failed: {error}"))?;
     if rows.len() != 5 {
@@ -1351,7 +1361,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
     let migration_version = sqlx::query_scalar::<_, Option<i64>>(
         "SELECT MAX(version) FROM _sqlx_migrations WHERE success = 1",
     )
-    .fetch_one(&mut connection)
+    .fetch_one(&mut *connection)
     .await
     .map_err(|error| format!("backup database migration-version check failed: {error}"))?
     .ok_or_else(|| "backup database has no successful migration record".to_string())?;
@@ -1364,21 +1374,21 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
         let continuation_tables = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('chat_message_provider_state','session_event_provider_state')",
         )
-        .fetch_one(&mut connection)
+        .fetch_one(&mut *connection)
         .await
         .map_err(|error| format!("backup database migration 025 schema check failed: {error}"))?;
         if continuation_tables != 2 {
             return Err("backup database is missing provider continuation state tables".to_string());
         }
     }
-    if migration_version >= 26 && !column_exists(&mut connection, "workspaces", "kind").await? {
+    if migration_version >= 26 && !column_exists(connection, "workspaces", "kind").await? {
         return Err("backup database is missing typed Workspace metadata".to_string());
     }
     if migration_version >= 41 {
         let objects = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name = 'dreaming_runs') OR (type = 'trigger' AND name IN ('dreaming_run_validate_sources','dreaming_run_keep_snapshot','dreaming_forget_deleted_viewer_event'))",
         )
-        .fetch_one(&mut connection)
+        .fetch_one(&mut *connection)
         .await
         .map_err(|error| format!("backup database migration 041 schema check failed: {error}"))?;
         if objects != 4 {
@@ -1389,7 +1399,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
         let triggers = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('dreaming_run_authorize_progress','dreaming_run_preserve_attempts')",
         )
-        .fetch_one(&mut connection)
+        .fetch_one(&mut *connection)
         .await
         .map_err(|error| format!("backup database migration 042 schema check failed: {error}"))?;
         if triggers != 2 {
@@ -1400,7 +1410,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
         let objects = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name = 'dreaming_memory_settlements') OR (type = 'view' AND name = 'dreaming_memory_bases') OR (type = 'trigger' AND name IN ('field_guide_versions_current_base','dreaming_memory_settlement_guard','dreaming_field_guide_activate','dreaming_viewer_notes_activate','dreaming_memory_settlement_checkpoint','dreaming_memory_settlement_immutable','dreaming_memory_settlement_independent_delete'))",
         )
-        .fetch_one(&mut connection)
+        .fetch_one(&mut *connection)
         .await
         .map_err(|error| format!("backup database migration 043 schema check failed: {error}"))?;
         if objects != 9 {
@@ -1411,7 +1421,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
         let objects = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'dreaming_preparation_check_memory'",
         )
-        .fetch_one(&mut connection)
+        .fetch_one(&mut *connection)
         .await
         .map_err(|error| format!("backup database migration 044 schema check failed: {error}"))?;
         if objects != 1 {
@@ -1422,7 +1432,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
         let objects = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name = 'dreaming_hypothesis_settlements') OR (type = 'view' AND name = 'dreaming_hypothesis_history') OR (type = 'trigger' AND name IN ('dreaming_v2_insert_guard','dreaming_v2_progress_guard','dreaming_v2_settlement_guard','dreaming_v2_settlement_immutable','dreaming_v2_no_legacy_settlement','dreaming_forget_deleted_viewer_event'))",
         )
-        .fetch_one(&mut connection)
+        .fetch_one(&mut *connection)
         .await
         .map_err(|error| format!("backup database migration 045 schema check failed: {error}"))?;
         if objects != 8 {
@@ -1433,7 +1443,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
         let objects = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name = 'dreaming_hypothesis_checkpoints') OR (type = 'view' AND name = 'dreaming_v2_incomplete_history') OR (type = 'trigger' AND name IN ('dreaming_v2_check_history_before_insert','dreaming_v2_check_history_before_progress','dreaming_v2_check_history_before_settlement','dreaming_v2_record_checkpoint','dreaming_v2_checkpoint_immutable','dreaming_v2_checkpoint_delete_guard','dreaming_v2_settlement_delete_guard','dreaming_v2_run_delete_guard'))",
         )
-        .fetch_one(&mut connection)
+        .fetch_one(&mut *connection)
         .await
         .map_err(|error| format!("backup database migration 046 schema check failed: {error}"))?;
         if objects != 10 {
@@ -1447,7 +1457,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
         let objects = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'view' AND name = 'dreaming_v2_stale_evidence') OR (type = 'trigger' AND name IN ('dreaming_v2_evidence_guard_insert','dreaming_v2_evidence_guard_reserve','dreaming_v2_evidence_guard_settle'))",
         )
-        .fetch_one(&mut connection)
+        .fetch_one(&mut *connection)
         .await
         .map_err(|error| format!("backup database migration 048 schema check failed: {error}"))?;
         if objects != 4 {
@@ -1458,7 +1468,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
         let objects = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'view' AND name IN ('dreaming_v2_document_state','dreaming_v2_document_ready')) OR (type = 'trigger' AND name IN ('dreaming_v2_document_guard','dreaming_v2_document_reservation'))",
         )
-        .fetch_one(&mut connection)
+        .fetch_one(&mut *connection)
         .await
         .map_err(|error| format!("backup database migration 049 schema check failed: {error}"))?;
         if objects != 4 {
@@ -1472,7 +1482,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
              OR (type = 'trigger' AND name IN ('dreaming_v2_document_checkpoint_record','dreaming_v2_document_checkpoint_immutable',
                  'dreaming_v2_document_checkpoint_delete_guard','dreaming_v2_document_history_before_settlement'))",
         )
-        .fetch_one(&mut connection)
+        .fetch_one(&mut *connection)
         .await
         .map_err(|error| format!("backup database migration 050 schema check failed: {error}"))?;
         if objects != 6 {
@@ -1481,7 +1491,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
     }
     if migration_version >= 56 {
         sqlx::query("SELECT viewer_id, profile_id, document FROM dreaming_notebooks LIMIT 0")
-            .execute(&mut connection)
+            .execute(&mut *connection)
             .await
             .map_err(|error| error.to_string())?;
     }
@@ -1489,7 +1499,7 @@ async fn validate_sqlite_database(path: &Path) -> Result<i64, String> {
         let valid = sqlx::query_scalar::<_, bool>(
             "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN ('dreaming_standard_insert','dreaming_standard_progress')) = 2 AND NOT EXISTS (SELECT 1 FROM dreaming_runs WHERE json_extract(snapshot_json, '$.version') IS NOT 1)",
         )
-        .fetch_one(&mut connection)
+        .fetch_one(&mut *connection)
         .await
         .map_err(|error| error.to_string())?;
         if !valid {
@@ -1633,6 +1643,22 @@ mod tests {
         assert!(validate_project_url("https://example.com/").is_err());
     }
 
+    fn remove_test_directory(directory: PathBuf) {
+        // Windows scanners can briefly hold a file after SQLite has closed.
+        #[cfg(windows)]
+        for delay in [20, 40, 80, 160, 320, 640] {
+            match fs::remove_dir_all(&directory) {
+                Ok(()) => return,
+                Err(error) if error.raw_os_error() == Some(32) => {
+                    std::thread::sleep(std::time::Duration::from_millis(delay));
+                }
+                Err(error) => panic!("cleanup of {} failed: {error}", directory.display()),
+            }
+        }
+        fs::remove_dir_all(&directory)
+            .unwrap_or_else(|error| panic!("cleanup of {} failed: {error}", directory.display()));
+    }
+
     fn temp_case(label: &str) -> PathBuf {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1729,7 +1755,7 @@ mod tests {
             .await
             .expect("migration-028 database should pass live validation");
 
-        fs::remove_dir_all(directory).expect("test directory should be removed");
+        remove_test_directory(directory);
     }
 
     #[tokio::test]
@@ -1798,7 +1824,7 @@ mod tests {
         assert_eq!(persisted, original_metadata);
 
         connection.close().await.expect("test database should close");
-        fs::remove_dir_all(directory).expect("test directory should be removed");
+        remove_test_directory(directory);
     }
 
     #[tokio::test]
@@ -1847,7 +1873,7 @@ mod tests {
             .await
             .expect("database upgraded from exact green 023 through 025 should pass live validation");
 
-        fs::remove_dir_all(directory).expect("test directory should be removed");
+        remove_test_directory(directory);
     }
 
     #[tokio::test]
@@ -1956,7 +1982,7 @@ mod tests {
             .expect("validated current database should finalize the initialization marker");
         assert!(!marker.exists());
 
-        fs::remove_dir_all(directory).expect("test directory should be removed");
+        remove_test_directory(directory);
     }
 
     #[tokio::test]
@@ -1977,7 +2003,7 @@ mod tests {
         assert_eq!(status.migration_version, Some(23));
         assert_eq!(status.data_epoch.as_deref(), Some(INCOMPLETE_DATA_EPOCH));
 
-        fs::remove_dir_all(directory).expect("test directory should be removed");
+        remove_test_directory(directory);
     }
 
     #[tokio::test]
@@ -1993,7 +2019,7 @@ mod tests {
             assert_eq!(status.migration_version, Some(migration_count as i64));
             assert_eq!(status.data_epoch.as_deref(), Some(INCOMPLETE_DATA_EPOCH));
 
-            fs::remove_dir_all(directory).expect("test directory should be removed");
+            remove_test_directory(directory);
         }
     }
 
@@ -2009,7 +2035,7 @@ mod tests {
         assert_eq!(status.data_epoch.as_deref(), Some(LEGACY_DATA_EPOCH));
         assert!(!initialization_marker_path(&database).expect("marker path should resolve").exists());
 
-        fs::remove_dir_all(directory).expect("test directory should be removed");
+        remove_test_directory(directory);
     }
 
     #[tokio::test]
@@ -2023,7 +2049,7 @@ mod tests {
         assert_ne!(status.kind, DatabaseCompatibilityKind::Compatible);
         assert_eq!(status.kind, DatabaseCompatibilityKind::IncompleteCurrentInitialization);
 
-        fs::remove_dir_all(directory).expect("test directory should be removed");
+        remove_test_directory(directory);
     }
 
     #[tokio::test]
@@ -2045,7 +2071,7 @@ mod tests {
         assert_eq!(status.kind, DatabaseCompatibilityKind::CorruptOrUnknown);
         assert!(status.detail.as_deref().unwrap_or_default().contains("does not match"));
 
-        fs::remove_dir_all(directory).expect("test directory should be removed");
+        remove_test_directory(directory);
     }
 
     #[tokio::test]
@@ -2059,7 +2085,7 @@ mod tests {
             create_database_through(&database, count).await;
             let status = inspect_database_compatibility_path(&database).await;
             assert_eq!(status.kind, expected_kind);
-            fs::remove_dir_all(directory).expect("test directory should be removed");
+            remove_test_directory(directory);
         }
     }
 
@@ -2083,7 +2109,7 @@ mod tests {
         restore_preserved_database(&database, &backup).expect("rollback helper should restore original database");
         assert_eq!(sha256_file(&database).expect("restored hash should be available"), before_hash);
 
-        fs::remove_dir_all(directory).expect("test directory should be removed");
+        remove_test_directory(directory);
     }
 
     #[tokio::test]
@@ -2108,7 +2134,7 @@ mod tests {
             .expect("non-colliding path should resolve");
         assert!(first.file_name().and_then(|name| name.to_str()).unwrap_or_default().contains("legacy-v0.7.12"));
 
-        fs::remove_dir_all(directory).expect("test directory should be removed");
+        remove_test_directory(directory);
     }
 
     #[tokio::test]
@@ -2126,7 +2152,7 @@ mod tests {
         assert_eq!(sha256_file(&backup).expect("diagnostic backup hash should be readable"), before_hash);
         assert!(!database.exists());
 
-        fs::remove_dir_all(directory).expect("test directory should be removed");
+        remove_test_directory(directory);
     }
 
     #[tokio::test]
@@ -2140,7 +2166,7 @@ mod tests {
         assert_eq!(status.kind, DatabaseCompatibilityKind::CorruptOrUnknown);
         assert_eq!(fs::read(&database).expect("corrupt fixture should remain"), before);
 
-        fs::remove_dir_all(directory).expect("test directory should be removed");
+        remove_test_directory(directory);
     }
 
     #[tokio::test]
@@ -2177,7 +2203,7 @@ mod tests {
         assert_eq!(integrity, "ok");
         assert!(fk_rows.is_empty());
         connection.close().await.expect("fresh validation connection should close");
-        fs::remove_dir_all(directory).expect("test directory should be removed");
+        remove_test_directory(directory);
     }
 
 }

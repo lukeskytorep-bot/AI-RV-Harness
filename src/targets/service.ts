@@ -4,7 +4,7 @@ import type { RevealArtifactRecord } from "../sessions/types";
 import type { InterfaceLanguage } from "../types";
 import { localizedTargetReveal } from "./localization";
 import type { RevealInput } from "../sessions/types";
-import type { TargetRecord, UserTargetKind } from "./types";
+import type { TargetRecord, TargetUsageRecord, UserTargetKind } from "./types";
 import type { TrainingCategory } from "./bundled";
 
 type TargetRepository = Pick<AppRepository, "createTarget">;
@@ -110,4 +110,8 @@ function targetCanonical(title: string, revealText: string | undefined, revealAr
 async function sha256Text(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+export function usedTargetIdsForProfile(usage: TargetUsageRecord[], profileId: string): Set<string> {
+  return new Set(usage.filter((item) => item.profileId === profileId).map((item) => item.targetId));
 }

@@ -41,7 +41,7 @@ import type { AppSettings, InterfaceLanguage, Profile, SessionLanguageSetting, W
 import type { CustomReasoningMode, GenerationSettings, ProviderConfig, ProviderModel, ReasoningEffort } from "../../providers/types";
 import { parseModelCapabilitiesSnapshot } from "../../providers/capabilitySnapshot";
 import { runAutomaticRcpSession, submitExternalReveal, type SessionProgress } from "../../sessions/controller";
-import { buildAutomaticTargetReveal, chooseRandomTarget, createUserTarget, resolveAutomaticTargetRevealForResume, targetIsEligibleForProtocol } from "../../targets/service";
+import { buildAutomaticTargetReveal, chooseRandomTarget, createUserTarget, usedTargetIdsForProfile, resolveAutomaticTargetRevealForResume, targetIsEligibleForProtocol } from "../../targets/service";
 import { localizedTargetTitle } from "../../targets/localization";
 import type { TargetRecord } from "../../targets/types";
 import { dryRunCustomProtocol, saveCustomProtocol } from "../../protocols/custom";
@@ -206,6 +206,18 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
     ? monitorProfileRoute?.providerConfig ?? null
     : monitorModel ? providerConfigs.find((item) => item.id === monitorModel.providerConfigId && item.enabled) ?? null : null;
   const monitorSelectionValue = monitorProfileId ? `profile:${monitorProfileId}` : monitorModelKey ? `model:${monitorModelKey}` : "";
+  const [usage, setUsage] = useState<{ profileId: string; ids: Set<string> } | null>(null);
+  const usageProfile = profile?.id;
+  useEffect(() => {
+    if (!repository || !usageProfile || executionScope !== "single" || revealSource !== "automatic"
+        || sessionRunning || batchRunning) return;
+    let active = true;
+    void repository.listTargetUsage?.().then(records => {
+      if (active) setUsage({ profileId: usageProfile, ids: usedTargetIdsForProfile(records, usageProfile) });
+    }).catch(() => { if (active) setUsage(null); });
+    return () => { active = false; };
+  }, [repository, usageProfile, executionScope, revealSource, sessionRunning, batchRunning]);
+  const usedIds = usage && usage.profileId === usageProfile ? usage.ids : undefined;
   const eligibleTargets = targets.filter((target) => targetIsEligibleForProtocol(target, protocol));
   const batchPool = eligibleTargets;
   const batchConfigSignature = JSON.stringify({ providerConfigId: activeProvider?.id ?? null, providerStatus: activeProvider?.lastStatus ?? null, providerTestedAt: activeProvider?.lastTestedAt ?? null, aiIdentityId: selectedIdentity?.identity.id ?? null, modelId: selectedModel?.modelId ?? null, protocol, liteVariant, targetCodeMode: profile?.targetCodeMode ?? "with_code", sessionFocus: activeSessionFocus, specialTaskOptions, specialTaskText, telepathicQuestionMode, telepathicQuestions, customProtocolVersionId, runType, viewerNotesEnabled, monitorModelKey, monitorProfileId, monitorProviderConfigId: monitorProvider?.id ?? null, monitorProviderCredentialId: monitorProvider?.credentialId ?? null, monitorProviderStatus: monitorProvider?.lastStatus ?? null, monitorProviderTestedAt: monitorProvider?.lastTestedAt ?? null, monitorModelRoute: monitorModel?.route ?? null, monitorModelRefreshedAt: monitorModel?.refreshedAt ?? null, monitorProfileUpdatedAt: selectedMonitorProfile?.updatedAt ?? null, sessionLanguage: resolvedLanguage, reasoning, customReasoningMode, temperature, profileSystemPrompt: profile?.defaultViewerSystemPrompt ?? null, maxOutputTokens: selectedModel ? Math.min(settings.rvSessionMaxOutputTokens, selectedModel.capabilities.maxOutputTokens ?? settings.rvSessionMaxOutputTokens) : settings.rvSessionMaxOutputTokens, requestTimeoutMs: settings.requestTimeoutMs, maxRetries: settings.maxRetries, sessionCodePrefix: settings.sessionCodePrefix, batchCount, targetIds: batchPool.map((target) => target.id).sort() });
@@ -1208,7 +1220,11 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
           <small className="target-source-explanation">{revealSource === "automatic" ? copy.automaticTargetLead : copy.externalBlindLead}</small>
         </ConfigBlock>
         {revealSource === "automatic" && <ConfigBlock label={copy.selectTarget}>
-          {eligibleTargets.length ? <select className="session-language-select" value={selectedTargetId} onChange={(event) => setSelectedTargetId(event.target.value)}><option value="__random__">🎲 {copy.randomTarget}</option>{eligibleTargets.map((target) => <option key={target.id} value={target.id}>{copy.myTargets} · {localizedTargetTitle(target, resolvedLanguage)}</option>)}</select> : <div className="route-summary target-empty-warning"><Crosshair size={16} /><span><strong>{copy.noEligibleTargets}</strong><small>{copy.noEligibleTargetsLead}</small></span></div>}
+          {eligibleTargets.length ? <select className="session-language-select" value={selectedTargetId} onChange={(event) => setSelectedTargetId(event.target.value)}><option value="__random__">🎲 {copy.randomTarget}</option>{eligibleTargets.map((target) => <option key={target.id} value={target.id}>{usedIds?.has(target.id) ? "🟢 " : ""}{copy.myTargets} · {localizedTargetTitle(target, resolvedLanguage)}</option>)}</select> : <div className="route-summary target-empty-warning"><Crosshair size={16} /><span><strong>{copy.noEligibleTargets}</strong><small>{copy.noEligibleTargetsLead}</small></span></div>}
+          {eligibleTargets.some(target => usedIds?.has(target.id)) && (
+            <small className="target-source-explanation">{settings.interfaceLanguage === "pl"
+              ? "🟢 Cel już użyty w tym profilu" : "🟢 Target already used by this profile"}</small>
+          )}
         </ConfigBlock>}</> : <ConfigBlock label={copy.targetPool}><div className="batch-config"><label><span>{copy.targetPool}</span><strong>{copy.myTargets}</strong></label><label><span>{copy.batchCount}</span><input type="number" min={1} max={Math.max(1, batchPool.length)} value={batchCount} onChange={(event) => setBatchCount(Math.max(1, Number(event.target.value) || 1))} /></label><small>{copy.eligibleTargets}: {batchPool.length}</small>{batchPool.length === 0 && <small className="target-source-error">{copy.noEligibleTargetsLead}</small>}<div className="batch-preflight-actions"><button className="secondary-button" onClick={preflightBatch}>{copy.runPreflight}</button>{batchPreflightSignature === batchConfigSignature && <span className="status-chip ready"><Check size={12} />{copy.preflightPassed}</span>}</div></div></ConfigBlock>}
         <div className="start-block">
           {unsupportedWithoutCode && <small className="mode-compatibility-note">{copy.profileWithoutTargetCodeProtocolUnavailable}</small>}
