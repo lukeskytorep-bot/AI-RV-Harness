@@ -97,7 +97,7 @@ export async function assertTelepathicLearningSnapshotIntegrity(input: {
 }): Promise<void> {
   const { snapshot, label, participant, expectedLanguage } = input;
   if (!participant.ai) throw new Error(`${label} snapshot requires an AI participant.`);
-  if (!snapshot.content || !snapshot.capturedAt || !snapshot.profileId || !snapshot.aiIdentityId || !snapshot.modelRoute) {
+  if (typeof snapshot.content !== "string" || !snapshot.capturedAt || !snapshot.profileId || !snapshot.aiIdentityId || !snapshot.modelRoute) {
     throw new Error(`${label} snapshot is incomplete.`);
   }
   if (snapshot.profileId !== participant.ai.profileId) throw new Error(`${label} snapshot Profile does not match the participant.`);
@@ -123,8 +123,8 @@ function learningMessage(kind: "FIELD GUIDE" | "VIEWER NOTES", snapshot: Telepat
 /**
  * Add only this participant's frozen learning to an AI-AI training call.
  * The packet scope and user-stage content remain unchanged, so blindness and
- * round isolation are preserved. Conversation telepathic exchange is never
- * enriched by this function.
+ * round isolation are preserved. Fixed-lead conversations use the same path.
+ * Validate blank snapshots too, but omit empty documents from the prompt.
  */
 export async function withTelepathicTrainingLearning(input: {
   packet: TelepathicProviderPacket;
@@ -140,7 +140,7 @@ export async function withTelepathicTrainingLearning(input: {
       participant: input.participant,
       expectedLanguage: input.language,
     });
-    messages.push(learningMessage("FIELD GUIDE", input.participant.fieldGuide, input.participant));
+    if (input.participant.fieldGuide.content?.trim()) messages.push(learningMessage("FIELD GUIDE", input.participant.fieldGuide, input.participant));
   }
   if (input.participant.viewerNotes) {
     await assertTelepathicLearningSnapshotIntegrity({
@@ -148,7 +148,7 @@ export async function withTelepathicTrainingLearning(input: {
       label: "Viewer Notes",
       participant: input.participant,
     });
-    messages.push(learningMessage("VIEWER NOTES", input.participant.viewerNotes, input.participant));
+    if (input.participant.viewerNotes.content?.trim()) messages.push(learningMessage("VIEWER NOTES", input.participant.viewerNotes, input.participant));
   }
   return { ...input.packet, messages: [...messages, ...input.packet.messages.map((message: ProviderMessage) => ({ ...message }))] };
 }

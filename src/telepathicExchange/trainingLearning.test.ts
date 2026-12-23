@@ -109,3 +109,32 @@ describe("STEP 4A telepathic training Viewer Learning", () => {
     await expect(withTelepathicTrainingLearning({ packet, participant: wrongLanguage, language: "en" })).rejects.toThrow(/language/);
   });
 });
+
+describe("empty learning in fixed-lead and training receiver packets", () => {
+  const packet = buildReceiverFirstPacket({ language: "en", seriesId: "s", roundId: "r", participantId: "kai", name: "Kai", roundNumber: 1, topicLabel: "location", discloseTopic: false });
+  const receive = (participant: TelepathicParticipant) => withTelepathicTrainingLearning({ packet, participant, language: "en" });
+  async function blank() {
+    const kai = ai("kai");
+    const common = { version: "1", content: "", contentSha256: await sha256Text(""), capturedAt: "now",
+      profileId: kai.ai!.profileId, aiIdentityId: kai.ai!.aiIdentityId, modelRoute: kai.ai!.route };
+    kai.fieldGuide = { ...common, id: "fg", language: "en" };
+    kai.viewerNotes = { ...common, id: "vn" };
+    return kai;
+  }
+  it("resumes a serialized blank receiver like a receiver without versions", async () => {
+    const saved = JSON.stringify(await blank());
+    expect(await receive(JSON.parse(saved))).toEqual(await receive(ai("kai")));
+  });
+  it.each(["fieldGuide", "viewerNotes"] as const)("keeps a populated %s when its companion is empty", async key => {
+    const kai = await blank();
+    kai[key]!.content = "Kai memory";
+    kai[key]!.contentSha256 = await sha256Text("Kai memory");
+    expect((await receive(kai)).messages.filter(m => m.content.includes("Kai memory"))).toHaveLength(1);
+  });
+  it("rejects malformed, corrupted and misattributed empty snapshots", async () => {
+    const kai = await blank();
+    await expect(receive({ ...kai, fieldGuide: { ...kai.fieldGuide!, content: undefined } })).rejects.toThrow("incomplete");
+    await expect(receive({ ...kai, fieldGuide: { ...kai.fieldGuide!, profileId: "leo" } })).rejects.toThrow("Profile");
+    await expect(receive({ ...kai, viewerNotes: { ...kai.viewerNotes!, contentSha256: "wrong" } })).rejects.toThrow("SHA-256");
+  });
+});

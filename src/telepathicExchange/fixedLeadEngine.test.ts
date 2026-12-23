@@ -1,4 +1,6 @@
-import { describe,it,expect } from "vitest";
+import { sha256Text } from "../application/sha256";
+import * as learning from "./trainingLearning";
+import { describe,it,expect,vi } from "vitest";
 import type { ProviderConfig,ProviderModel } from "../providers/types";
 import type { ProviderChatAttempt } from "../providers/requestExecutor";
 import type { TelepathicParticipant,TelepathicSeriesConfig } from "./types";
@@ -238,4 +240,36 @@ describe("selective guidance and human lead",()=>{
   await saveHumanLeadGuidance(deps,"fixed",{cycle:1,finishRound:false,finishParticipantIds:[],individual:[{participantId:"a",instruction:"Describe new movement"}]});state=await advanceTelepathicConversationSeries(deps,"fixed");expect(telepathicConversationHumanStep(state)).toMatchObject({kind:"lead_guidance",cycle:2});
   await saveHumanLeadGuidance(deps,"fixed",{cycle:2,finishRound:true,finishParticipantIds:[],individual:[]});state=await advanceTelepathicConversationSeries(deps,"fixed");expect(telepathicConversationHumanStep(state).kind).toBe("reflection");await saveHumanTelepathicReflection(deps,"fixed","own reflection");state=await advanceTelepathicConversationSeries(deps,"fixed");expect(state.finalization).toBe("completed");expect(state.finalReflections.human).toBeUndefined();expect(state.rounds[0].blindByParticipant.a.guidanceResponses).toHaveLength(1);
  });
+});
+
+it("resumes fixed-lead conversation with empty receiver memory without repeating transmission", async () => {
+  const store = new InMemoryTelepathicExchangeStore();
+  const receiver = ai("a");
+  const blank = { version: "1", content: "", contentSha256: await sha256Text(""), capturedAt: "now",
+    profileId: receiver.ai!.profileId, aiIdentityId: receiver.ai!.aiIdentityId, modelRoute: receiver.ai!.route };
+  receiver.fieldGuide = { ...blank, id: "fg", language: "en" };
+  receiver.viewerNotes = { ...blank, id: "vn" };
+  await store.saveTelepathicSeries(createTelepathicSeriesState({
+    ...config, mode: "conversation_exchange", participants: [ai("lead"), receiver],
+  }));
+  const replies: string[] = [];
+  const providerAttempt: ProviderChatAttempt = async request => {
+    const content = answer(request, 0);
+    replies.push(content);
+    return { content, finishReason: "stop", usage: {} };
+  };
+  const original = learning.withTelepathicTrainingLearning;
+  const legacy = vi.spyOn(learning, "withTelepathicTrainingLearning").mockImplementation(async input => {
+    if (input.participant.fieldGuide?.content === "") throw new Error("Field Guide snapshot is incomplete.");
+    return original(input);
+  });
+  try {
+    await expect(advanceTelepathicConversationSeries({ store, resolveRoute, providerAttempt }, "fixed"))
+      .rejects.toThrow("Field Guide snapshot is incomplete.");
+  } finally { legacy.mockRestore(); }
+  expect(replies).toEqual(["FROZEN_TARGET_FOR_TEST", "READY"]);
+  const resumed = await advanceTelepathicConversationSeries({ store, resolveRoute, providerAttempt }, "fixed");
+  expect(resumed.rounds[0].status).toBe("completed");
+  expect(replies.filter(r => r === "READY")).toHaveLength(1);
+  expect(replies.filter(r => r === "FROZEN_TARGET_FOR_TEST")).toHaveLength(1);
 });
