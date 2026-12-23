@@ -4,14 +4,13 @@ AI RV Harness is a local-first desktop application for AI conversations, blind R
 
 [Download installers](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases) · [User documentation](https://github.com/lukeskytorep-bot/AI-RV-Harness/wiki) · [Project website](https://lukeskytorep-bot.github.io/AI-RV-Harness/)
 
-## Development branch: ai-rv-2
+## Source and downloads
 
-This is the working source branch, using application version **0.7.15** and SQLite schema **058**. It includes Target Code Mode for supported workflows and frozen Research conditions. Native CI, desktop acceptance and publication are separate checks; this README does not certify a release. The retained v0.7.13 internal data epoch is a compatibility identifier.
+This source tree uses application version **0.7.15** and SQLite schema **058**. The internal v0.7.13 data epoch identifies compatible data. It does not determine the installer version.
 
-[Dreaming](docs/DREAMING.md) accepts eligible RV sessions after Reveal and checks their saved Viewer reviews. Dreaming uses the full Field Perception Lexicon for new reviews. Schema 055 retires experimental Dreaming V2 runs and their hypothesis catalogues. Standard Dreaming history, saved Field Guide and Viewer Notes versions, and Training are retained. Back up your database before upgrading.
+Check [GitHub Releases](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases) for published installers and available platforms. A source update on `main` can precede publication. Historical release records are in [docs/releases](docs/releases/).
 
-Use the Wiki links for user guides. Wiki publication is independent of this branch and may lag newer source changes. When merging into `main`, retain the public-facing README supplied for `main`; do not replace it with this branch-status introduction or with the `docs/README.md` documentation index.
-
+**Back up your database before upgrading.** Schema 055 removes experimental Dreaming V2 runs and their hypothesis catalogues. Standard Dreaming history, Field Guide and Viewer Notes versions, and Training records are retained. [Dreaming](docs/DREAMING.md) reviews eligible sessions after Reveal and uses the full Field Perception Lexicon for new reviews.
 
 ## What you can do
 

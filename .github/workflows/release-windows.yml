@@ -56,6 +56,9 @@ jobs:
       - name: Verify architecture boundaries
         run: npm run verify:architecture
 
+      - name: Verify release version across all manifests
+        run: npm run verify:release-gate
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -67,6 +70,21 @@ jobs:
 
       - name: Run Clippy
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Protect published Windows releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version=$(node -e "process.stdout.write(require('./src-tauri/tauri.conf.json').version)")
+          tag="app-v$version"
+          echo "Windows release target: $tag"
+          published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false) | .tag_name')
+          if grep -Fqx -- "$tag" <<< "$published"; then
+            echo "::error::Release $tag is already published. Check the application version."
+            exit 1
+          fi
 
       - name: Build Windows installers and update the draft release
         id: tauri_build
