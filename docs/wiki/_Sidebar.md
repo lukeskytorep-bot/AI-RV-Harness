@@ -3,6 +3,7 @@
 - [Sessions](Sessions-and-Protocols.md)
 - [Training](Targets-and-Training.md)
 - [Viewer Learning](AI-Center-and-Viewer-Learning.md)
+- [Dreaming](Dreaming.md)
 - [Research and Judge](Research-and-AI-Judge.md)
 - [Providers and Monitor](Providers-Models-and-AI-Monitor.md)
 - [Data and Exports](Data-Lifecycle-Backup-Restore-and-Exports.md)

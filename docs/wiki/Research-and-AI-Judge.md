@@ -31,3 +31,13 @@ The current plan limits a grid to 125 configurations and 10,000 planned sessions
 After Unblind, results expose structural `top_p`, `top_k`, `seed`, temperature, reasoning, model/route and available execution provenance. Viewer response events retain provider-reported actual provider/model, request/generation identifiers, usage, cost and duration when available. Missing provider evidence is shown as `unknown`; the configured OpenRouter route is never relabeled as a confirmed actual provider.
 
 For `save_only`, configuration tables are retained under `private_master/configuration/condition_parameters.json/.csv`. The shareable `external_evaluation` folder remains blind and contains no sampling values, condition mapping, profile/model identity or configured route. Normal post-Unblind exports include structural condition/session tables and the complete pairwise result set.
+
+## Judge recovery
+
+Each selected Judge position and each request in its analytical/formatting/language flow has its own fingerprint and journal. Two Judges using the same model route remain independent. One frozen score cannot mark both positions complete or hide exhaustion of the second Judge.
+
+A recognized transient transport failure may use one saved retry for that request. The grant is saved before dispatch and survives restart. It does not reset analytical output limits, buy the first completed score again or allow repeated retries after exhaustion. An unknown historical outcome may already have been processed remotely; a permitted retry can incur another charge.
+
+Once a response arrives, receipt persistence is separate from transport. If local storage fails, the existing judging action may finish from a matching saved receipt or the stable repository's RAM buffer, even when the transport retry is exhausted. No new API request is needed for that local completion. Closing the application can lose a RAM-only response.
+
+The same availability decision is used by the engine and interface. Permanent failures, exhausted requests with no recoverable response, conflicting fingerprints/bodies and exhausted validation remain blocked. Validation blocks are scoped to the Judge position; old markers without an index are handled conservatively. Ordinary validators still parse and freeze the score; recovery never invents a score or exposes the Blinding Key. No new recovery button or timer is introduced.

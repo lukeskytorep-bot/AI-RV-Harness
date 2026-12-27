@@ -36,4 +36,10 @@ Follow the private reporting instructions in the repository `SECURITY.md`. Do no
 
 ## Rejected final output
 
-The development source can retain a bounded final-channel learning candidate with hash/validation for offline analysis. This is separate from private reasoning/continuation. Exported candidates may contain model-provided personal material; inspect them before sharing.
+The app can retain a bounded final-channel learning candidate with hash/validation for offline analysis. This is separate from private reasoning/continuation. Exported candidates may contain model-provided personal material; inspect them before sharing.
+
+## Dreaming and custom connections
+
+Review a Dreaming export before sharing it. It can contain private hypotheses, source summaries and provider replies. The review can receive the notebook. The Field Guide and Viewer Notes steps receive the shared summary and source references without the notebook field.
+
+Optional RV Activity Headers disclose the activity, applicable phase and automatic run state to the configured endpoint. Use them only with a trusted compatible gateway. The coordinator links open external sites in your browser when selected.

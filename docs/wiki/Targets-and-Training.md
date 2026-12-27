@@ -1,6 +1,6 @@
 # Targets and Training
 
-Reviewed 16 October 2026 for the development line through T5. [Current status](Development-Status.md).
+In **RV Sessions → Automatic**, a green dot beside a target in the single-session picker means the current profile has used it before. You can select it again. The indicator uses the same usage history as Training and does not filter the list.
 
 ## Targets and frozen plans
 

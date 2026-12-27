@@ -2,9 +2,10 @@
 
 A local-first desktop workspace for AI conversations, blind Remote Viewing, classic Training, AI–AI telepathic exchange and controlled Research. The application records procedures and evaluations; it does not establish the accuracy or scientific validity of model impressions.
 
-The `ai-rv-2` development source uses package **0.7.15** and SQLite schema **058**. See [Dreaming](../DREAMING.md) and [provider settings](Providers-Models-and-AI-Monitor.md).
+[AI RV Harness 0.7.15](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases/tag/app-v0.7.15) was released on 24 December 2026 for Windows x64 and Linux amd64. It uses SQLite schema **058**. See [Dreaming](Dreaming.md) and [provider settings](Providers-Models-and-AI-Monitor.md).
 
-Use [GitHub Releases](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases) for actual downloads and their own release notes. The historical [v0.7.13 record](Development-Status-v0.7.13.md) is kept separately.
+> [!IMPORTANT]
+> **Upgrading from the public 0.7.14 release? Back up your database before installing.** Version 0.7.15 cannot open that database. Close the app to keep using [0.7.14](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases/tag/app-v0.7.14), or confirm **Back up and start fresh**. The old database stays under a separate name on the same device. Profiles, settings, conversations, sessions and learning history do not transfer. Recreate profiles, configure providers and enter API keys again.
 
 ## Start here
 

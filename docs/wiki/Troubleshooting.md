@@ -2,6 +2,12 @@
 
 Record the exact app version, commit when using development source, OS, provider/model, operation, saved attempt IDs and actual error. Remove credentials/private evidence before sharing a report.
 
+## Startup and saved data
+
+- **0.7.14 database detected** — read [the two startup choices](Data-Lifecycle-Backup-Restore-and-Exports.md) before confirming. Reinstalling the earlier version is a separate step.
+- **Field Guide snapshot is incomplete** — 0.7.15 accepts valid empty memory in fixed-lead sessions. Resume the saved run if offered. If the warning persists, keep the checkpoint and check which profile and route the saved session requires.
+- **Dreaming saved only part of the changes** — inspect each document result. A failed edit can leave its previous version intact while another document is saved. [Dreaming](Dreaming.md) explains retry limits and notebook behavior.
+
 ## Provider completed but Harness rejected the answer
 
 HTTP 200 or finish_reason=stop does not prove a usable final response. Reasoning-only/empty/malformed output can be rejected after transport finishes. response_finished distinguishes known completed transport from unknown dispatch; it does not mean commit. Do not keep resending while an earlier paid attempt is unresolved. A bounded learning final candidate can support offline analysis without another call.
@@ -35,3 +41,15 @@ The October 2026 incident produced native APPCRASH 0xC000001D; the old EXE had a
 After the repairs, Edward reported Training completing in about 20 minutes and Stop working without closing the app. Do not infer from the earlier timing that Stop intentionally exits the process, or that high IPC alone explains every crash. If it recurs, retain the exact EXE hash/commit, Windows/WebView2 versions, error code and matching private PDB/dump. Do not apply the old RVA to a new build, remove UD2 checks, loosen JSON validation or raise token limits as a crash workaround. Raw dumps can contain sensitive data.
 
 For a future Tauri upgrade, verify the upstream fix covers the local ownership guarantees before removing the patch; test the actual standalone Windows EXE through IPC, Reveal, Stop/Resume and minimize/restore. A new version number alone is not sufficient.
+
+## Model answered, but saving failed
+
+A local disk/checkpoint error is distinct from a provider error. S1–S3 retries transient SQLite locking within bounded write coordination. Research Judge and Post-Reveal retain accepted responses in receipts or a stable-owner RAM buffer. Once storage works, the existing Resume action can complete the local save without another model request. In Research this remains available even if the one transport retry was already used.
+
+Avoid closing the process while its only response copy is in RAM. A full disk or a genuine ownership/identity/hash failure cannot be repaired by calling the model again. Correct the underlying issue and retain the actual diagnostic; do not delete the database or reset attempt history.
+
+## Automatic recovery stopped
+
+A saved automatic policy is bounded. Telepathy allows one eligible transport retry per scope; Research allows one per journaled request. An exhausted or permanent error has no new provider allowance. A complete matching receipt can still be processed locally, but an invalid/conflicting response cannot be accepted to enable Resume. Two Research Judges on the same route have separate status.
+
+Telepathic configuration blocks are inspected again using existing observation with backoff. Automatic mode can continue when safe; manual mode only regains Resume. Explicit Stop stays paused. Historical series retain their saved/manual policy unless changed. No extra “Check configuration” button is required.

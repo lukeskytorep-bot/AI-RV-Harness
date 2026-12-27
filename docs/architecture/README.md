@@ -1,6 +1,6 @@
 # AI RV Harness architecture documentation
 
-The `ai-rv-2` development source uses package **0.7.15** and SQLite schema **058**. For current behavior see the [Developer Guide](../development/README.md) and [Dreaming](../DREAMING.md). Dated architecture records describe individual milestones. See [release evidence](../releases/) and [historical reports](../reports/).
+[AI RV Harness 0.7.15](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases/tag/app-v0.7.15) was released on 24 December 2026 for Windows x64 and Linux amd64. It uses SQLite schema **058**. For current behavior see the [Developer Guide](../development/README.md) and [Dreaming](../DREAMING.md). Dated architecture records describe individual milestones. See [release evidence](../releases/) and [historical reports](../reports/).
 
 The completed v0.7.13 modularization work adds the following living architecture records. Stages 1–9 and the modularization campaign are closed after their accepted automated gates. The desktop checklist is retained as the release/runtime regression procedure and is accompanied by the final v0.7.13 release verification record:
 

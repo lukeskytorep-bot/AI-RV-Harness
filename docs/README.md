@@ -2,7 +2,7 @@
 
 ## Development documentation
 
-The `ai-rv-2` development source uses package **0.7.15** and SQLite schema **058**. See [Dreaming](DREAMING.md) for source selection, notebook limits and retries. See [Target Code Mode](wiki/Sessions-and-Protocols.md#target-code-mode) and the [development status](wiki/Development-Status.md) for implementation and acceptance details.
+[AI RV Harness 0.7.15](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases/tag/app-v0.7.15) was released on 24 December 2026 for Windows x64 and Linux amd64. It uses SQLite schema **058**. See [Dreaming](DREAMING.md) for source selection, notebook limits and retries. See [Target Code Mode](wiki/Sessions-and-Protocols.md#target-code-mode) and the [development status](wiki/Development-Status.md) for implementation and acceptance details.
 
 Start with the English [Developer Guide](development/README.md), [v0.7.14 workflow snapshot](architecture/CURRENT_WORKFLOWS_v0.7.14_EN.md) ([PL](architecture/CURRENT_WORKFLOWS_v0.7.14_PL.md)), [user/wiki mirror](wiki/Home.md), and [architecture index](architecture/README.md). Current references cover output-policy versions, two-dispatch learning settlement, finished versus uncertain responses, native ownership and interrupted checkpoint exports. Historical release/checkpoint/audit evidence below is not rewritten into present-day instructions.
 
@@ -25,7 +25,9 @@ This directory contains project documentation that is useful for development, re
 
 ## Documented public release and living architecture
 
-The documented public release baseline here is v0.7.13 for Windows and Linux. Its exact release notes, verification record, checksums and source identity are stored under [`releases/v0.7.13/`](releases/v0.7.13/). Living architecture now describes the accepted development source; release reports retain their original v0.7.13 scope:
+The [0.7.15 release notes](releases/v0.7.15/RELEASE_NOTES.md) cover Windows and Linux downloads, attestations and the database transition. Read [Quick Start](wiki/Quick-Start-and-Installation.md) before upgrading from the public 0.7.14 release.
+
+### Historical release evidence for 0.7.13
 
 - [Public release notes](releases/v0.7.13/RELEASE_NOTES_v0.7.13.md)
 - [Release verification](releases/v0.7.13/RELEASE_VERIFICATION_v0.7.13.md)
