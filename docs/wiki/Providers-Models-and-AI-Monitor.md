@@ -17,7 +17,7 @@ Credentials bind to provider/endpoint identity. Reasoning controls are exact-mod
 | New fixed-lead Telepathy Reveal/comments/final reflection | 32,768 → 49,152 |
 | Other new fixed-lead stages / sharing consent | 16,384 → 32,768 / 8,192 → 16,384 |
 
-Frozen Research/telepathic policies keep their saved version, including older pairs. [Current Workflows](../architecture/CURRENT_WORKFLOWS_v0.7.14_EN.md) owns the detailed compatibility table.
+Frozen Research/telepathic policies keep their saved version, including older pairs. The [0.7.14 workflow snapshot](../architecture/CURRENT_WORKFLOWS_v0.7.14_EN.md) documents earlier policies.
 
 ## Transport and continuation
 
@@ -71,3 +71,7 @@ Two independent options are off by default.
 
 - **Stable Viewer identity** keeps memory when you change the Base URL on the same connection with the same model and credentials. Enable it before the first session on a rotating endpoint such as RunPod. When editing, save the wire settings first, then reopen the connection to change the URL. This mode has separate memory. It does not merge earlier address-based Viewers or rewrite saved runs.
 - **RV Activity Headers** shares the activity and, when applicable, the session phase with the endpoint through `X-RV-Activity` and `X-RV-Phase`. Enable this only for a server that uses these signals. The server controls its own learning and sleep policy. Automatic runs also send `X-RV-Run-State: busy` and an empty final `POST rv/idle`. See the [Gateway contract and integration checks](../development/RV_TTT_GATEWAY.md).
+
+## A sleeping custom server
+
+With RV Activity Headers enabled, a supported gateway can signal sleep before producing output. The app waits 30 seconds between status checks and can retry when ready. The waiting budget is ten minutes. STOP interrupts the wait. Ordinary chat and manual sessions do not send automatic busy or idle signals. The server controls learning and sleep. See the [exact JSON and headers](../development/RV_TTT_GATEWAY.md).

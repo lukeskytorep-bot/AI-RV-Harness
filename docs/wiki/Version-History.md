@@ -7,4 +7,6 @@ The repository keeps dated release notes, checksums and verification records und
 - [Historical schema-27 public status](Development-Status-v0.7.13.md)
 - [Current development status](Development-Status.md)
 
-The `ai-rv-2` development source uses package **0.7.15** and SQLite schema **058**. Check GitHub Releases for published builds.
+[0.7.15](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases/tag/app-v0.7.15) · 24 December 2026 · schema 058. See the [release notes](../releases/v0.7.15/RELEASE_NOTES.md) for installers, verification and the database change.
+
+[0.7.14](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases/tag/app-v0.7.14) · public build with schema 027. The old Wiki described a later development snapshot at schema 034. Use the [upgrade guide](Quick-Start-and-Installation.md) before moving to 0.7.15.

@@ -1,6 +1,6 @@
 # Engineering Design and Integrity Safeguards
 
-The `ai-rv-2` development source uses package **0.7.15** and SQLite schema **058**. See the full [engineering record](https://github.com/lukeskytorep-bot/AI-RV-Harness/blob/ai-rv-2/docs/architecture/ENGINEERING_DESIGN_AND_INTEGRITY_SAFEGUARDS.md) and [Developer Guide](https://github.com/lukeskytorep-bot/AI-RV-Harness/blob/ai-rv-2/docs/development/README.md).
+[AI RV Harness 0.7.15](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases/tag/app-v0.7.15) was released on 24 December 2026 for Windows x64 and Linux amd64. It uses SQLite schema **058**. See the full [engineering record](https://github.com/lukeskytorep-bot/AI-RV-Harness/blob/main/docs/architecture/ENGINEERING_DESIGN_AND_INTEGRITY_SAFEGUARDS.md) and [Developer Guide](https://github.com/lukeskytorep-bot/AI-RV-Harness/blob/main/docs/development/README.md).
 
 - Blind Viewer/Monitor packets exclude target and Reveal until evidence is sealed. Telepathic receiver packets also exclude hidden geography and other receivers' blind answers.
 - Immutable Session snapshots, sealed evidence, Research Lock, frozen Judge scores and learned versions are not silently replaced by current defaults.

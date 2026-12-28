@@ -1,6 +1,17 @@
 # Data Lifecycle, Backup, Restore and Exports
 
-The `ai-rv-2` development source uses package **0.7.15** and SQLite schema **058**. Back up before upgrading. Migration 055 removes experimental Dreaming V2 runs and catalogues. See [Dreaming](../DREAMING.md) for rollback guidance. The schema-27 public baseline is a separate historical record. Current-epoch migration fixtures preserve ownership through Viewer Learning (024), continuation (025), typed Workspaces (026), factory classification (027), telepathy (028), series leases (029), attachment metadata (030) and review leases (031). Legacy databases are classified before normal load; do not silently force an unverified migration.
+[AI RV Harness 0.7.15](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases/tag/app-v0.7.15) was released on 24 December 2026 for Windows x64 and Linux amd64. It uses SQLite schema **058**.
+
+> [!IMPORTANT]
+> **Upgrading from the public 0.7.14 release? Back up your database before installing.** Version 0.7.15 cannot open that database. Close the app to keep using [0.7.14](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases/tag/app-v0.7.14), or confirm **Back up and start fresh**. The old database stays under a separate name on the same device. Profiles, settings, conversations, sessions and learning history do not transfer. Recreate profiles, configure providers and enter API keys again.
+
+## What happens to the old database?
+
+The public 0.7.14 build used schema 027. Its migration 024 stored Field Guide settings by identity and language. The new schema uses identity alone. The app checks migration history and structure, so a version number alone cannot determine compatibility.
+
+Before confirming, **Open database folder** shows where your files live. After confirmation the new database uses `rv_harness.db`. The previous file is preserved as `ai-rv-harness.legacy-v0.7.14.<timestamp>.sqlite` with a suffix if needed. Keep any matching WAL and SHM files together with it. Make an independent backup on another device. Do not overwrite the active database or edit migration records. Closing the prompt leaves the old database in place and does not reinstall the earlier application.
+
+If the database is unrecognized, stop and retain a copy for diagnosis. Earlier development builds can have a different migration history. Schema 055 retires experimental Dreaming V2 runs and catalogues. See [Dreaming](Dreaming.md).
 
 ## Lifecycle
 

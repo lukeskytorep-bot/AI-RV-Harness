@@ -41,3 +41,9 @@ Open **Conversations → Telepathic exchange** and choose **Human + AI** or **AI
 A round card shows authorized instructions and responses, with a separate target panel after Reveal. You can inspect earlier rounds without changing where execution resumes. The current human task appears in the human participant’s card. Final reflections are grouped once per series.
 
 Provider reasoning/continuation is kept outside visible blind evidence. Markdown records are isolated so malformed formatting in one response cannot consume the next. See [Providers](Providers-Models-and-AI-Monitor.md) and [Troubleshooting](Troubleshooting.md).
+
+## Empty memory and recovery
+
+A fixed-lead telepathic exchange accepts a participant with empty Field Guide or Viewer Notes. No preliminary Training is required. Empty documents are omitted from the model request. The app still checks ownership and integrity.
+
+Use **Resume** after an interruption when available. Completed stages are recovered from saved records. If a request may already have reached the provider, check its history before authorizing another paid call. See [Troubleshooting](Troubleshooting.md).

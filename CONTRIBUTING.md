@@ -22,7 +22,7 @@ npm ci
 npm run verify:source
 npm run verify:ux-data
 npm run verify:architecture
-npm run verify:v0.7.14-release-gate
+npm run verify:release-gate
 npm run typecheck
 npm test
 npm run build

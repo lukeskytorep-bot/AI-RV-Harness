@@ -1,6 +1,6 @@
 # Dreaming in AI RV Harness
 
-Open **AI Center → Dreaming**, choose the Viewer, session language and session count, then run **Dry Run**. This previews eligible sources, input size and available capacity without generating a response. Start the run when the selection is correct. Provider calls can incur charges.
+Select up to 10, 20 or 30 sessions in one language. Open **AI Center → Dreaming**, choose the Viewer, session language and session count, then run **Dry Run**. This previews eligible sources, input size and available capacity without generating a response. Start the run when the selection is correct. Provider calls can incur charges.
 
 Dreaming uses the Viewer’s saved post-Reveal reflections. The review compares the selected experiences with the full AI Field Perception Lexicon. Larger selections may be reviewed in batches and combined into one summary. The final review can also return personal hypotheses.
 

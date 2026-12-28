@@ -1,6 +1,6 @@
 # Developer Guide
 
-The `ai-rv-2` development source uses package **0.7.15** and SQLite schema **058**. See [Dreaming acceptance](DREAMING_ACCEPTANCE.md) and [hosted Ollama Cloud](OLLAMA_CLOUD_GENERATION.md). Dated contracts describe their respective milestones.
+[AI RV Harness 0.7.15](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases/tag/app-v0.7.15) was released on 24 December 2026 for Windows x64 and Linux amd64. It uses SQLite schema **058**. See [Dreaming acceptance](DREAMING_ACCEPTANCE.md) and [hosted Ollama Cloud](OLLAMA_CLOUD_GENERATION.md). Dated contracts describe their respective milestones.
 
 ## Prerequisites and local start
 

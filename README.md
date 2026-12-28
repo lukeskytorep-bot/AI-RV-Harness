@@ -4,13 +4,22 @@ AI RV Harness is a local-first desktop application for AI conversations, blind R
 
 [Download installers](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases) · [User documentation](https://github.com/lukeskytorep-bot/AI-RV-Harness/wiki) · [Project website](https://lukeskytorep-bot.github.io/AI-RV-Harness/)
 
+## Development branch `ai-rv-2`
+
+This branch is for ongoing development based on [0.7.15](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases/tag/app-v0.7.15). Changes here may differ from the published installers. Start with the [Developer Guide](docs/development/README.md) and [architecture overview](docs/architecture/README.md). Publish desktop releases only from `main`.
+
 ## Source and downloads
 
 This source tree uses application version **0.7.15** and SQLite schema **058**. The internal v0.7.13 data epoch identifies compatible data. It does not determine the installer version.
 
 Check [GitHub Releases](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases) for published installers and available platforms. A source update on `main` can precede publication. Historical release records are in [docs/releases](docs/releases/).
 
-**Back up your database before upgrading.** Schema 055 removes experimental Dreaming V2 runs and their hypothesis catalogues. Standard Dreaming history, Field Guide and Viewer Notes versions, and Training records are retained. [Dreaming](docs/DREAMING.md) reviews eligible sessions after Reveal and uses the full Field Perception Lexicon for new reviews.
+> [!IMPORTANT]
+> **Upgrading from the public 0.7.14 release? Back up your database before installing.** Version 0.7.15 cannot open that database. Close the app to keep using [0.7.14](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases/tag/app-v0.7.14), or confirm **Back up and start fresh**. The old database stays under a separate name on the same device. Profiles, settings, conversations, sessions and learning history do not transfer. Recreate profiles, configure providers and enter API keys again.
+
+See the [upgrade and first-launch guide](docs/wiki/Quick-Start-and-Installation.md) and [release notes](docs/releases/v0.7.15/RELEASE_NOTES.md).
+
+Schema 055 removes experimental Dreaming V2 runs and their hypothesis catalogues. Standard Dreaming history, Field Guide and Viewer Notes versions, and Training records are retained. [Dreaming](docs/DREAMING.md) reviews eligible sessions after Reveal and uses the full Field Perception Lexicon for new reviews.
 
 ## What you can do
 

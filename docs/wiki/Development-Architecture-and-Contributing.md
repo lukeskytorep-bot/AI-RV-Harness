@@ -1,6 +1,6 @@
 # Development Architecture and Contributing
 
-The `ai-rv-2` development source uses package **0.7.15** and SQLite schema **058**. Follow the [Developer Guide](../development/README.md) for build and verification commands.
+[AI RV Harness 0.7.15](https://github.com/lukeskytorep-bot/AI-RV-Harness/releases/tag/app-v0.7.15) was released on 24 December 2026 for Windows x64 and Linux amd64. It uses SQLite schema **058**. Follow the [Developer Guide](../development/README.md) for build and verification commands.
 
 ## Setup
 
@@ -19,7 +19,7 @@ Browser preview is not native SQLite/credential/backup acceptance.
 npm run verify:source
 npm run verify:ux-data
 npm run verify:architecture
-npm run verify:v0.7.14-release-gate
+npm run verify:release-gate
 npm run typecheck
 npm test
 npm run build

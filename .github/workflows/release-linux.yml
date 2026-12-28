@@ -43,10 +43,30 @@ jobs:
       - run: npm run verify:source
       - run: npm run verify:ux-data
       - run: npm run verify:architecture
+      - run: npm run verify:release-gate
       - run: npm run typecheck
       - run: npm test -- --run
       - run: cargo test --manifest-path src-tauri/Cargo.toml --all-targets --locked
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Protect published Linux releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version=$(node -e "process.stdout.write(require('./src-tauri/tauri.conf.json').version)")
+          tag="app-v$version"
+          echo "Linux release target: $tag"
+          if [[ "$tag" == "app-v0.7.14" ]]; then
+            echo "::error::This workflow cannot target the previous 0.7.14 release."
+            exit 1
+          fi
+          published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false) | .tag_name')
+          if grep -Fqx -- "$tag" <<< "$published"; then
+            echo "::error::Release $tag is already published. Check the application version."
+            exit 1
+          fi
+
       - name: Build AppImage and Debian package and update the draft release
         id: tauri_build
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # action-v0.6.2

@@ -1,7 +1,5 @@
 # Wiki source and publication
 
-These English pages mirror the current development user guide. Edit them together with the repository README/current architecture. They are not the immutable public v0.7.13 snapshot originally supplied on 30 September.
+[Home](Home.md) is the user entry point for 0.7.15. Keep Dreaming.md in sync with ../DREAMING.md. Development-Status-v0.7.13.md is a historical record.
 
-Inside the repository, links use local Markdown paths for review. A Wiki export converts page links to extensionless Wiki links and repository references to ai-rv-2 GitHub URLs. Publishing to the separate GitHub Wiki is an explicit separate action; copying this directory into the application repository alone does not publish it.
-
-For developer setup and exact checks use [Developer Guide](../development/README.md). [Home](Home.md) is the user entry point. Keep the historical v0.7.13 status marked historical and current source status separate.
+Publish the pages and _Sidebar.md separately to the GitHub Wiki repository. Exclude this README. Convert page links to extensionless links and repository references to absolute links under https://github.com/lukeskytorep-bot/AI-RV-Harness/blob/main/ or tree/main/ for directories. A push to main does not update the public Wiki.

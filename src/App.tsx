@@ -1,3 +1,4 @@
+import { CoordinatorWelcome, PreviousDatabaseWelcome, needsReleaseWelcome } from "./components/ReleaseWelcome";
 import type { TargetCodeMode } from "./domain/targetCodeMode";
 import {
   ArrowRight,
@@ -126,6 +127,7 @@ export default function App() {
   const [workspaceDialogFor, setWorkspaceDialogFor] = useState<{ profileId: string; kind: NewWorkspaceKind } | null>(null);
   const [workspaceCreatedNotice, setWorkspaceCreatedNotice] = useState<{ workspaceId: string; workspaceName: string; profileName: string } | null>(null);
   const [recentSessions, setRecentSessions] = useState<RvSession[]>([]);
+  const [welcome, setWelcome] = useState(() => isTauriRuntime() && needsReleaseWelcome());
   const [loading, setLoading] = useState(true);
   const [initializationError, setInitializationError] = useState<string | null>(null);
   const [databaseCompatibility, setDatabaseCompatibility] = useState<DatabaseCompatibilityStatus | null>(null);
@@ -405,6 +407,12 @@ export default function App() {
   };
 
   if (!loading && databaseCompatibility) {
+    if (databaseCompatibility.kind === "legacy" && databaseCompatibility.dataEpoch === "v0.7.14") {
+      return <PreviousDatabaseWelcome busy={databaseCompatibilityBusy} error={databaseCompatibilityActionError}
+        close={() => void closeApplication().catch(() => setDatabaseCompatibilityActionError("Please close the application window."))}
+        folder={() => void openDataFolder().catch(() => setDatabaseCompatibilityActionError("Could not open the database folder."))}
+        fresh={() => void startFreshFromBlockedDatabase()} />;
+    }
     return <DatabaseCompatibilityScreen
       status={databaseCompatibility}
       language={compatibilityLanguage}
@@ -416,6 +424,9 @@ export default function App() {
     />;
   }
 
+  if (!loading && !initializationError && repository && welcome) {
+    return <CoordinatorWelcome done={() => setWelcome(false)} />;
+  }
   const initialSetupProfile = profileNeedingInitialSetup(profiles);
   if (!loading && !initializationError && repository && (profiles.length === 0 || initialSetupProfile)) {
     return <FirstRunSetup copy={copy} repository={repository} existingProfile={initialSetupProfile} onComplete={finishFirstRun} />;

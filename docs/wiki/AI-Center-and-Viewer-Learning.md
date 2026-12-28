@@ -6,11 +6,15 @@ AI Center shows identities, AI Monitor and two distinct versioned memories: Fiel
 
 Field Guide is learned perceptual guidance. Viewer Notes are operational lessons and recurring observations. They do not replace locked identity/vocabulary/protocol instructions. Both have immutable version histories, capacity constraints and frozen session snapshots. Field Guide restoration creates an auditable new version from old content; Notes restoration records activation of an existing version.
 
-Only classic Training updates them after its own Reveal/Viewer Review, before Judge. Ordinary RV, Conversations, Research and AI–AI Telepathic Training consume permitted snapshots read-only. Notes reflection receives the exact session Viewer prompt and exact post-update/preserved Guide checkpoint; a later active version cannot substitute for it.
+Classic Training can update both after Viewer Review and before Judge. [Dreaming](Dreaming.md) can also revise them in a separate review of saved experience. Ordinary RV, Conversations, Research and AI–AI Telepathic Training consume permitted snapshots read-only. Notes reflection receives the exact session Viewer prompt and exact post-update/preserved Guide checkpoint; a later active version cannot substitute for it.
 
 When creating a Profile, **Standard** starts with the built-in Field Guide and Base Vocabulary. **Clean start** keeps Core Identity and the selected RV protocol, starts with an empty Field Guide and no Viewer Notes, and leaves the built-in Base Vocabulary disabled for that Profile. Classic Training can build both memories from scratch. Subsequent RV sessions can use the learned Field Guide and, when enabled, learned Viewer Notes. The choice is made at Profile creation.
 
-## Failed updates
+## Hypotheses
+
+The third panel holds one free-form notebook per Viewer across languages. Choose 512 or 1024 estimated tokens. Dreaming can revise it during review. It is separate from Field Guide and Viewer Notes, and can appear in exports.
+
+## Failed updates in classic Training
 
 Each memory kind has at most two dispatched requests per session/packet across transport retry and all repairs. An invalid second proposal is failed_preserved, not model NO_CHANGE. The previous exact version/absence stays and Training continues. A failure to create the first Notes version leaves no version; it does not create an empty one.
 

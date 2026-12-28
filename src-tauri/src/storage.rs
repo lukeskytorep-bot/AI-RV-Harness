@@ -25,7 +25,19 @@ const INCOMPLETE_DATA_EPOCH: &str = "v0.7.13-incomplete";
 const LEGACY_DATA_EPOCH: &str = "v0.7.12-or-earlier";
 const INITIALIZATION_MARKER_FILE_NAME: &str = "rv_harness.initializing-v0.7.13.json";
 const DATABASE_PRESERVATION_COLLISION_LIMIT: usize = 100;
-const ALLOWED_PROJECT_URLS: [&str; 7] = [
+// Exact migration 024 in the published app-v0.7.14 (27 migrations).
+// Recognition only. Never authorize migration or rewrite the old ledger.
+const V0714_EPOCH: &str = "v0.7.14";
+const V0714_FIELD_GUIDE: [u8; 48] = [
+    0x62, 0x23, 0x09, 0x81, 0xf9, 0x1d, 0xcc, 0xf8, 0x61, 0x3f, 0xbf, 0x0a,
+    0x39, 0x93, 0xb3, 0xa2, 0x98, 0x9e, 0xea, 0xc8, 0xf1, 0x40, 0x1c, 0x10,
+    0x2c, 0xfa, 0x58, 0xaf, 0x0c, 0x61, 0xe2, 0xa0, 0x81, 0xa1, 0x22, 0xfb,
+    0x1c, 0xc9, 0x75, 0x21, 0x38, 0x6c, 0xea, 0x09, 0x5e, 0x62, 0x21, 0x87,
+];
+const ALLOWED_PROJECT_URLS: [&str; 10] = [
+    "https://presence-beyond-form.blogspot.com/2026/12/teaching-gemma-4-31b-to-remember.html",
+    "https://huggingface.co/Presence-Beyond-Form/gemma-4-31B-rv-core40-itHead-BNB-NF4",
+    "https://huggingface.co/Presence-Beyond-Form/gemma-4-31B-rv-core40-head10-BNB-NF4",
     "https://github.com/lukeskytorep-bot",
     "https://github.com/lukeskytorep-bot/AI-RV-Harness/blob/main/CREDITS.md",
     "https://lukeskytorep-bot.github.io/AI-RV-Harness/privacy.html",
@@ -242,6 +254,7 @@ pub fn storage_paths(app: tauri::AppHandle) -> Result<StoragePaths, String> {
 
 #[derive(Debug)]
 struct DatabaseIdentity {
+    released_v0714: bool,
     migration_version: i64,
     interface_language: Option<String>,
 }
@@ -306,6 +319,20 @@ async fn inspect_database_compatibility_path(path: &Path) -> DatabaseCompatibili
         Err(error) => return incompatible_status(database_path, None, None, &error),
     };
     let migration_version = identity.migration_version;
+
+    if identity.released_v0714 {
+        if marker.is_some() {
+            return incompatible_status(database_path, Some(migration_version), None, "Unexpected initialization marker on a v0.7.14 database");
+        }
+        return DatabaseCompatibilityStatus {
+            kind: DatabaseCompatibilityKind::Legacy,
+            database_path,
+            migration_version: Some(migration_version),
+            data_epoch: Some(V0714_EPOCH.to_string()),
+            interface_language: Some("en".to_string()),
+            detail: Some("AI RV Harness 0.7.14 uses an incompatible Field Guide schema.".to_string()),
+        };
+    }
 
     if marker.is_some() && migration_version < CURRENT_MIGRATION_VERSION {
         return DatabaseCompatibilityStatus {
@@ -474,6 +501,7 @@ async fn inspect_database_identity(path: &Path) -> Result<DatabaseIdentity, Stri
     if migration_rows.len() > MIGRATION_SPECS.len() {
         return Err("database migration ledger contains a future or unknown migration".to_string());
     }
+    let mut released_v0714 = false;
     for (index, row) in migration_rows.iter().enumerate() {
         let version = row.try_get::<i64, _>("version").map_err(|error| error.to_string())?;
         let description = row.try_get::<String, _>("description").map_err(|error| error.to_string())?;
@@ -483,10 +511,13 @@ async fn inspect_database_identity(path: &Path) -> Result<DatabaseIdentity, Stri
             .get(index)
             .ok_or_else(|| "database migration ledger contains an unknown entry".to_string())?;
         let expected_checksum = Sha384::digest(expected.sql.as_bytes()).to_vec();
+        let old_field_guide = migration_rows.len() == 27 && version == 24
+            && checksum.as_slice() == V0714_FIELD_GUIDE.as_slice();
+        released_v0714 |= old_field_guide;
         if !success
             || version != expected.version
             || description != expected.description
-            || checksum != expected_checksum
+            || (checksum != expected_checksum && !old_field_guide)
         {
             return Err(format!(
                 "database migration ledger does not match the AI RV Harness schema registry at version {version}"
@@ -602,6 +633,10 @@ async fn inspect_database_identity(path: &Path) -> Result<DatabaseIdentity, Stri
         return Err("database migration 026 marker is missing: workspaces.kind".to_string());
     }
 
+    if released_v0714 && !column_exists(&mut connection, "field_guide_settings", "language").await? {
+        return Err("Missing 0.7.14 Field Guide language column".to_string());
+    }
+
     let interface_language = sqlx::query_scalar::<_, Option<String>>(
         "SELECT value FROM app_settings WHERE key = 'interfaceLanguage' LIMIT 1",
     )
@@ -611,7 +646,7 @@ async fn inspect_database_identity(path: &Path) -> Result<DatabaseIdentity, Stri
     .filter(|value| value == "pl" || value == "en");
 
     connection.close().await.map_err(|error| format!("read-only database inspection could not close cleanly: {error}"))?;
-    Ok(DatabaseIdentity { migration_version, interface_language })
+    Ok(DatabaseIdentity { migration_version, interface_language, released_v0714 })
 }
 
 async fn column_exists(connection: &mut SqliteConnection, table: &str, column: &str) -> Result<bool, String> {
@@ -632,7 +667,14 @@ async fn confirm_start_fresh(
         .or_else(|| status.interface_language.clone())
         .unwrap_or_else(|| "en".to_string());
     let incomplete = status.kind == DatabaseCompatibilityKind::IncompleteCurrentInitialization;
-    let (title, message, confirm, cancel) = if language == "pl" {
+    let (title, message, confirm, cancel) = if status.data_epoch.as_deref() == Some(V0714_EPOCH) {
+        (
+            "Keep a backup and start fresh?",
+            "Your 0.7.14 database will be preserved under a separate name in the same folder. A new database will be created. Your previous profiles and history will stay in the backup.",
+            "Back up and start fresh",
+            "Cancel",
+        )
+    } else if language == "pl" {
         if incomplete {
             (
                 concat!("Utworzyć świeżą bazę v", env!("CARGO_PKG_VERSION"), "?"),
@@ -698,7 +740,8 @@ pub async fn start_fresh_database(
     let confirmed_status = inspect_database_compatibility_path(&path).await;
     let confirmed_size = fs::metadata(&path).map_err(|error| error.to_string())?.len();
     let confirmed_sha256 = sha256_file(&path)?;
-    if confirmed_status.kind != status.kind
+    if confirmed_status.data_epoch != status.data_epoch
+        || confirmed_status.kind != status.kind
         || confirmed_status.migration_version != status.migration_version
         || confirmed_size != before_size
         || confirmed_sha256 != before_sha256
@@ -715,7 +758,9 @@ pub async fn start_fresh_database(
             INCOMPLETE_DATA_EPOCH.to_string()
         }
     });
-    let flavor = if preserved_kind == DatabaseCompatibilityKind::Legacy {
+    let flavor = if data_epoch == V0714_EPOCH {
+        "legacy-v0.7.14"
+    } else if preserved_kind == DatabaseCompatibilityKind::Legacy {
         "legacy-v0.7.12"
     } else {
         "incomplete-v0.7.13"
@@ -804,7 +849,7 @@ fn restore_preserved_database(original: &Path, backup: &Path) -> Result<(), Stri
 }
 
 fn next_preservation_backup_path(path: &Path, timestamp: u64, flavor: &str) -> Result<PathBuf, String> {
-    if flavor != "legacy-v0.7.12" && flavor != "incomplete-v0.7.13" {
+    if flavor != "legacy-v0.7.14" && flavor != "legacy-v0.7.12" && flavor != "incomplete-v0.7.13" {
         return Err("unsupported database preservation flavor".to_string());
     }
     let parent = path.parent().ok_or_else(|| "managed database path has no parent directory".to_string())?;
@@ -1716,6 +1761,32 @@ mod tests {
             .await
             .expect("migration ledger row should be recorded");
         }
+    }
+
+    #[tokio::test]
+    async fn published_0714_is_preserved_and_never_auto_migrated() {
+        let directory = temp_case("published-0714");
+        let path = directory.join(DATABASE_FILE_NAME);
+        create_database_through(&path, 23).await;
+        let options = SqliteConnectOptions::new().filename(&path).foreign_keys(true);
+        let mut db = SqliteConnection::connect_with(&options).await.unwrap();
+        let sql = include_str!("../tests/fixtures/v0714_field_guide.sql");
+        sqlx::raw_sql(sql).execute(&mut db).await.unwrap();
+        sqlx::query("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (24, ?, 1, ?, 0)")
+            .bind(MIGRATION_SPECS[23].description).bind(Sha384::digest(sql.as_bytes()).to_vec())
+            .execute(&mut db).await.unwrap();
+        apply_migration_range(&mut db, 24, 27).await;
+        db.close().await.unwrap();
+        let original = super::sha256_file(&path).unwrap();
+        let status = inspect_database_compatibility_path(&path).await;
+        assert_eq!(status.kind, DatabaseCompatibilityKind::Legacy);
+        assert_eq!(status.data_epoch.as_deref(), Some("v0.7.14"));
+        assert_eq!(super::sha256_file(&path).unwrap(), original);
+        let backup = preserve_database(&path, 100, "legacy-v0.7.14").unwrap();
+        create_database_through(&path, MIGRATION_SPECS.len()).await;
+        assert_eq!(super::sha256_file(&backup).unwrap(), original);
+        assert_eq!(inspect_database_compatibility_path(&path).await.kind, DatabaseCompatibilityKind::Compatible);
+        remove_test_directory(directory);
     }
 
     async fn create_database_through(path: &Path, migration_count: usize) {
