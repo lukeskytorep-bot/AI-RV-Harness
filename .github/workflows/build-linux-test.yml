@@ -1,9 +1,6 @@
 name: Build Linux Test Artifacts
 
 on:
-  push:
-    branches:
-      - ai-rv-2
   workflow_dispatch:
 
 permissions:
