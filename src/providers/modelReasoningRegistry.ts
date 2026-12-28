@@ -1,3 +1,4 @@
+import { openAiCapabilities, openAiReasoning } from "./openaiDirect";
 import {ollamaThinkingCapability} from "./ollamaThinking";
 import { deepSeekDirectReasoning } from "./deepseekDirect";
 import { isKnownZaiModel, zaiDirectReasoningCapability } from "./zaiDirectReasoning";
@@ -13,6 +14,7 @@ const registry = registryJson as RegistryDocument;
 
 export function applyModelReasoningRegistry(provider: ProviderKind, modelId: string, discovered: ReasoningCapability): ReasoningCapability {
   // Hosted thinking has its own model-specific native wire values. Never borrow another dialect.
+  if (provider === "openai") return openAiReasoning(modelId, discovered);
   if (provider === "zai") return zaiDirectReasoningCapability(modelId, discovered);
   if (provider === "deepseek") return deepSeekDirectReasoning(modelId, discovered);
   if (provider === "ollama_cloud") return discovered.options ? discovered : ollamaThinkingCapability(modelId);
@@ -70,7 +72,7 @@ export function applyReasoningRegistryToProviderModel(model: ProviderModel): Pro
   return {
     ...model,
     capabilities: {
-      ...model.capabilities,
+      ...(model.provider === "openai" ? openAiCapabilities(model.modelId, model.capabilities) : model.capabilities),
       ...(model.provider === "zai" ? { supportsStreaming: isKnownZaiModel(model.modelId) } : {}),
       reasoning: applyModelReasoningRegistry(model.provider, model.modelId, model.capabilities.reasoning),
     },

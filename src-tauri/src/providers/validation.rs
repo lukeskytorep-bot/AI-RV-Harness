@@ -89,9 +89,10 @@ pub(super) fn validate_chat_request(request: &ProviderChatRequest) -> Result<(),
         }
     }
     const JS_MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+    if matches!(request.provider, super::ProviderKind::Openai) { super::openai_direct::validate(request)?; }
     let has_additional_sampling = request.top_p.is_some() || request.top_k.is_some() || request.seed.is_some();
     if has_additional_sampling {
-        if !zai && !matches!(request.provider, super::ProviderKind::Openrouter | super::ProviderKind::CustomOpenai | super::ProviderKind::Mistral | super::ProviderKind::Blackbox | super::ProviderKind::OllamaCloud | super::ProviderKind::Deepseek) {
+        if !zai && !matches!(request.provider, super::ProviderKind::Openai | super::ProviderKind::Openrouter | super::ProviderKind::CustomOpenai | super::ProviderKind::Mistral | super::ProviderKind::Blackbox | super::ProviderKind::OllamaCloud | super::ProviderKind::Deepseek) {
             return Err("additional sampling parameters are supported only for verified OpenRouter, Custom OpenAI-compatible, Mistral, Blackbox, DeepSeek or Z.AI requests".to_string());
         }
         if matches!(request.provider, super::ProviderKind::Openrouter) {

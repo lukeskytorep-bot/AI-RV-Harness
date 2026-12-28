@@ -3691,3 +3691,51 @@ fn direct5_whitespace_reasoning_does_not_close_safe_retry_boundary() {
     let completed = stored.finish(None).unwrap();
     assert_eq!(completed.payload.pointer("/choices/0/message/reasoning_content"), Some(&json!(" \n\tprivate")));
 }
+
+#[test]
+fn direct6_openai_chat_parameters_follow_effort() {
+    let mut r = chat_request(ProviderKind::Openai, "gpt-5.4");
+    let base = provider_base_url(ProviderKind::Openai, None).unwrap();
+    r.max_output_tokens = Some(4096);
+    r.top_p = Some(0.7);
+    validate_chat_request(&r).unwrap();
+    let (_, body) = build_chat_request(&r, &base).unwrap();
+    assert_eq!(body["top_p"], json!(0.7));
+    assert_eq!(body["max_completion_tokens"], json!(4096));
+    assert!(body.get("reasoning_effort").is_none());
+    r.reasoning_effort = Some("low".into());
+    assert!(build_chat_request(&r, &base).is_err());
+    r.top_p = None;
+    assert_eq!(build_chat_request(&r, &base).unwrap().1["reasoning_effort"], json!("low"));
+    r.reasoning_effort = Some("minimal".into());
+    assert!(validate_chat_request(&r).is_err());
+}
+
+#[test]
+fn direct6_chat_sse_usage_and_partial_failure() {
+    let mut stream = OpenRouterStreamAccumulator::custom_openai();
+    for frame in [
+        json!({"choices":[{"delta":{"content":"Hello"},"finish_reason":"stop"}]}),
+        json!({"choices":[],"usage":{"total_tokens":12}}),
+    ] {
+        stream.process_data_with_events(&frame.to_string(), "secret", None).unwrap();
+    }
+    stream.process_data_with_events("[DONE]", "secret", None).unwrap();
+    let result = stream.finish(None).unwrap();
+    assert_eq!(result.payload["usage"]["total_tokens"], json!(12));
+    assert_eq!(result.payload["choices"][0]["message"]["content"], json!("Hello"));
+    let mut partial = OpenRouterStreamAccumulator::custom_openai();
+    partial.process_data_with_events(r#"{"choices":[{"delta":{"content":"partial"}}]}"#, "secret", None).unwrap();
+    assert!(partial.finish(None).is_err());
+}
+
+#[test]
+fn direct6_unknown_model_requires_auto() {
+    let mut r = chat_request(ProviderKind::Openai, "gpt-unknown");
+    validate_chat_request(&r).unwrap();
+    r.temperature = Some(0.7);
+    assert!(validate_chat_request(&r).is_err());
+    r.temperature = None;
+    r.reasoning_effort = Some("low".into());
+    assert!(validate_chat_request(&r).is_err());
+}

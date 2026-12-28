@@ -446,7 +446,7 @@ pub(super) struct OpenRouterStreamAccumulator {
 }
 
 impl OpenRouterStreamAccumulator {
-    fn custom_openai() -> Self { Self { flavor: StreamingFlavor::CustomOpenAi, ..Self::default() } }
+    pub(super) fn custom_openai() -> Self { Self { flavor: StreamingFlavor::CustomOpenAi, ..Self::default() } }
     fn mistral() -> Self { Self { flavor: StreamingFlavor::Mistral, ..Self::default() } }
     fn blackbox() -> Self { Self { flavor: StreamingFlavor::Blackbox, ..Self::default() } }
     fn zai() -> Self { Self { flavor: StreamingFlavor::Zai, ..Self::default() } }

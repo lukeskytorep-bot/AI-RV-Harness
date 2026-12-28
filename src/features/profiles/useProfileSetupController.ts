@@ -164,6 +164,10 @@ export function useProfileSetupController({ copy, repository, existingProfile = 
   }, [existingProfile?.credentialId, repository]);
 
   const resetViewerSelections = () => {
+    setViewerSamplingEnabled(false);
+    setViewerTopP("");
+    setViewerTopK("");
+    setViewerSeed("");
     setViewerModelId("");
     setViewerReasoning("");
     setViewerTemperature("");
@@ -228,10 +232,12 @@ export function useProfileSetupController({ copy, repository, existingProfile = 
 
   const selectViewerModel = (modelId: string) => {
     const model = providerModels.find((item) => item.modelId === modelId) ?? null;
-    const sameStoredPair = existingProfile?.credentialId === selectedProvider?.credentialId
+    const sameStoredPair = (!existingProfile?.credentialProvider || existingProfile.credentialProvider === selectedProvider?.provider) && existingProfile?.credentialId === selectedProvider?.credentialId
       && existingProfile?.defaultViewerModelId === modelId;
     setViewerModelId(modelId);
-    setViewerReasoning(sameStoredPair ? reasoningEffortForModel(model, existingProfile?.defaultViewerReasoningEffort) ?? "" : "");
+    setViewerReasoning(sameStoredPair && model?.provider === "openai"
+      ? existingProfile?.defaultViewerReasoningEffort ?? ""
+      : sameStoredPair ? reasoningEffortForModel(model, existingProfile?.defaultViewerReasoningEffort) ?? "" : "");
     const temperature = sameStoredPair && existingProfile?.defaultViewerTemperature !== undefined
       ? existingProfile.defaultViewerTemperature
       : defaultTemperatureForModel(model);
@@ -280,8 +286,8 @@ export function useProfileSetupController({ copy, repository, existingProfile = 
         judgeKey,
         providers,
         models,
-        (selectedProvider?.provider === "openrouter" || selectedProvider?.provider === "custom_openai" || selectedProvider?.provider === "mistral" || selectedProvider?.provider === "blackbox" || selectedProvider?.provider === "ollama_cloud" || selectedProvider?.provider === "zai" || selectedProvider?.provider === "deepseek")
-          ? parseOpenRouterAdditionalSamplingInputs(copy, viewerSamplingEnabled, viewerTopP, viewerTopK, viewerSeed)
+        (selectedProvider?.provider === "openrouter" || selectedProvider?.provider === "custom_openai" || selectedProvider?.provider === "mistral" || selectedProvider?.provider === "blackbox" || selectedProvider?.provider === "ollama_cloud" || selectedProvider?.provider === "zai" || selectedProvider?.provider === "openai" || selectedProvider?.provider === "deepseek")
+          ? parseOpenRouterAdditionalSamplingInputs(copy, viewerSamplingEnabled, viewerTopP, viewerTopK, viewerSeed, selectedProvider?.provider)
           : undefined,
         selectedProvider?.provider === "custom_openai" ? viewerTemperatureMode : undefined,
         selectedProvider?.provider === "custom_openai" ? viewerCustomReasoningMode : undefined,

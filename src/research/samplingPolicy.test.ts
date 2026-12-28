@@ -86,3 +86,10 @@ it("prefers frozen requested sampler values and falls back to structural legacy 
   expect(researchRequestedSamplingValue(undefined, { topK: 100 }, "topK")).toBe(100);
   expect(researchRequestedSamplingValue({}, undefined, "seed")).toBeUndefined();
 });
+
+it("DIRECT-6 activates only OpenAI-bound top_p and ignores legacy mixed parameters", () => {
+  const saved = { ...profile({ enabled:true,topP:0.6 }), credentialProvider:"openai" as const, defaultViewerModelId:"gpt-5.4" };
+  expect(researchSamplingFromProfile(saved,"openai").requested).toEqual({topP:0.6});
+  expect(researchSamplingFromProfile({...saved,credentialProvider:"openrouter"},"openai").requested).toEqual({});
+  expect(researchSamplingFromProfile({...saved,defaultViewerOpenRouterSampling:{enabled:true,topP:0.6,seed:42}},"openai").requested).toEqual({});
+});

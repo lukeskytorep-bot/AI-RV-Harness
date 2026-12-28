@@ -1,3 +1,4 @@
+import { checkOpenAi } from "../../providers/openaiDirect";
 import { assertDeepSeekDirectSettings } from "../../providers/deepseekDirect";
 import { isKnownZaiModel, ZAI_TOP_P_MIN } from "../../providers/zaiDirectReasoning";
 import type { getCopy } from "../../i18n";
@@ -14,11 +15,12 @@ export function parseOpenRouterAdditionalSamplingInputs(
   topPInput: string,
   topKInput: string,
   seedInput: string,
+  provider?: string,
 ): OpenRouterAdditionalSamplingSettings {
   const parseOptional = (input: string): number | undefined => input.trim() === "" ? undefined : Number(input);
   const topP = parseOptional(topPInput);
-  const topK = parseOptional(topKInput);
-  const seed = parseOptional(seedInput);
+  const topK = provider === "openai" ? undefined : parseOptional(topKInput);
+  const seed = provider === "openai" ? undefined : parseOptional(seedInput);
 
   if (topP !== undefined && (!Number.isFinite(topP) || topP < 0 || topP > 1)) {
     throw new Error(copy.topPOutOfRange);
@@ -102,14 +104,14 @@ export function buildProfileAiConfiguration(
     }
   }
 
-  if (provider.provider === "deepseek") {
+  if (provider.provider === "openai" || provider.provider === "deepseek") {
     const manualTopP = openRouterSampling?.enabled ? openRouterSampling.topP : undefined;
-    assertDeepSeekDirectSettings(viewerModel.modelId, {
+    (provider.provider === "openai" ? checkOpenAi : assertDeepSeekDirectSettings)(viewerModel.modelId, {
       ...(normalizedReasoning ? { reasoningEffort: normalizedReasoning } : {}),
       ...(temperature !== undefined ? { temperature } : {}),
       ...(manualTopP !== undefined ? { topP: manualTopP } : {}),
-      ...(openRouterSampling?.enabled && openRouterSampling.topK !== undefined ? { topK: openRouterSampling.topK } : {}),
-      ...(openRouterSampling?.enabled && openRouterSampling.seed !== undefined ? { seed: openRouterSampling.seed } : {}),
+      ...(provider.provider !== "openai" && openRouterSampling?.enabled && openRouterSampling.topK !== undefined ? { topK: openRouterSampling.topK } : {}),
+      ...(provider.provider !== "openai" && openRouterSampling?.enabled && openRouterSampling.seed !== undefined ? { seed: openRouterSampling.seed } : {}),
     });
   }
   const monitor = splitModelRouteKey(monitorModelKey);
@@ -129,11 +131,11 @@ export function buildProfileAiConfiguration(
     ...(temperature !== undefined ? { defaultViewerTemperature: temperature } : {}),
     ...(provider.provider === "custom_openai" && customTemperatureMode && customTemperatureMode !== "legacy" ? { defaultViewerCustomTemperatureMode: customTemperatureMode } : {}),
     ...(provider.provider === "custom_openai" && customReasoningMode ? { defaultViewerCustomReasoningMode: customReasoningMode } : {}),
-    ...((provider.provider === "openrouter" || provider.provider === "custom_openai" || provider.provider === "mistral" || provider.provider === "blackbox" || provider.provider === "zai" || provider.provider === "deepseek") && openRouterSampling !== undefined
+    ...((provider.provider === "openrouter" || provider.provider === "custom_openai" || provider.provider === "mistral" || provider.provider === "blackbox" || provider.provider === "zai" || provider.provider === "openai" || provider.provider === "deepseek") && openRouterSampling !== undefined
       ? (() => {
-          if (provider.provider === "deepseek") {
+          if (provider.provider === "openai" || provider.provider === "deepseek") {
             const { enabled, topP } = openRouterSampling;
-            return { defaultViewerOpenRouterSampling: validateOpenRouterSamplingForProvider("deepseek", { enabled, topP }) };
+            return { defaultViewerOpenRouterSampling: validateOpenRouterSamplingForProvider(provider.provider, { enabled, topP }) };
           }
           if (provider.provider === "zai") {
             const { enabled, topP } = openRouterSampling;

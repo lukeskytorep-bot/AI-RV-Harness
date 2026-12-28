@@ -14,6 +14,7 @@ pub(crate) mod custom_endpoint;
 mod endpoint_capabilities;
 mod errors;
 mod reasoning;
+mod openai_direct;
 mod request_builders;
 mod zai;
 mod response_parsers;
@@ -666,13 +667,15 @@ pub async fn provider_chat(
         && matches!(request.model_id.as_str(), "deepseek-flash" | "deepseek-v4-pro");
     let use_ollama_streaming = matches!(request.provider, ProviderKind::OllamaCloud);
     let use_zai_streaming = matches!(request.provider, ProviderKind::Zai) && zai::is_known_model(&request.model_id);
-    let use_streaming = use_openrouter_streaming || use_custom_streaming || use_mistral_streaming || use_blackbox_streaming || use_zai_streaming || use_deepseek_streaming;
+    let use_openai_direct = matches!(request.provider, ProviderKind::Openai) && openai_direct::model(&request.model_id).is_some();
+    let use_streaming = use_openai_direct || use_openrouter_streaming || use_custom_streaming || use_mistral_streaming || use_blackbox_streaming || use_zai_streaming || use_deepseek_streaming;
     if use_ollama_streaming {
         body["stream"] = Value::Bool(true);
     } else if use_mistral_streaming {
         enable_mistral_chat_streaming(&mut body).map_err(ProviderCallError::configuration)?;
     } else if use_streaming {
         enable_chat_streaming(&mut body).map_err(ProviderCallError::configuration)?;
+        if use_openai_direct { body["stream_options"] = serde_json::json!({"include_usage": true}); }
     }
     let debug_endpoint = url.clone();
     let debug_request = request.detailed_diagnostics.then(|| {

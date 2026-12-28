@@ -1,3 +1,4 @@
+import { checkOpenAi, openAiModel } from "../providers/openaiDirect";
 import { assertDeepSeekDirectSettings, isKnownDeepSeekDirectModel } from "../providers/deepseekDirect";
 import { isKnownZaiModel, ZAI_TOP_P_MIN } from "../providers/zaiDirectReasoning";
 import { validateOpenRouterAdditionalSamplingSettings } from "../providers/openRouterSamplingSettings";
@@ -31,6 +32,7 @@ export function researchSamplingCapabilityState(
   model: ProviderModel,
   parameter: ResearchSamplingParameter,
 ): ResearchSamplingCapabilityState {
+  if (model.provider === "openai") return parameter === "topP" && ["always","none"].includes(openAiModel(model.modelId)?.sampling ?? "") ? "supported" : "unsupported";
   if (model.provider === "deepseek") return parameter !== "topP" ? "unsupported" : isKnownDeepSeekDirectModel(model.modelId) ? "supported" : "unknown";
   if (model.provider === "zai") return parameter === "topP"
     ? (isKnownZaiModel(model.modelId) ? "supported" : "unknown")
@@ -53,13 +55,15 @@ export function researchSamplingFromProfile(profile: Profile | null, provider: P
 } {
   const snapshot: ResearchSamplingProfileSnapshot = { source: "profile", profileId: profile?.id ?? "" };
   const stored = profile?.defaultViewerOpenRouterSampling;
-  if (!stored || (provider !== "openrouter" && provider !== "custom_openai" && provider !== "mistral" && provider !== "blackbox" && provider !== "ollama_cloud" && provider !== "zai" && provider !== "deepseek")) return { requested: {}, snapshot };
+  // A legacy profile can retain settings from a different provider.
+  if (provider === "openai" && (profile?.credentialProvider !== "openai" || stored?.seed !== undefined || stored?.topK !== undefined)) return { requested: {}, snapshot };
+  if (!stored || (provider !== "openrouter" && provider !== "custom_openai" && provider !== "mistral" && provider !== "blackbox" && provider !== "ollama_cloud" && provider !== "zai" && provider !== "openai" && provider !== "deepseek")) return { requested: {}, snapshot };
   const validated = validateOpenRouterAdditionalSamplingSettings(stored);
   if (!validated.enabled) return { requested: {}, snapshot };
   const requested: GenerationSettings = {
     ...(validated.topP !== undefined ? { topP: validated.topP } : {}),
-    ...(provider !== "zai" && provider !== "deepseek" && validated.topK !== undefined ? { topK: validated.topK } : {}),
-    ...(provider !== "zai" && provider !== "deepseek" && validated.seed !== undefined ? { seed: validated.seed } : {}),
+    ...(provider !== "zai" && provider !== "openai" && provider !== "deepseek" && validated.topK !== undefined ? { topK: validated.topK } : {}),
+    ...(provider !== "zai" && provider !== "openai" && provider !== "deepseek" && validated.seed !== undefined ? { seed: validated.seed } : {}),
   };
   return {
     requested,
@@ -84,6 +88,7 @@ export function assertResearchSamplingSupported(
       if (model.provider === "zai" && parameter === "topP" && (requested.topP! < ZAI_TOP_P_MIN || requested.topP! > 1)) {
         throw new Error("Z.AI top_p must be between 0.01 and 1 before Experiment Lock.");
       }
+      if (model.provider === "openai") checkOpenAi(model.modelId, requested);
       if (model.provider === "deepseek") {
         assertDeepSeekDirectSettings(model.modelId, requested);
       }

@@ -1,3 +1,4 @@
+import { openAiCapabilities, checkOpenAi } from "./openaiDirect";
 import {ollamaThinkingCapability} from "./ollamaThinking";
 import { assertDeepSeekDirectSettings, deepSeekDirectCapabilities } from "./deepseekDirect";
 import type {
@@ -257,7 +258,7 @@ export function normalizeModelDiscovery(config: ProviderConfig, payload: unknown
         displayName,
         route: `${config.provider}:${id}`,
         capabilities: {
-          ...(config.provider === "deepseek" ? deepSeekDirectCapabilities(id, normalized.capabilities) : normalized.capabilities),
+          ...(config.provider === "openai" ? openAiCapabilities(id, normalized.capabilities) : config.provider === "deepseek" ? deepSeekDirectCapabilities(id, normalized.capabilities) : normalized.capabilities),
           ...(config.provider === "zai" ? { supportsStreaming: isKnownZaiModel(id) } : {}),
           reasoning: applyModelReasoningRegistry(config.provider, id, normalized.capabilities.reasoning),
         },
@@ -276,6 +277,7 @@ export function resolveGenerationSettings(
   requested: GenerationSettings,
   context?: { provider?: ProviderKind },
 ): EffectiveGenerationSettings {
+  if (context?.provider === "openai") checkOpenAi(capabilities.reasoning.registryModelId, requested);
   if (context?.provider === "deepseek") {
     assertDeepSeekDirectSettings(capabilities.reasoning.registryModelId, requested);
   }

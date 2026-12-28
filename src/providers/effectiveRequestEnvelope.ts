@@ -1,3 +1,4 @@
+import { openAiModel } from "./openaiDirect";
 import { estimateProviderInputTokens } from "./inputTokenEstimate";
 import {
   createOpenRouterCapacityEnvelope,
@@ -227,7 +228,7 @@ export function streamingTransportMode(config: ProviderConfig, modelId: string):
   // Match the exact-model dispatch gate in the native providers.rs adapter.
   // An unverified/legacy DeepSeek ID still uses the non-streaming transport.
   const deepseekSse = config.provider === "deepseek" && (modelId === "deepseek-flash" || modelId === "deepseek-v4-pro");
-  return config.provider === "openrouter" || config.provider === "ollama_cloud" || deepseekSse || (config.provider === "custom_openai" && config.customStreamingEnabled === true) ? "streaming" : "non_streaming";
+  return config.provider === "openrouter" || config.provider === "ollama_cloud" || (config.provider === "openai" && !!openAiModel(modelId)) || deepseekSse || (config.provider === "custom_openai" && config.customStreamingEnabled === true) ? "streaming" : "non_streaming";
 }
 
 /**

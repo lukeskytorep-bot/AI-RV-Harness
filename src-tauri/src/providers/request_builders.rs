@@ -24,6 +24,12 @@ pub(super) fn build_chat_request(request: &ProviderChatRequest, base: &str) -> R
         ProviderFamily::Anthropic => Ok(build_anthropic_request(request, base)),
         ProviderFamily::OpenaiCompatible => {
             let (url, body) = build_openai_compatible_request(request, base);
+            if matches!(request.provider, ProviderKind::Openai) {
+                super::openai_direct::validate(request)?;
+                let mut direct = body;
+                if let Some(p) = request.top_p { direct["top_p"] = json!(p); }
+                return Ok((url, direct));
+            }
             if matches!(request.provider, ProviderKind::Deepseek) {
                 return deepseek_direct_request(request, url, body);
             }

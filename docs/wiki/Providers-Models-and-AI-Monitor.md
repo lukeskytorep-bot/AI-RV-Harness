@@ -75,3 +75,20 @@ Two independent options are off by default.
 ## A sleeping custom server
 
 With RV Activity Headers enabled, a supported gateway can signal sleep before producing output. The app waits 30 seconds between status checks and can retry when ready. The waiting budget is ten minutes. STOP interrupts the wait. Ordinary chat and manual sessions do not send automatic busy or idle signals. The server controls learning and sleep. See the [exact JSON and headers](../development/RV_TTT_GATEWAY.md).
+
+## OpenAI Direct in the ai-rv-2 development build
+
+Select the built-in OpenAI provider and refresh its model list after updating. This adapter uses Chat Completions. The settings below do not change OpenRouter, Custom OpenAI-compatible servers or RunPod.
+
+| Exact model IDs | Manual reasoning effort | Temperature and top_p | Maximum output |
+| --- | --- | --- | --- |
+| gpt-4o, gpt-4o-mini | Auto only | Available | 16,384 |
+| gpt-4.1, gpt-4.1-mini, gpt-4.1-nano | Auto only | Available | 32,768 |
+| gpt-5.1 | none, low, medium, high | Auto effort or none | 128,000 |
+| gpt-5.2, gpt-5.4, gpt-5.4-mini, gpt-5.4-nano | none, low, medium, high, xhigh | Auto effort or none | 128,000 |
+| gpt-5.5 | none, low, medium, high, xhigh | Auto only in Harness | 128,000 |
+| gpt-6.3-astra | low, medium, high, xhigh | Auto only in Harness | 128,000 |
+
+Auto leaves the parameter out of the request. The model chooses its default. Selecting none sends an explicit effort. Choosing an effort that prevents sampling resets manual temperature and top_p in the profile editor. Seed and top_k are unavailable. Review existing profiles after refreshing models.
+
+Listed IDs use SSE with a final usage request. The connection may close before usage arrives. Other IDs, including dated snapshots, keep the non-streaming route with conservative Auto controls on discovery. An ID in the list does not guarantee account access. See the [API reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) and [model catalog](https://developers.openai.com/api/docs/models).

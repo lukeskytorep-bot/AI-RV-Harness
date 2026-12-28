@@ -9,7 +9,7 @@ export const DEFAULT_VIEWER_TEMPERATURE = 0.9;
 export const MAX_PROFILE_SYSTEM_PROMPT_LENGTH = 100_000;
 
 export function defaultTemperatureForModel(model: ProviderModel | null): number | undefined {
-  if (!model?.capabilities.temperature.supported || model.provider === "deepseek") return undefined;
+  if (!model?.capabilities.temperature.supported || model.provider === "deepseek" || model.provider === "openai") return undefined;
   const { min, max } = model.capabilities.temperature;
   return Math.min(max ?? DEFAULT_VIEWER_TEMPERATURE, Math.max(min ?? DEFAULT_VIEWER_TEMPERATURE, DEFAULT_VIEWER_TEMPERATURE));
 }
@@ -29,7 +29,8 @@ export function profileGenerationDefaults(
   model: ProviderModel | null,
 ): GenerationSettings {
   if (!model) return {};
-  const useCalibratedPair = profile?.defaultViewerModelId === model.modelId;
+  const useCalibratedPair = profile?.defaultViewerModelId === model.modelId
+    && (!profile.credentialProvider || profile.credentialProvider === model.provider);
   const customTemperatureMode = model.provider === "custom_openai" && useCalibratedPair
     ? profile?.defaultViewerCustomTemperatureMode
     : undefined;
@@ -40,14 +41,14 @@ export function profileGenerationDefaults(
     ...(customTemperatureMode ? { customTemperatureMode } : {}),
     ...(customReasoningMode ? { customReasoningMode } : {}),
     ...(useCalibratedPair && profile?.defaultViewerReasoningEffort &&
-      (model.provider === "deepseek" || reasoningEffortForModel(model, profile.defaultViewerReasoningEffort))
+      (model.provider === "openai" || model.provider === "deepseek" || reasoningEffortForModel(model, profile.defaultViewerReasoningEffort))
       ? { reasoningEffort: profile.defaultViewerReasoningEffort }
       : {}),
     ...(model.provider === "custom_openai" && useCalibratedPair && profile?.defaultViewerCustomTemperatureMode === "provider_default"
       ? {}
       : model.provider === "custom_openai" && useCalibratedPair && profile?.defaultViewerCustomTemperatureMode === "manual"
         ? (profile.defaultViewerTemperature !== undefined ? { temperature: profile.defaultViewerTemperature } : {})
-        : model.provider === "deepseek"
+        : model.provider === "deepseek" || model.provider === "openai"
           ? (useCalibratedPair && profile?.defaultViewerTemperature !== undefined
               ? { temperature: profile.defaultViewerTemperature } : {})
           : model.capabilities.temperature.supported
@@ -58,7 +59,8 @@ export function profileGenerationDefaults(
                   : defaultTemperatureForModel(model),
             }
           : {}),
-    ...(supportsAdditionalSamplingProvider(model.provider) && profile?.defaultViewerOpenRouterSampling?.enabled === true
+    ...(supportsAdditionalSamplingProvider(model.provider) && !(profile?.credentialProvider === "openai" && model.provider !== "openai") && profile?.defaultViewerOpenRouterSampling?.enabled === true
+      && (model.provider !== "openai" || (profile.credentialProvider === "openai" && useCalibratedPair && profile.defaultViewerOpenRouterSampling.seed === undefined && profile.defaultViewerOpenRouterSampling.topK === undefined))
       ? {
           ...(profile.defaultViewerOpenRouterSampling.topP !== undefined ? { topP: profile.defaultViewerOpenRouterSampling.topP } : {}),
           ...(profile.defaultViewerOpenRouterSampling.topK !== undefined ? { topK: profile.defaultViewerOpenRouterSampling.topK } : {}),
@@ -66,7 +68,7 @@ export function profileGenerationDefaults(
         }
       : {}),
   };
-  // Never erase stored DeepSeek intent merely because the refreshed model list
+  // Never erase stored DeepSeek or OpenAI intent merely because the refreshed model list
   // no longer supports it. An old effort (e.g. medium), legacy alias or manual
   // temperature must fail closed at preflight rather than becoming Auto/ON.
   // Other providers retain their existing capability-filtered defaults.
@@ -74,7 +76,7 @@ export function profileGenerationDefaults(
   try {
     effective = resolveGenerationSettings(model.capabilities, requested, { provider: model.provider }).effective;
   } catch (error) {
-    if (model.provider !== "deepseek") throw error;
+    if (model.provider !== "deepseek" && model.provider !== "openai") throw error;
     effective = requested;
   }
   return {

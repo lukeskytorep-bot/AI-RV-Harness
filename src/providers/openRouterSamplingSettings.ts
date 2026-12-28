@@ -56,7 +56,7 @@ export function validateOpenRouterAdditionalSamplingSettings(
 
 
 export function supportsAdditionalSamplingProvider(provider: string | undefined): boolean {
-  return provider === "deepseek" || provider === "openrouter" || provider === "custom_openai" || provider === "mistral" || provider === "blackbox" || provider === "ollama_cloud" || provider === "zai";
+  return provider === "openai" || provider === "deepseek" || provider === "openrouter" || provider === "custom_openai" || provider === "mistral" || provider === "blackbox" || provider === "ollama_cloud" || provider === "zai";
 }
 
 export function validateOpenRouterSamplingForProvider(
@@ -68,6 +68,7 @@ export function validateOpenRouterSamplingForProvider(
     throw new Error("Additional sampling parameters are not supported for this provider.");
   }
   const validated = validateOpenRouterAdditionalSamplingSettings(settings);
+  if (provider === "openai" && (validated.topK !== undefined || validated.seed !== undefined)) throw new Error("OpenAI direct supports only top_p as an additional sampling setting.");
   if (provider === "deepseek") {
     if (validated.topK !== undefined || validated.seed !== undefined) throw new Error("DeepSeek direct supports only top_p as an additional sampling setting.");
   }
