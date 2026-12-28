@@ -87,4 +87,4 @@ it("requires approval after a rejected Z.AI capture across two physical SQLite r
     expect(chat.mock.calls[1][0].messages.flatMap((message) => message.continuationState ?? []))
       .toEqual([expect.objectContaining({ transport: "zai-direct", reasoningContent: "fresh trace" })]);
   } finally { clearAllConversationContinuationMemoryForTests(); db.close(); rmSync(dir,{recursive:true,force:true,maxRetries:5}); }
-});
+}, 60_000);

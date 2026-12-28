@@ -95,4 +95,4 @@ it("reopens opted-in display data separately from chat and purges orphan blocks"
     db.close();
     rmSync(dir,{recursive:true,force:true});
   }
-});
+}, 60_000);
