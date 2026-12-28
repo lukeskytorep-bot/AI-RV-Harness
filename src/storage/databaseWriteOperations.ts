@@ -67,6 +67,7 @@ export type DatabaseWriteOperation =
   | "sessions_renew_post_reveal_review_lease_01"
   | "sessions_release_post_reveal_review_lease_01"
   | "sessions_insert_target_clarifications_01"
+  | "thinking_insert_if_enabled"
   | "settings_models_insert_app_settings_01"
   | "settings_models_delete_app_settings_01"
   | "settings_models_insert_credentials_metadata_01"
@@ -240,6 +241,7 @@ const WRITE_OPERATIONS = new Map<string, DatabaseWriteOperation>([
   ["UPDATE rv_sessions SET post_reveal_review_lease_expires_at=$1 WHERE id=$2 AND post_reveal_review_lease_owner=$3 AND post_reveal_review_lease_version=$4 AND post_reveal_review_lease_expires_at IS NOT NULL AND post_reveal_review_lease_expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')", "sessions_renew_post_reveal_review_lease_01"],
   ["UPDATE rv_sessions SET post_reveal_review_lease_owner=NULL, post_reveal_review_lease_expires_at=NULL WHERE id=$1 AND post_reveal_review_lease_owner=$2 AND post_reveal_review_lease_version=$3", "sessions_release_post_reveal_review_lease_01"],
   ["INSERT INTO target_clarifications (id, session_id, content, created_at) VALUES ($1, $2, $3, $4)", "sessions_insert_target_clarifications_01"],
+  ["INSERT INTO app_settings (key, value, updated_at) SELECT 'rvh.think.v1:' || $1, $2, $3 WHERE EXISTS (SELECT 1 FROM app_settings WHERE key = 'retainThinking' AND value = 'true') ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at", "thinking_insert_if_enabled"],
   ["INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, $3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at", "settings_models_insert_app_settings_01"],
   ["DELETE FROM app_settings WHERE key = $1", "settings_models_delete_app_settings_01"],
   ["INSERT INTO credentials_metadata (id, provider, label, fingerprint, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5)", "settings_models_insert_credentials_metadata_01"],

@@ -446,3 +446,24 @@ describe("provider continuation session bridge", () => {
   });
 
 });
+
+it("retains accepted Custom RV reasoning after losing the preview, excluding non-RV calls", async () => {
+  const {connectThinkingHistory,setThinkingRetention}=await import("../providers/thinkingHistory");
+  const {clearDisplayThinking}=await import("../providers/displayThinking");
+  const save=vi.fn(async()=>true);
+  await connectThinkingHistory({list:async()=>[],read:async()=>undefined,save});
+  setThinkingRetention(true);
+  try {
+    for(const displayViewerThinking of [false,true]) {
+      clearDisplayThinking();
+      await persistSessionAssistantResponse({
+        repository:{appendSessionEvent:async()=>{}},sessionId:"session",displayViewerThinking,
+        event:{eventType:"VIEWER_RESPONSE",role:"assistant",content:"answer",metadata:{attemptId:"attempt"}},
+        response:{content:"answer",reasoningContent:"accepted",usage:{}},
+        providerConfig:{...config,provider:"custom_openai"},model:{...model,provider:"custom_openai"}
+      });
+    }
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith("rv:attempt","session","accepted");
+  } finally {clearDisplayThinking();await connectThinkingHistory();}
+});

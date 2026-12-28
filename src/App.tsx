@@ -1,3 +1,5 @@
+import { clearDisplayThinking } from "./providers/displayThinking";
+import { connectThinkingHistory, refreshThinkingIndex, setThinkingRetention } from "./providers/thinkingHistory";
 import { CoordinatorWelcome, PreviousDatabaseWelcome, needsReleaseWelcome } from "./components/ReleaseWelcome";
 import type { TargetCodeMode } from "./domain/targetCodeMode";
 import {
@@ -194,6 +196,9 @@ export default function App() {
           activeConversationWorkspaceId: initialConversationWorkspace?.id ?? "",
           activeRvWorkspaceId: initialRvWorkspace?.id ?? "",
         };
+        clearDisplayThinking();
+        await connectThinkingHistory(repo.thinkingHistory);
+        if (cancelled) return;
         setRepository(repo);
         setSettings(nextSettings);
         setProfiles(storedProfiles);
@@ -237,6 +242,7 @@ export default function App() {
   }, [settings.animations, settings.interfaceLanguage, settings.textScale, settings.theme]);
 
   useEffect(() => {
+    setThinkingRetention(Boolean(repository && !loading && settings.retainThinking));
     if (!repository || loading) return;
     if (settingsSaveQueueRef.current?.repository !== repository) {
       settingsSaveQueueRef.current = {
@@ -372,6 +378,24 @@ export default function App() {
     rememberActiveWorkspace("conversation", nextConversationWorkspaceId);
     rememberActiveWorkspace("rv", nextRvWorkspaceId);
   };
+
+  useEffect(() => {
+    const history = repository?.thinkingHistory;
+    if (!history || loading) return;
+    let active = true;
+    const sync = async () => {
+      if (document.hidden) return;
+      try {
+        const value = await history.retention?.();
+        if (!active) return;
+        if (value !== undefined) setSettings(old=>!!old.retainThinking===value ? old : {...old,retainThinking:value});
+        await refreshThinkingIndex(history);
+      } catch { console.warn("Thinking history refresh unavailable"); }
+    };
+    window.addEventListener("focus",sync);
+    const timer = window.setInterval(sync,30000);
+    return () => { active=false; window.removeEventListener("focus",sync); window.clearInterval(timer); };
+  },[repository,loading,settings.retainThinking]);
 
   const updateSettings = (patch: Partial<AppSettings>) => setSettings((current) => ({ ...current, ...patch }));
 

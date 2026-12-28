@@ -1,3 +1,4 @@
+import { ThinkingBlock } from "../components/ThinkingBlock";
 import type { ReactNode } from "react";
 
 import { SafeMarkdown } from "../components/SafeMarkdown";
@@ -29,7 +30,7 @@ export function ChatMessageList({ language, mode, threadCreatedAt, messages, pro
         return <div className="chat-message-block" key={message.id}>
           <article className={`chat-message ${message.role}`}>
             <span>{initials(displayName)}</span>
-            <div><small>{displayName}</small><SafeMarkdown content={message.content} />{message.role === "user" && message.metadata?.attachmentAttempts?.length ? <div className="chat-message-attachments">{message.metadata.attachmentAttempts.map((attempt) => <small key={attempt.attemptNumber}>{language === "pl" ? `Próba ${attempt.attemptNumber}` : `Attempt ${attempt.attemptNumber}`}: {[...attempt.sources.map((source) => `${source.name} · ${source.type.toUpperCase()}`), ...attempt.images.map((image) => `${image.name} · IMAGE · ${attachmentStateLabel(image.state, language)}`)].join(" · ")}</small>)}</div> : null}</div>
+            <div><small>{displayName}</small>{message.role === "assistant" && <ThinkingBlock id={"chat:"+message.id} />}<SafeMarkdown content={message.content} />{message.role === "user" && message.metadata?.attachmentAttempts?.length ? <div className="chat-message-attachments">{message.metadata.attachmentAttempts.map((attempt) => <small key={attempt.attemptNumber}>{language === "pl" ? `Próba ${attempt.attemptNumber}` : `Attempt ${attempt.attemptNumber}`}: {[...attempt.sources.map((source) => `${source.name} · ${source.type.toUpperCase()}`), ...attempt.images.map((image) => `${image.name} · IMAGE · ${attachmentStateLabel(image.state, language)}`)].join(" · ")}</small>)}</div> : null}</div>
           </article>
         </div>;
       })}

@@ -1,3 +1,4 @@
+import { sqliteThinkingHistory } from "./sqlite/thinkingHistory";
 import { inheritAutomaticRun } from "../application/automaticRun";
 import { SqliteDreamingMemoryStore } from "./sqlite/dreamingMemoryStore";
 import { SqliteDreamingRunStore } from "./sqlite/dreamingRunStore";
@@ -35,6 +36,7 @@ import { SqliteExportRepository } from "./sqlite/exportRepository";
 import { SqliteControlledPurge } from "./sqlite/controlledPurge";
 
 export class SqliteRepository implements AppRepository {
+  readonly thinkingHistory = sqliteThinkingHistory(selectDatabaseReadonly, (q,v)=>this.executeWrite(q,v));
   get dreaming() {
     const io = { select: selectDatabaseReadonly, write: (query: string, values: unknown[]) => this.executeWrite(query, values) };
     return new DreamingRuns(new SqliteDreamingRunStore(io), Date.now, new SqliteDreamingMemoryStore(io));

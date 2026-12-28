@@ -156,10 +156,11 @@ fn parse_sse_event(event: &[u8]) -> Result<Option<SseFrame>, ProviderCallError> 
     }
 }
 
-use super::reasoning::REASONING_TAGS;
+use super::reasoning::route_tags;
 
 #[derive(Default)]
 struct LiveVisibleContentFilter {
+    custom: bool,
     final_started: bool,
     pending: String,
     reasoning_close_tag: Option<&'static str>,
@@ -230,14 +231,14 @@ impl LiveVisibleContentFilter {
             if trimmed.is_empty() { break; }
             let whitespace = self.pending.len() - trimmed.len();
             let lower = trimmed.to_ascii_lowercase();
-            if let Some((open, close)) = REASONING_TAGS.iter().find(|(open, _)| lower.starts_with(*open)) {
+            if let Some((open, close)) = route_tags(self.custom).find(|(open, _)| lower.starts_with(*open)) {
                 self.pending.drain(..whitespace + open.len());
                 self.reasoning_close_tag = Some(*close);
                 continue;
             }
             // A tag can be split across SSE chunks. Hold only the undecided
             // leading prefix; never rescan JSON or final prose for later tags.
-            if REASONING_TAGS.iter().any(|(open, _)| open.starts_with(lower.as_str())) { break; }
+            if route_tags(self.custom).any(|(open, _)| open.starts_with(lower.as_str())) { break; }
             self.final_started = true;
             visible.push_str(&std::mem::take(&mut self.pending));
             break;
@@ -584,9 +585,13 @@ impl OpenRouterStreamAccumulator {
         let content = super::reasoning::extract_openai_text(delta.get("content"));
         let (native_reasoning, _) = super::reasoning::extract_openai_reasoning(delta, None);
         // Per-delta trimming in the generic reasoning extractor treats " " and
-        // "\n" as absent. For DeepSeek the exact string is a stream fragment:
+        // "\n" as absent. For DeepSeek and Custom OpenAI the exact string is a stream fragment:
         // dropping it would join adjacent words and corrupt the final trace.
-        let reasoning = if self.flavor == StreamingFlavor::Deepseek {
+        let reasoning = if self.flavor == StreamingFlavor::CustomOpenAi {
+            native_reasoning.or_else(|| ["reasoning", "reasoning_content", "thinking"].iter()
+                .filter_map(|field| delta.get(*field).and_then(Value::as_str))
+                .find(|s| !s.is_empty()).map(str::to_owned)).unwrap_or_default()
+        } else if self.flavor == StreamingFlavor::Deepseek {
             delta.get("reasoning_content").and_then(Value::as_str)
                 .map(str::to_owned).unwrap_or_else(|| native_reasoning.unwrap_or_default())
         } else {
@@ -601,6 +606,7 @@ impl OpenRouterStreamAccumulator {
         if !content.is_empty() {
             self.content.push_str(&content);
         }
+        self.live_visible_content_filter.custom = matches!(self.flavor, StreamingFlavor::CustomOpenAi);
         let visible_content = self.live_visible_content_filter.filter_content(delta.get("content"));
         if !visible_content.is_empty() {
             events.push(ProviderStreamEvent::ContentDelta { content: visible_content });
@@ -1091,4 +1097,37 @@ pub(super) async fn send_deepseek_streaming_chat_request(
     on_stream: Option<&Channel<ProviderStreamEvent>>,
 ) -> Result<StreamingChatResult, ProviderCallError> {
     send_streaming_chat_request(builder, request_id, secret, policy, on_stream, StreamingFlavor::Deepseek).await
+}
+
+#[test]
+fn gemma_channels_are_custom_only_and_chunk_safe() {
+    let raw = "<|channel>thoughtprivate<channel|>answer";
+    for cut in 0..=raw.len() {
+        let mut filter = LiveVisibleContentFilter { custom: true, ..Default::default() };
+        let visible = filter.push_text(&raw[..cut]) + &filter.push_text(&raw[cut..]) + &filter.finish();
+        assert_eq!(visible, "answer");
+    }
+    assert_eq!(LiveVisibleContentFilter::default().push_text(raw), raw);
+    let parsed = super::reasoning::split_for_route(raw, true).unwrap();
+    assert_eq!(parsed.content, "answer");
+    assert_eq!(parsed.reasoning, "private");
+    assert!(super::reasoning::split_for_route("thought ordinary text", true).is_none());
+    assert!(super::reasoning::split_for_route("<|channel>thoughtpartial", true).unwrap().incomplete);
+}
+
+#[test]
+fn custom_thinking_preserves_whitespace_deltas() {
+    let mut stream = OpenRouterStreamAccumulator::custom_openai();
+    for piece in ["one", " ", "two", "\n", "three"] {
+        let data = json!({"choices":[{"index":0,"delta":{"reasoning_content":piece}}]});
+        stream.process_data_with_events(&data.to_string(), "secret", None).unwrap();
+    }
+    for field in ["reasoning", "thinking"] {
+        for piece in [" ", "four", "\n"] {
+            let data = json!({"choices":[{"index":0,"delta":{(field):piece}}]});
+            stream.process_data_with_events(&data.to_string(), "secret", None).unwrap();
+        }
+    }
+    assert_eq!(stream.reasoning, "one two\nthree four\n four\n");
+    assert!(stream.content.is_empty());
 }

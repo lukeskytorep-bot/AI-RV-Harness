@@ -1,3 +1,4 @@
+import { ThinkingExport } from "../../components/ThinkingBlock";
 import { newRunGenerationSettings } from "../../providers/customCompatibility";
 import { useViewerRoutes } from "../../components/useViewerRoutes";
 import { ViewerRouteNotice } from "../../components/ViewerRouteNotice";
@@ -672,6 +673,7 @@ export function ChatPanel({ copy, settings, profile, workspace, repository, fixe
             <div className="hierarchy-menu-popover">
               <label><span>{copy.threadTitle}</span><input value={threadTitle} maxLength={160} onChange={(event) => setThreadTitle(event.target.value)} /></label>
               <button className="secondary-button" disabled={!threadTitle.trim() || threadTitle.trim() === savedThreadTitle} onClick={() => void renameThread()}><Pencil size={13} />{copy.renameThread}</button>
+              {!sending && <ThinkingExport pl={settings.interfaceLanguage === "pl"} rows={messages.map(m=>({id:m.role==="assistant"?"chat:"+m.id:undefined,label:m.role,content:m.content}))} />}
               <button className="secondary-button" disabled={!threadId || sending} onClick={() => void exportCurrentThread()}><Download size={13} />{settings.interfaceLanguage === "pl" ? "Zapisz rozmowę (.md)" : "Save conversation (.md)"}</button>
             </div>
           </details>

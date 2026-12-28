@@ -1,3 +1,4 @@
+import { rememberThinking } from "../providers/displayThinking";
 import { resolveGenerationSettings } from "../providers/capabilities";
 import { estimateContextBudget } from "../chat/contextBudget";
 import type { OperationKind } from "../providers/operationResourceProfiles";
@@ -338,6 +339,7 @@ export async function callViewerWithOutputRecovery(input: {
           ...(input.sketchPolicy ? { measured, prompt: input.sketchPolicy.prompt, source: streamed ? "stream" : "response" } : {}) },
       };
     }
+    if (completion === "complete" && kind === "rv_session_viewer") rememberThinking("rv:"+dispatchAttempt.attemptId, input.model.provider, response);
     if (completion === "complete") return { response, settings, semanticAttempt, attemptId: dispatchAttempt.attemptId, viewerOutputPolicyVersion: input.budgetProfile?.version ?? VIEWER_OUTPUT_POLICY_VERSION, attempts };
 
     const record: ViewerOutputAttemptRecord = {

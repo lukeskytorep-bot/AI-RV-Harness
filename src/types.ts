@@ -56,6 +56,7 @@ export interface ChatMessage {
 }
 
 export interface AppSettings {
+  retainThinking?: boolean;
   interfaceLanguage: InterfaceLanguage;
   sessionLanguage: SessionLanguageSetting;
   theme: Theme;

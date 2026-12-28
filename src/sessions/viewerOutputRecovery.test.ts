@@ -1,3 +1,4 @@
+import { displayThinking } from "../providers/displayThinking";
 import { describe, expect, it, vi } from "vitest";
 import type { ProviderModel } from "../providers/types";
 import { callViewerWithOutputRecovery, viewerDispatchOutcome, viewerOutputAttemptSettings, viewerResponseCompletion } from "./viewerOutputRecovery";
@@ -238,4 +239,16 @@ for(const operationKind of ["rv_session_viewer","training_blind_viewer","researc
   budgets.push(settings.effective.maxOutputTokens!);return {content:"answer",finishReason:budgets.length===1?"length":"stop",usage:{}};
  }});
  expect(budgets).toEqual([16384,32768]);
+});
+
+it("associates Custom Thinking with the RV attempt only, outside its final text", async () => {
+  for (const operationKind of ["rv_session_viewer","research_viewer","training_blind_viewer"] as const) {
+    const result = await callViewerWithOutputRecovery({
+      model: {...model,provider:"custom_openai"}, operationKind, baseSettings:base,
+      messages:[{role:"user",content:"test"}],
+      call:async()=>({content:"Final answer",reasoningContent:"Private test",finishReason:"stop",usage})
+    });
+    expect(result.response.content).toBe("Final answer");
+    expect(displayThinking("rv:"+result.attemptId)).toBe(operationKind==="rv_session_viewer" ? "Private test" : undefined);
+  }
 });

@@ -141,6 +141,8 @@ pub enum DatabaseWriteOperation {
     SessionsReleasePostRevealReviewLease01,
     #[serde(rename = "sessions_insert_target_clarifications_01")]
     SessionsInsertTargetClarifications01,
+    #[serde(rename = "thinking_insert_if_enabled")]
+    ThinkingInsertIfEnabled,
     #[serde(rename = "settings_models_insert_app_settings_01")]
     SettingsModelsInsertAppSettings01,
     #[serde(rename = "settings_models_delete_app_settings_01")]
@@ -346,6 +348,7 @@ impl DatabaseWriteOperation {
             Self::SessionsRenewPostRevealReviewLease01 => "UPDATE rv_sessions SET post_reveal_review_lease_expires_at=$1 WHERE id=$2 AND post_reveal_review_lease_owner=$3 AND post_reveal_review_lease_version=$4 AND post_reveal_review_lease_expires_at IS NOT NULL AND post_reveal_review_lease_expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')",
             Self::SessionsReleasePostRevealReviewLease01 => "UPDATE rv_sessions SET post_reveal_review_lease_owner=NULL, post_reveal_review_lease_expires_at=NULL WHERE id=$1 AND post_reveal_review_lease_owner=$2 AND post_reveal_review_lease_version=$3",
             Self::SessionsInsertTargetClarifications01 => "INSERT INTO target_clarifications (id, session_id, content, created_at) VALUES ($1, $2, $3, $4)",
+            Self::ThinkingInsertIfEnabled => "INSERT INTO app_settings (key, value, updated_at) SELECT 'rvh.think.v1:' || $1, $2, $3 WHERE EXISTS (SELECT 1 FROM app_settings WHERE key = 'retainThinking' AND value = 'true') ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
             Self::SettingsModelsInsertAppSettings01 => "INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, $3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
             Self::SettingsModelsDeleteAppSettings01 => "DELETE FROM app_settings WHERE key = $1",
             Self::SettingsModelsInsertCredentialsMetadata01 => "INSERT INTO credentials_metadata (id, provider, label, fingerprint, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5)",
@@ -519,6 +522,7 @@ impl DatabaseWriteOperation {
             Self::SessionsRenewPostRevealReviewLease01 => 4,
             Self::SessionsReleasePostRevealReviewLease01 => 3,
             Self::SessionsInsertTargetClarifications01 => 4,
+            Self::ThinkingInsertIfEnabled => 3,
             Self::SettingsModelsInsertAppSettings01 => 3,
             Self::SettingsModelsDeleteAppSettings01 => 1,
             Self::SettingsModelsInsertCredentialsMetadata01 => 5,
@@ -663,7 +667,7 @@ pub(crate) async fn execute_statement_internal(
     if owned_research.is_some() && matches!(statement.operation,DatabaseWriteOperation::AiCenterUpdateAiIdentities01|DatabaseWriteOperation::AiCenterInsertAiIdentities01|DatabaseWriteOperation::AiCenterInsertAiNoteSettings01|DatabaseWriteOperation::AiCenterUpdateAiNoteSettings01|DatabaseWriteOperation::AiCenterUpdateAiNoteSettings02|DatabaseWriteOperation::AiCenterInsertAiNoteReflectionRuns01|DatabaseWriteOperation::AiCenterUpdateAiNoteReflectionRuns01|DatabaseWriteOperation::AiCenterUpdateAiNoteReflectionRuns02|DatabaseWriteOperation::AiCenterInsertAiNoteVersions01|DatabaseWriteOperation::AiCenterInsertAiNoteActivationEvents01|DatabaseWriteOperation::AiCenterUpdateAiNoteSettings03|DatabaseWriteOperation::AiCenterUpdateAiNoteReflectionRuns03|DatabaseWriteOperation::AiCenterUpdateAiNoteReflectionRuns04|DatabaseWriteOperation::AiCenterInsertAiNoteActivationEvents02|DatabaseWriteOperation::AiCenterUpdateAiNoteVersions01|DatabaseWriteOperation::AiCenterUpdateAiNoteReflectionRuns05|DatabaseWriteOperation::AiCenterUpdateAiNoteActivationEvents01|DatabaseWriteOperation::AiCenterUpdateAiNoteVersions02|DatabaseWriteOperation::AiCenterUpdateAiNoteReflectionRuns06|DatabaseWriteOperation::AiCenterUpdateAiNoteReflectionRuns07|DatabaseWriteOperation::AiCenterUpdateAiNoteActivationEvents02|DatabaseWriteOperation::FieldGuideInsertSettings01|DatabaseWriteOperation::FieldGuideInsertVersions01|DatabaseWriteOperation::FieldGuideInsertActivationEvents01|DatabaseWriteOperation::FieldGuideUpdateSettings01|DatabaseWriteOperation::FieldGuideUpdateLegacyBaselines01|DatabaseWriteOperation::FieldGuideUpdateSettings02) {return Err("Research learning is read-only".into());}
     let mut query = sqlx::query(statement.operation.sql());
     if matches!(statement.operation, DatabaseWriteOperation::SettingsModelsInsertAppSettings01 | DatabaseWriteOperation::SettingsModelsDeleteAppSettings01)
-        && statement.values.first().and_then(JsonValue::as_str).is_some_and(|key| key.starts_with("rvh.workflow.v1:") || key.starts_with("rvh.research.end.v1:") || key.starts_with(crate::research_evaluation::PREFIX)) {
+        && statement.values.first().and_then(JsonValue::as_str).is_some_and(|key| key.starts_with("rvh.think.v1:") || key.starts_with("rvh.workflow.v1:") || key.starts_with("rvh.research.end.v1:") || key.starts_with(crate::research_evaluation::PREFIX)) {
         return Err("Workflow ownership keys are reserved for the ownership command".into());
     }
     for value in statement.values {
@@ -1149,6 +1153,13 @@ async fn controlled_purge_with_pool(pool: &sqlx::SqlitePool, request: Controlled
         let _ = tx.rollback().await;
         return Err(message);
     }
+    // Display-only blocks follow their parent through permanent deletion.
+    sqlx::query(r#"DELETE FROM app_settings WHERE key GLOB 'rvh.think.v1:*'
+        AND CASE WHEN json_valid(value) THEN CASE
+          WHEN key GLOB 'rvh.think.v1:chat:*' THEN NOT EXISTS (SELECT 1 FROM chat_threads WHERE id=json_extract(app_settings.value,'$.owner'))
+          WHEN key GLOB 'rvh.think.v1:tel:*' THEN NOT EXISTS (SELECT 1 FROM telepathic_series WHERE id=json_extract(app_settings.value,'$.owner'))
+          ELSE NOT EXISTS (SELECT 1 FROM rv_sessions WHERE id=json_extract(app_settings.value,'$.owner'))
+        END ELSE 1 END"#).execute(&mut *tx).await.map_err(|e| e.to_string())?;
     sqlx::query("DELETE FROM controlled_purge_context WHERE id = 1").execute(&mut *tx).await.map_err(|e| e.to_string())?;
     tx.commit().await.map_err(|error| error.to_string())?;
     Ok(())
@@ -1243,7 +1254,7 @@ mod tests {
 
     async fn telepathic_purge_pool() -> sqlx::SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
-        sqlx::raw_sql("PRAGMA foreign_keys=ON; CREATE TABLE profiles(id TEXT PRIMARY KEY, archived_at TEXT); CREATE TABLE workspaces(id TEXT PRIMARY KEY, profile_id TEXT, archived_at TEXT); INSERT INTO profiles VALUES('p','t'); INSERT INTO workspaces VALUES('w','p','t'); CREATE TABLE controlled_purge_context(id INTEGER PRIMARY KEY,reason TEXT,started_at TEXT);")
+        sqlx::raw_sql("PRAGMA foreign_keys=ON; CREATE TABLE profiles(id TEXT PRIMARY KEY, archived_at TEXT); CREATE TABLE workspaces(id TEXT PRIMARY KEY, profile_id TEXT, archived_at TEXT); INSERT INTO profiles VALUES('p','t'); INSERT INTO workspaces VALUES('w','p','t'); CREATE TABLE controlled_purge_context(id INTEGER PRIMARY KEY,reason TEXT,started_at TEXT); CREATE TABLE app_settings(key TEXT PRIMARY KEY, value TEXT); CREATE TABLE chat_threads(id TEXT PRIMARY KEY); CREATE TABLE rv_sessions(id TEXT PRIMARY KEY);")
             .execute(&pool).await.unwrap();
         sqlx::raw_sql(include_str!("../migrations/028_telepathic_exchange_series.sql")).execute(&pool).await.unwrap();
         sqlx::raw_sql(include_str!("../migrations/029_telepathic_series_run_lease.sql")).execute(&pool).await.unwrap();

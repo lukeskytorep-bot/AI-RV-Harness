@@ -115,8 +115,9 @@ pub(super) fn normalize_reasoning_response(
     raw_content: String,
     native_reasoning: Option<String>,
     native_source: Option<String>,
+    custom: bool,
 ) -> NormalizedReasoningResponse {
-    let tagged = split_tagged_reasoning(&raw_content);
+    let tagged = split_for_route(&raw_content, custom);
     let has_native_reasoning = native_reasoning.as_deref().is_some_and(|value| !value.trim().is_empty());
     NormalizedReasoningResponse {
         content: tagged.as_ref().map(|value| value.content.clone()).unwrap_or(raw_content),
@@ -156,6 +157,15 @@ pub(super) const REASONING_TAGS: [(&str, &str); 6] = [
 // including JSON strings, quoted examples and prose. Byte offsets remain valid
 // for Unicode because ASCII case folding does not change UTF-8 lengths.
 pub(super) fn split_tagged_reasoning(value: &str) -> Option<TaggedReasoningSplit> {
+    split_for_route(value, false)
+}
+
+pub(super) fn route_tags(custom: bool) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    static GEMMA: (&str, &str) = ("<|channel>thought", "<channel|>");
+    REASONING_TAGS.iter().chain(custom.then_some(&GEMMA))
+}
+
+pub(super) fn split_for_route(value: &str, custom: bool) -> Option<TaggedReasoningSplit> {
     let lower = value.to_ascii_lowercase();
     let mut cursor = 0usize;
     let mut reasoning_parts = Vec::new();
@@ -164,7 +174,7 @@ pub(super) fn split_tagged_reasoning(value: &str) -> Option<TaggedReasoningSplit
     loop {
         let rest = &value[cursor..];
         let start = cursor + rest.len() - rest.trim_start().len();
-        let Some((open, close)) = REASONING_TAGS.iter().find(|(open, _)| lower[start..].starts_with(*open)) else { break; };
+        let Some((open, close)) = route_tags(custom).find(|(open, _)| lower[start..].starts_with(*open)) else { break; };
         found = true;
         let reasoning_start = start + open.len();
         if let Some(offset) = lower[reasoning_start..].find(*close) {

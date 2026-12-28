@@ -19,7 +19,7 @@ pub(super) fn parse_chat_response(
                 .flatten();
             let zai_native_reasoning = matches!(provider, ProviderKind::Zai)
                 && payload.pointer("/choices/0/message/reasoning_content").is_some_and(Value::is_string);
-            let mut parsed = parse_openai_compatible_response(payload, request_id)?;
+            let mut parsed = parse_openai_for_route(payload, request_id, matches!(provider, ProviderKind::CustomOpenai))?;
             if zai_native_reasoning
                 && parsed.reasoning_source.as_deref() == Some("openai_reasoning_content")
             {
@@ -38,7 +38,12 @@ pub(super) fn parse_chat_response(
     }
 }
 
+#[cfg(test)]
 pub(super) fn parse_openai_compatible_response(payload: Value, request_id: Option<String>) -> Result<ProviderChatResponse, String> {
+    parse_openai_for_route(payload, request_id, false)
+}
+
+fn parse_openai_for_route(payload: Value, request_id: Option<String>, custom: bool) -> Result<ProviderChatResponse, String> {
     if let Some(error) = provider_payload_error(&payload) {
         return Err(error);
     }
@@ -53,7 +58,7 @@ pub(super) fn parse_openai_compatible_response(payload: Value, request_id: Optio
         Some(_) => return Err("provider response reasoning_details must be an array or null when present".to_string()),
     };
     let (native_reasoning, native_source) = extract_openai_reasoning(message, reasoning_details.as_deref());
-    let normalized = normalize_reasoning_response(raw_content, native_reasoning, native_source);
+    let normalized = normalize_reasoning_response(raw_content, native_reasoning, native_source, custom);
     let content = normalized.content;
     if content.trim().is_empty() {
         return Err(empty_response_error_with_reasoning(
@@ -140,7 +145,7 @@ pub(super) fn parse_google_response(payload: Value, request_id: Option<String>) 
     let normalized = normalize_reasoning_response(
         raw_content,
         (!native_reasoning.trim().is_empty()).then_some(native_reasoning),
-        Some("google_thought_parts".to_string()),
+        Some("google_thought_parts".to_string()), false,
     );
     let content = normalized.content;
     if content.trim().is_empty() {
@@ -224,7 +229,7 @@ pub(super) fn parse_anthropic_response(payload: Value, request_id: Option<String
     let normalized = normalize_reasoning_response(
         raw_content.clone(),
         (!native_reasoning.trim().is_empty()).then_some(native_reasoning),
-        Some("anthropic_thinking".to_string()),
+        Some("anthropic_thinking".to_string()), false,
     );
     // A signed Anthropic assistant turn must be replayed with the same text block value.
     // Do not apply tagged-content normalization once native continuation blocks exist.
@@ -301,7 +306,7 @@ pub(super) fn capture_final_candidate(provider: ProviderKind, payload: &Value) -
             (blocks.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("text")).filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join(""), signed)
         }
     };
-    let split = if signed_text { None } else { super::reasoning::split_tagged_reasoning(&raw) };
+    let split = if signed_text { None } else if matches!(provider, ProviderKind::CustomOpenai) { super::reasoning::split_for_route(&raw, true) } else { super::reasoning::split_tagged_reasoning(&raw) };
     let envelope_removed = split.is_some();
     let content = split.map(|s| s.content).unwrap_or(raw);
     let byte_length = content.len();

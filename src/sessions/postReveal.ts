@@ -1,3 +1,4 @@
+import { rememberThinking } from "../providers/displayThinking";
 import { assertSessionTargetCodeBinding, validateSessionTargetCodeContract } from "./targetCodeContract";
 import { assertTargetCodeAbsent } from "../domain/targetCodeMode";
 import { restoreTelepathicTargetCode } from "./telepathicTargetCode";
@@ -204,6 +205,7 @@ async function sendPostRevealTurnOwned(input: {
   }
   } catch (cause) { throw new PostRevealCheckpointError(cause); }
   releasePostRevealReceipt(input.repository, input.sessionId, response);
+  await rememberThinking("post:"+input.sessionId+":"+(parsePostRevealTranscript(transcript).length-1), input.providerConfig.provider, response, input.sessionId);
   return { transcript, response };
 }
 
@@ -595,6 +597,7 @@ async function sendMonitorPostRevealReviewOwned(input: {
   try { transcript = await input.repository.appendPostRevealTurn(input.sessionId, "monitor", response.content); }
   catch (cause) { throw new PostRevealCheckpointError(cause); }
   releasePostRevealReceipt(input.repository, input.sessionId, response);
+  await rememberThinking("post:"+input.sessionId+":"+(parsePostRevealTranscript(transcript).length-1), input.providerConfig.provider, response, input.sessionId);
   return { transcript, response };
 }
 

@@ -1,3 +1,4 @@
+import { rememberThinking } from "../providers/displayThinking";
 import { inheritAutomaticRun } from "../application/automaticRun";
 import { pendingTelepathicManualRetry, telepathicManualRetryCandidate } from "./recovery";
 import { AUTOMATIC_TELEPATHIC_RECOVERY, validateTelepathicRecoveryLedger, automaticTelepathicRecovery, canRetryTelepathicTransport, hasRecoverableTelepathicResponse, pendingTelepathicTransportRetry, telepathicRecoveryDecision, telepathicRecoveryMessage } from "./recovery";
@@ -403,6 +404,7 @@ async function invokeAi(
         },
       });
       checkStop(deps);
+      if (state.config.mode !== "ai_ai_training") await rememberThinking("tel:"+result.call.id, route.providerConfig.provider, result.response, state.config.seriesId);
       return result.response.content.trim();
     } catch (error) {
       if (error instanceof TelepathicCheckpointError) throw error;

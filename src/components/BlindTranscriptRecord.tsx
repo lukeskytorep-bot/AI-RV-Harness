@@ -1,3 +1,4 @@
+import { ThinkingBlock, ThinkingExport } from "./ThinkingBlock";
 import { monitorInstructionPairs, sentMonitorInstructionNote } from "../sessions/monitorInterventions";
 import { hasCompleteEventCoverage } from "../sessions/blindTranscriptEvidence";
 export { reconstructAcceptedBlindTranscript } from "../sessions/blindTranscriptEvidence";
@@ -10,6 +11,7 @@ type DisplayKind = "instruction" | "viewer" | "monitor" | "partial";
 
 interface DisplayBlock {
   key: string;
+  thinkingId?: string;
   kind: DisplayKind;
   heading?: string;
   label: string;
@@ -95,6 +97,7 @@ export function buildBlindTranscriptBlocks(events: SessionEventRecord[], languag
       const pairedInstruction = pairs.get(event.id);
       return {
         key: event.id,
+        ...(event.role === "assistant" && typeof event.metadata?.attemptId === "string" ? {thinkingId:"rv:"+event.metadata.attemptId} : {}),
         kind: blockKind(event),
         heading: carriesStepHeading(event) ? metadataHeading(event, language) : undefined,
         label: pairedInstruction ? (language === "pl" ? "Faktycznie wysłana instrukcja" : "Actually sent instruction") : blockLabel(event, language),
@@ -137,10 +140,12 @@ export function BlindTranscriptRecord({ events, fallbackTranscript, interfaceLan
       <small>{interfaceLanguage === "pl" ? "Zapisany transkrypt (zgodność historyczna)" : "Stored transcript (legacy compatibility)"}</small>
       <pre className="blind-transcript-legacy">{fallbackTranscript}</pre>
     </section>}
+    <ThinkingExport pl={interfaceLanguage==="pl"} rows={blocks.map(b=>({id:b.thinkingId,label:[b.heading,b.label].filter(Boolean).join(" · "),content:b.content}))} />
     {blocks.map((block) => <section className={`blind-transcript-block ${block.kind}`} key={block.key}>
       {block.heading && <h5>{block.heading}</h5>}
       <small>{block.label}</small>
       {block.note && <p className="blind-transcript-instruction-note">{block.note}</p>}
+      <ThinkingBlock id={block.thinkingId} />
       <SafeMarkdown content={block.content} />
     </section>)}
   </div>;

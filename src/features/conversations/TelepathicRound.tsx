@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import { TelepathicTranscript, TelepathicTranscriptMessage } from "../../components/TelepathicTranscript";
 import type { TelepathicConversationRoundView } from "../../telepathicExchange/conversationView";
-import { uniqueTelepathicEvents } from "../../telepathicExchange/displayProjection";
+import { ThinkingExport } from "../../components/ThinkingBlock";
+import { uniqueTelepathicEvents, readableTelepathicText } from "../../telepathicExchange/displayProjection";
 import type { TelepathicCallPresentation } from "../../telepathicExchange/executionPresentation";
 import { telepathicStageLabel } from "../../telepathicExchange/stageLabels";
 import type { TelepathicParticipant, TelepathicTranscriptEvent } from "../../telepathicExchange/types";
@@ -159,7 +160,7 @@ export function TelepathicRound({ pl, seriesId, round, rounds, activeRoundIndex,
             {!revealed && !lead && blind && ["first_complete", "second_complete", "sealed"].includes(blind.status) && !isHuman && human?.id !== leadId && messages.every(event => event.kind !== "response") &&
               <p className="telepathic-card-state">{privateContent}</p>}
             {messages.map(event => <TelepathicTranscriptMessage key={event.id} event={event}
-              participants={participants} leadId={leadId} pl={pl} callPresentation={callPresentation} hidden={hidden(event)}
+              participants={participants} leadId={leadId} pl={pl} callPresentation={callPresentation} hidden={hidden(event)} allowThinking={revealed}
               direction={event.authorId === participant.id ? "sent" : "received"} />)}
             {legacy && <small>{pl ? "Treść wysłanego pytania nie została zapisana w tej wersji." : "The sent instruction was not recorded in this version."}</small>}
             {!messages.length && !legacy && !blind && !(lead && targetStatus) && !(isHuman && humanAction) &&
@@ -170,6 +171,9 @@ export function TelepathicRound({ pl, seriesId, round, rounds, activeRoundIndex,
       })}
     </div>
 
+    {revealed && <ThinkingExport pl={pl} rows={publicEvents
+      .filter(event => !hidden(event) && event.kind !== "materials")
+      .map(event => ({id:"tel:"+event.providerCallId,label:name(event.authorId)+" · "+telepathicStageLabel(event.stage,pl),content:readableTelepathicText(event,pl)}))} />}
     {publicEvents.length > 0 && <details className="panel telepathic-chronology">
       <summary>{pl ? "Przebieg rundy" : "Round timeline"}</summary>
       <ol>{publicEvents.map(event => <li key={event.id}>

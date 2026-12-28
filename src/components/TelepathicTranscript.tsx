@@ -1,3 +1,4 @@
+import { ThinkingBlock, ThinkingExport } from "./ThinkingBlock";
 import { leadDecisionErrorMessage } from "../telepathicExchange/leadDecisionResponse";
 import { Component, useEffect, useId, useRef } from "react";
 import { readableTelepathicText, telepathicMessageTitle, uniqueTelepathicEvents } from "../telepathicExchange/displayProjection";
@@ -41,6 +42,7 @@ export function TelepathicTranscript({seriesId,roundId,leadId,participants,event
     <nav ref={navRef} className="telepathic-participant-nav" id={`${prefix}-nav`} tabIndex={-1} aria-label={pl ? "Uczestnicy" : "Participants"}>
       {ordered.map(p=><TooltipButton key={p.id} className={`telepathic-nav-button ${p.id===leadId ? "telepathic-nav-lead" : ""}`} label={`${pl?"Przejdź do":"Go to"} ${p.id===leadId ? (pl?"prowadzącego":"lead") : (pl?"uczestnika":"participant")} — ${p.displayName}`} ariaControls={`${prefix}-${encodeURIComponent(p.id)}`} onClick={()=>jump(p.id)}>{p.id===leadId ? `${pl?"Prowadzący":"Lead"} · ` : ""}{p.displayName}</TooltipButton>)}
     </nav>
+    <ThinkingExport pl={pl} rows={uniqueTelepathicEvents(events).filter(e=>e.seriesId===seriesId && e.roundId===roundId && e.kind!=="materials").sort((a,b)=>a.sequence-b.sequence).map(e=>({id:"tel:"+e.providerCallId,label:telepathicMessageTitle(e,participants,leadId,pl),content:readableTelepathicText(e,pl)}))} />
     {ordered.map((p,index)=><section className="telepathic-participant-section" key={p.id}>
       <h3 ref={node=>{if(node)sectionRefs.current.set(p.id,node);else sectionRefs.current.delete(p.id);}} id={`${prefix}-${encodeURIComponent(p.id)}`} tabIndex={-1}><span>{p.id===leadId ? (pl?"Prowadzący":"Lead") : `${pl?"Uczestnik":"Participant"} ${index+1}`} — {p.displayName}</span>
         <TooltipButton className="telepathic-back" label={`${pl?"Wróć do listy uczestników":"Back to participants"} — ${p.displayName}`} ariaControls={`${prefix}-nav`} onClick={()=>jump()}><ArrowUp size={16}/></TooltipButton>
@@ -63,10 +65,11 @@ function deliveryLabel(event: TelepathicTranscriptEvent, pl: boolean, callPresen
   return ` · ${label}`;
 }
 
-export function TelepathicTranscriptMessage({ event, participants, leadId, pl, callPresentation, hidden, direction }:
+export function TelepathicTranscriptMessage({ event, participants, leadId, pl, callPresentation, hidden, direction, allowThinking = true }:
   Pick<Props, "participants" | "leadId" | "pl" | "callPresentation"> & {
     event: TelepathicTranscriptEvent;
     hidden?: boolean;
+    allowThinking?: boolean;
     direction?: "sent" | "received";
   }) {
   const name = (id: string) => participants.find(p => p.id === id)?.displayName ?? id;
@@ -87,6 +90,7 @@ export function TelepathicTranscriptMessage({ event, participants, leadId, pl, c
       {deliveryLabel(event, pl, callPresentation)}
       {event.cycle && !event.stage.includes(":cycle:") ? ` · ${pl ? "cykl" : "cycle"} ${event.cycle}` : null}
     </small>
+    {allowThinking && !hidden && event.kind !== "materials" && event.providerCallId && <ThinkingBlock id={"tel:"+event.providerCallId} />}
     {hidden ? <p>{pl ? "Treść niedostępna przed Reveal" : "Content unavailable before Reveal"}</p>
       : rejectedDecision ? <>
         <p role="status">{leadDecisionErrorMessage(event.decisionRejectionReason ?? "Invalid lead decision", pl)}</p>

@@ -59,9 +59,10 @@ export class SqliteSettingsModelsRepository implements SettingsModelsRepository 
   constructor(private readonly dependencies: SqliteSettingsModelsRepositoryDependencies) {}
 
   async loadSettings(): Promise<Partial<AppSettings>> {
-    const rows = await this.dependencies.select<{ key: string; value: string }[]>("SELECT key, value FROM app_settings WHERE substr(key,1,27) <> 'rvh.research.evaluation.v1:'");
+    const rows = await this.dependencies.select<{ key: string; value: string }[]>("SELECT key, value FROM app_settings WHERE key NOT GLOB 'rvh.think.v1:*' AND substr(key,1,27) <> 'rvh.research.evaluation.v1:'");
     const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
     return {
+      ...(values.retainThinking === "true" ? {retainThinking:true} : {}),
       ...(values.interfaceLanguage ? { interfaceLanguage: values.interfaceLanguage as AppSettings["interfaceLanguage"] } : {}),
       ...(values.sessionLanguage ? { sessionLanguage: values.sessionLanguage as AppSettings["sessionLanguage"] } : {}),
       ...(values.theme ? { theme: values.theme as AppSettings["theme"] } : {}),
@@ -85,7 +86,7 @@ export class SqliteSettingsModelsRepository implements SettingsModelsRepository 
 
   async saveSettings(settings: AppSettings): Promise<void> {
     const timestamp = (this.dependencies.now ?? nowIso)();
-    await this.dependencies.executeTransaction(Object.entries(settings).filter(([, value]) => value !== undefined).map(([key, value]) => ({
+    await this.dependencies.executeTransaction(Object.entries(settings).filter(([key, value]) => key !== "retainThinking" && value !== undefined).map(([key, value]) => ({
       query: `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, $3)
               ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       values: [key, String(value), timestamp],

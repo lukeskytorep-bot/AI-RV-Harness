@@ -574,7 +574,7 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
       }
       let continuationState;
       try {
-        ({ state: continuationState } = await persistSessionAssistantResponse({
+        ({ state: continuationState } = await persistSessionAssistantResponse({ displayViewerThinking: !researchRun && (input.operationKind ?? "rv_session_viewer") === "rv_session_viewer",
           repository: input.repository, sessionId, response, providerConfig: input.providerConfig, model: input.model, route: stopAfterSanitizedAnthropicTurn ? undefined : continuationRoute,
           event: { eventType: "VIEWER_RESPONSE", role: "assistant", content: response.content, metadata: { ...focusMetadata(sessionFocus, currentPassIndex), phase, ...responseAcceptedMetadata, finishReason: response.finishReason, actualModel: response.actualModel ?? "unavailable", actualProvider: response.actualProvider ?? "unknown", providerRequestId: response.providerRequestId ?? "unavailable", usage: response.usage, usageAccuracy: response.usage.totalTokens !== undefined ? "reported" : "unavailable", requestDurationMs: responseDurationMs, ...(stopAfterSanitizedAnthropicTurn ? { continuationState: { status: "suppressed", code: "signed_turn_content_modified" } } : {}) } },
         }));
@@ -630,7 +630,7 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
           }
           let taskContinuationState;
           try {
-            ({ state: taskContinuationState } = await persistSessionAssistantResponse({
+            ({ state: taskContinuationState } = await persistSessionAssistantResponse({ displayViewerThinking: !researchRun && (input.operationKind ?? "rv_session_viewer") === "rv_session_viewer",
               repository: input.repository, sessionId, response: taskResponse, providerConfig: input.providerConfig, model: input.model, route: stopAfterSanitizedAnthropicTask ? undefined : continuationRoute,
               event: { eventType: "VIEWER_SPECIAL_TASK_RESPONSE", role: "assistant", content: taskResponse.content, metadata: { ...focusMetadata(sessionFocus, currentPassIndex), phase, ...taskAcceptedMetadata, finishReason: taskResponse.finishReason, actualModel: taskResponse.actualModel ?? "unavailable", actualProvider: taskResponse.actualProvider ?? "unknown", providerRequestId: taskResponse.providerRequestId ?? "unavailable", usage: taskResponse.usage, usageAccuracy: taskResponse.usage.totalTokens !== undefined ? "reported" : "unavailable", requestDurationMs: taskDurationMs, ...(stopAfterSanitizedAnthropicTask ? { continuationState: { status: "suppressed", code: "signed_turn_content_modified" } } : {}) } },
             }));
@@ -779,7 +779,7 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
           }
           let deepeningContinuationState;
           try {
-            ({ state: deepeningContinuationState } = await persistSessionAssistantResponse({
+            ({ state: deepeningContinuationState } = await persistSessionAssistantResponse({ displayViewerThinking: !researchRun && (input.operationKind ?? "rv_session_viewer") === "rv_session_viewer",
               repository: input.repository, sessionId, response: deepening, providerConfig: input.providerConfig, model: input.model, route: stopAfterSanitizedAnthropicDeepening ? undefined : continuationRoute,
               event: { eventType: "VIEWER_MONITOR_RESPONSE", role: "assistant", content: deepening.content, metadata: { ...focusMetadata(sessionFocus, currentPassIndex), phase, exchangeNumber, ...deepeningAcceptedMetadata, finishReason: deepening.finishReason, actualModel: deepening.actualModel ?? "unavailable", providerRequestId: deepening.providerRequestId ?? "unavailable", usage: deepening.usage, usageAccuracy: deepening.usage.totalTokens !== undefined ? "reported" : "unavailable", requestDurationMs: deepeningDurationMs, ...(stopAfterSanitizedAnthropicDeepening ? { continuationState: { status: "suppressed", code: "signed_turn_content_modified" } } : {}) } },
             }));

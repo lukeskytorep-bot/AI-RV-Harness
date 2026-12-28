@@ -1,3 +1,4 @@
+import { rememberThinking } from "../providers/displayThinking";
 import { captureZaiContinuation, validateZaiReplay, zaiContinuationFingerprint, ZAI_DIRECT_ENDPOINT } from "../providers/zaiContinuation";
 import {captureOllamaContinuationState,validateOllamaReplayForRequest} from "../providers/ollamaContinuation";
 import { validateContinuationRequestBudget, type ProviderContinuationState } from "../providers/continuationContract";
@@ -257,13 +258,22 @@ export async function persistSessionAssistantResponse(input: {
   repository: Pick<AppRepository, "appendSessionEvent"> & Partial<Pick<AppRepository, "appendSessionEventWithProviderState">>;
   sessionId: string;
   event: SessionEventInput;
+  displayViewerThinking?: boolean;
   response: ProviderChatResponse;
   providerConfig: ProviderConfig;
   model: ProviderModel;
   route?: SessionContinuationRouteSnapshot;
 }): Promise<{ state?: ProviderContinuationState; event?: SessionEventRecord }> {
+  const retainViewerBlock = async () => {
+    if (!input.displayViewerThinking) return;
+    const attempt = input.event.metadata?.attemptId;
+    if (input.providerConfig.provider !== "custom_openai" || typeof attempt !== "string") return;
+    const id = "rv:"+attempt;
+    await rememberThinking(id, input.providerConfig.provider, input.response, input.sessionId);
+  };
   if (!input.route) {
     await input.repository.appendSessionEvent(input.sessionId, input.event);
+    await retainViewerBlock();
     return {};
   }
   const captured = captureSessionContinuationState(input);
@@ -279,6 +289,7 @@ export async function persistSessionAssistantResponse(input: {
   }
   if (!captured.state) {
     await input.repository.appendSessionEvent(input.sessionId, input.event);
+    await retainViewerBlock();
     return {};
   }
   if (!input.repository.appendSessionEventWithProviderState) {
@@ -291,6 +302,7 @@ export async function persistSessionAssistantResponse(input: {
       continuationState: { status: "stored", format: captured.state.format, version: captured.state.schemaVersion },
     },
   }, captured.state);
+  await retainViewerBlock();
   return { state: captured.state, event };
 }
 
