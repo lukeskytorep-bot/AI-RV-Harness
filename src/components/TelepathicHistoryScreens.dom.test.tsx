@@ -51,7 +51,7 @@ for (const pl of [false, true]) for (const mode of ["ai_ai_training", "conversat
     await act(async () => toggle.click()); expect(host.querySelector(roundSelector)?.textContent).toBe(viewed);
     expect(history.querySelector(".telepathic-history-archived")).toBeNull();
     const summary=vi.spyOn(repository,"listTelepathicSeriesSummaries");
-    await act(async()=>history.querySelector<HTMLButtonElement>(`button[aria-label="${pl?"Archiwizuj":"Archive"} ${pl?"wymianę":"exchange"}"]`)!.click());
+    await archiveFromMenu(history,pl);
     expect(history.querySelectorAll("article")).toHaveLength(0);expect(summary).toHaveBeenCalledTimes(1);
     expect(host.querySelector(".telepathic-runtime-metrics")).toBeNull();
     expect((await repository.getTelepathicSeries("active"))?.providerCalls).toEqual(active.providerCalls);
@@ -81,7 +81,7 @@ for(const mode of ["ai_ai_training","conversation_exchange"] as const)for(const 
  try{
   if(held)await new Promise(r=>setTimeout(r,0));
   const card=host.querySelectorAll(".telepathic-history article")[1];
-  await act(async()=>card.querySelector<HTMLButtonElement>(`button[aria-label="Archive ${"exchange"}"]`)!.click());
+  await archiveFromMenu(card,false);
   expect(host.querySelector(".telepathic-runtime-metrics")).not.toBeNull();expect(host.textContent).toContain("newest");
   expect(host.querySelectorAll(".telepathic-history article")).toHaveLength(operation==="other"||operation==="read-failure"?1:2);
   expect((await repository.getTelepathicSeries("newest"))!.archivedAt).toBeUndefined();
@@ -94,3 +94,12 @@ for(const mode of ["ai_ai_training","conversation_exchange"] as const)for(const 
   expect(dispatch).not.toHaveBeenCalled();
  }finally{if(held){release();await held;}}
 });
+
+async function archiveFromMenu(card:Element,pl:boolean) {
+  const trigger=card.querySelector<HTMLButtonElement>(".telepathic-history-icons button[aria-expanded]")!;
+  await act(async()=>trigger.click());
+  const action=[...document.querySelectorAll<HTMLButtonElement>('[role="group"] button')]
+    .find(button=>button.textContent===(pl?"Archiwizuj":"Archive"));
+  expect(action).toBeDefined();
+  await act(async()=>action!.click());
+}

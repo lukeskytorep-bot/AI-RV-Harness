@@ -4,6 +4,20 @@ import { telepathicStageLabel } from "./stageLabels";
 import { visibleTranscript } from "./transcript";
 import type { TelepathicSeriesState } from "./types";
 
+export function telepathicThinkingRows(state:TelepathicSeriesState) {
+  const pl=state.config.language==="pl";
+  const revealed=new Map(state.rounds.filter(r=>r.revealedAt).map(r=>[r.assignment.roundId,r.assignment.roundNumber]));
+  return uniqueTelepathicEvents(visibleTranscript(state)).flatMap(e=>{
+    if(e.seriesId!==state.config.seriesId || !e.providerCallId || !["response","reflection","consent"].includes(e.kind) || e.providerCallStatus==="failed") return [];
+    const round=e.roundId ? revealed.get(e.roundId) : undefined;
+    if(e.roundId ? !round : !revealed.size || revealed.size!==state.rounds.length) return [];
+    const author=state.config.participants.find(p=>p.id===e.authorId);
+    if(author?.kind!=="ai") return [];
+    const title=round ? (pl?"Runda ":"Round ")+round : (pl?"Końcowe refleksje":"Final reflections");
+    return [{id:"tel:"+e.providerCallId,label:[title,author.displayName,telepathicStageLabel(e.stage,pl),"#"+e.sequence].join(" · ")}];
+  });
+}
+
 export function telepathicExportDocument(state: TelepathicSeriesState): string {
   const pl=state.config.language==="pl";
   const events=uniqueTelepathicEvents(visibleTranscript(state));

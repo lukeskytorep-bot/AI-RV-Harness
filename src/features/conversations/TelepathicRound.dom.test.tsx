@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { telepathicThinkingRows } from "../../telepathicExchange/export";
 import { rememberThinking, clearDisplayThinking } from "../../providers/displayThinking";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -70,6 +71,7 @@ it.each(["conversation_exchange", "ai_ai_training"] as const)("%s keeps private 
   await render();
   expect(host.innerHTML).not.toMatch(/TARGET_PRIVATE|IMAGE_PRIVATE|BLIND_PRIVATE|REFLECTION_PRIVATE/);
   expect(host.innerHTML).not.toMatch(/PRIVATE_target|PRIVATE_receiver/);
+  expect(telepathicThinkingRows(state)).toEqual([]);
   expect(host.textContent).toContain("Topic hidden");
   expect(host.querySelector('[aria-current="step"]')?.textContent).toContain("Reception");
   expect(host.querySelector(".telepathic-reveal")).toBeNull();
@@ -84,7 +86,14 @@ it.each(["conversation_exchange", "ai_ai_training"] as const)("%s keeps private 
 
   round.status = "completed";
   round.revealedAt = time;
+  state.transcript[4].kind="reflection";
+  state.transcript[4].providerCallId="review";
+  expect(telepathicThinkingRows(state).map(row=>row.id)).toEqual(["tel:target","tel:receiver","tel:review"]);
   await render();
+  const finalEvent={...state.transcript[4],id:"final",roundId:undefined,stage:"series_reflection",providerCallId:"final",sequence:6};
+  const withFinal={...state,transcript:[...state.transcript,finalEvent]};
+  expect(telepathicThinkingRows(withFinal).some(row=>row.id==="tel:final")).toBe(false);
+  expect(telepathicThinkingRows({...withFinal,rounds:[round]}).some(row=>row.id==="tel:final")).toBe(true);
   expect(host.querySelector(".telepathic-reveal")?.textContent).toContain("TARGET_PRIVATE");
   expect(host.querySelector(".telepathic-reveal")?.textContent).toContain("IMAGE_PRIVATE.png");
   expect(host.innerHTML).not.toContain("/private/");

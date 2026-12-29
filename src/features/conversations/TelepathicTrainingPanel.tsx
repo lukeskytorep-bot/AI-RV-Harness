@@ -21,6 +21,8 @@ import { TelepathicHeading, TelepathicPlan, TelepathicRules, TelepathicSeriesSum
 import { TelepathicMetrics } from "../../components/TelepathicMetrics";
 import { telepathicRuntimeMetrics } from "../../telepathicExchange/runtimeMetrics";
 import { setTelepathicArchived } from "../../telepathicExchange/archive";
+import { ExportMenu } from "../../components/ExportMenu";
+import { telepathicThinkingRows } from "../../telepathicExchange/export";
 import { saveTelepathicDocument } from "../../exports/telepathy";
 import { LEAD_INSTRUCTION_VERSION } from "../../telepathicExchange/leadGuidance";
 import { Play, Users } from "lucide-react";
@@ -352,11 +354,19 @@ export function TelepathicTrainingPanel({ settings, profiles, workspaces, reposi
 
   if (!repository) return <section className="panel"><p>{pl ? "Repozytorium nie jest gotowe." : "Repository is not ready."}</p></section>;
 
+  const thinkingRows = async (id:string) => {
+    const record = await repository.getTelepathicSeries(id);
+    return record ? telepathicThinkingRows(record) : [];
+  };
+  const saveSeriesDocument = (id:string, thinking=false) => void withBusy(async()=>{
+    const record=await repository.getTelepathicSeries(id);
+    if(record) await saveTelepathicDocument(record,thinking);
+  });
   const historyPanel = <TelepathicHistory sessionKind="exchange" pl={pl} busy={busy} activeId={activeSeries?.config.seriesId}
     scope={pl ? "Serie AI ↔ AI ze wszystkich przestrzeni RV" : "AI ↔ AI series across RV Workspaces"}
     items={history.items.map(item => ({id:item.seriesId,name:item.participantNames.join(" · "),kind:"AI ↔ AI",roundCount:item.roundCount,status:stateLabel(item.status,pl),updatedAt:item.updatedAt,archivedAt:item.archivedAt}))}
     loading={history.loading} error={history.error} hasMore={Boolean(history.nextCursor)} onLoadMore={()=>void history.loadMore()} onRetry={()=>void retryHistory()}
-    onOpen={id=>void openSeries(id)} onSave={id=>void withBusy(async()=>{const state=await repository.getTelepathicSeries(id);if(state) await saveTelepathicDocument(state);})}
+    onOpen={id=>void openSeries(id)} rows={thinkingRows} onSave={saveSeriesDocument}
     onArchive={(id,archived)=>void withBusy(()=>setTelepathicArchived(repository,id,archived),id,false).then(state=>{if(state){history.remove(id);if(activeSeriesIdRef.current===id)applyActiveSeries(null);}})}/>;
   const completed = activeSeries?.status === "completed" &&
     (activeSeries.finalization === "completed" || !activeSeries.finalization && activeSeries.config.participants
@@ -445,6 +455,8 @@ export function TelepathicTrainingPanel({ settings, profiles, workspaces, reposi
       {Object.keys(activeSeries.finalReflections).length > 0 && <TelepathicFinalReflections pl={pl}
         seriesId={activeSeries.config.seriesId} leadId={activeSeries.plan.rounds[0]?.senderParticipantId ?? ""}
         participants={activeSeries.config.participants} events={events} callPresentation={callPresentation} />}
+      <ExportMenu key={activeSeries.config.seriesId} pl={pl} label={pl?"Zapisz wymianę":"Save exchange"} disabled={busy}
+        rows={()=>thinkingRows(activeSeries.config.seriesId)} save={t=>saveSeriesDocument(activeSeries.config.seriesId,t)}/>
 
     </>}
 

@@ -2,7 +2,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { rememberThinking, thinkingTranscript } from "../providers/displayThinking";
-import { ThinkingBlock, ThinkingExport } from "./ThinkingBlock";
+import { availableThinking, thinkingAppendix } from "../exports/thinking";
+import { ThinkingBlock } from "./ThinkingBlock";
 
 it("keeps Custom thoughts collapsed, escaped and scoped by response", () => {
   const response = {content:"Answer",reasoningContent:"<img>private"};
@@ -17,9 +18,9 @@ it("keeps Custom thoughts collapsed, escaped and scoped by response", () => {
 });
 it("offers an extra export only for the selected rows", () => {
   const rows = [{id:"tel:1",label:"Kai",content:"Answer"}];
-  expect(renderToStaticMarkup(<ThinkingExport pl rows={rows}/>)).toBe("");
+  expect(availableThinking(rows)).toBe(false);
   rememberThinking("tel:1","custom_openai",{content:"Answer",reasoningContent:"Test"});
-  expect(renderToStaticMarkup(<ThinkingExport pl rows={rows}/>)).toContain("Zapisz + Thinking");
+  expect(availableThinking(rows)).toBe(true);
   expect(thinkingTranscript(rows)).toBe("Kai\n[Thinking]\nTest\n[/Thinking]\nAnswer");
 });
 
@@ -35,12 +36,11 @@ it("renders restored history collapsed and exports only on explicit request",asy
   const id="post:restored:1";
   await connectThinkingHistory({list:async()=>[id],read:async()=>"history text",save:async()=>{}});
   try {
-    await act(async()=>root.render(<><ThinkingBlock id={id}/><ThinkingExport rows={[{id,label:"Viewer",content:"answer"}]} pl/></>));
+    await act(async()=>root.render(<ThinkingBlock id={id}/>));
     expect(el.querySelector("details")?.open).toBe(false);
     expect(el.querySelector("pre")?.textContent).toBe("history text");
     expect(save).not.toHaveBeenCalled();
-    await act(async()=>el.querySelector("button")?.click());
-    expect(save.mock.calls[0][2]).toContain("history text\n[/Thinking]\nanswer");
+    expect(await thinkingAppendix([{id,label:"Viewer"}],true)).toContain("history text");
   } finally {
     await act(async()=>root.unmount());
     save.mockRestore();

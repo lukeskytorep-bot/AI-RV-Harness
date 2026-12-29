@@ -49,7 +49,9 @@ for (const mode of ["ai_ai_training", "conversation_exchange"] as const) for (co
   expect(host.querySelector(".telepathic-round-picker button[aria-pressed=true]")?.textContent).toBe(viewed);
   expect(f.full).not.toHaveBeenCalled(); expect(f.save).not.toHaveBeenCalled(); expect(f.dispatch).not.toHaveBeenCalled();
   const exportButton = host.querySelector<HTMLButtonElement>(`button[aria-label="${pl ? 'Zapisz' : 'Save'} ${pl ? 'wymianę' : 'exchange'}"]`)!;
-  await click(exportButton); expect(exported.save).toHaveBeenCalledTimes(1); expect(f.detail).toHaveBeenCalledTimes(2);
+  await click(exportButton); expect(exported.save).not.toHaveBeenCalled();
+  const plain = [...document.querySelectorAll<HTMLButtonElement>('[role="group"] button')].find(b=>b.textContent===(pl?"Zapisz bez Thinking":"Save without Thinking"))!;
+  await click(plain); expect(exported.save).toHaveBeenCalledTimes(1); expect(f.detail).toHaveBeenCalledTimes(3);
   expect(host.querySelectorAll(".telepathic-history article")).toHaveLength(50); // successful operation resets first page
 });
 for (const mode of ["ai_ai_training", "conversation_exchange"] as const) it(`${mode} displays initial loading and error, retries without treating error as empty`, async () => {

@@ -4,7 +4,10 @@ import { HistoryPanelShell } from "./HistoryPanelShell";
 import { TooltipButton } from "./TooltipButton";
 
 interface Item { id: string; name: string; updatedAt: string; status: string; kind?: string; roundCount?: number; archivedAt?: string; }
+import { ExportMenu } from "./ExportMenu";
+import type { ThinkingRef } from "../exports/thinking";
 interface Props {
+  rows?: (id:string)=>Promise<ThinkingRef[]>;
   sessionKind?: "training" | "exchange";
   items: Item[];
   activeId?: string;
@@ -13,11 +16,11 @@ interface Props {
   busy: boolean;
   loading?: boolean; error?: string | null; hasMore?: boolean; onLoadMore?(): void; onRetry?(): void;
   onOpen(id: string): void;
-  onSave(id: string): void;
+  onSave(id: string, thinking?:boolean): void;
   onArchive(id: string, archived: boolean): void;
 }
 
-export function TelepathicHistory({ items, activeId, scope, pl, busy, onOpen, onSave, onArchive, sessionKind = "training", loading = false, error, hasMore = false, onLoadMore, onRetry }: Props) {
+export function TelepathicHistory({ items, activeId, scope, pl, busy, onOpen, rows, onSave, onArchive, sessionKind = "training", loading = false, error, hasMore = false, onLoadMore, onRetry }: Props) {
   const noun = sessionKind === "exchange" ? (pl ? "wymianę" : "exchange") : (pl ? "trening" : "training");
   const [open, setOpen] = useState(true);
   const panelId = useId();
@@ -31,11 +34,14 @@ export function TelepathicHistory({ items, activeId, scope, pl, busy, onOpen, on
         <span className="training-history-title">{item.name}</span>
         <div className="training-run-icon-actions telepathic-history-icons">
           <TooltipButton className="icon-button" label={`${pl ? "Otwórz" : "Open"} ${noun}`} disabled={busy} onClick={() => onOpen(item.id)}><FolderOpen size={14} aria-hidden="true" /></TooltipButton>
+          {rows ? <ExportMenu pl={pl} label={`${pl ? "Zapisz" : "Save"} ${noun}`} disabled={busy}
+            rows={()=>rows(item.id)} save={thinking=>onSave(item.id,thinking)}
+            archive={{action:()=>onArchive(item.id,!item.archivedAt),restore:!!item.archivedAt,disabled:busy}}/> : <>
           <TooltipButton className="icon-button" label={`${pl ? "Zapisz" : "Save"} ${noun}`} disabled={busy} onClick={() => onSave(item.id)}><Download size={14} aria-hidden="true" /></TooltipButton>
           <TooltipButton className="icon-button" label={`${item.archivedAt ? (pl ? "Przywróć" : "Restore") : (pl ? "Archiwizuj" : "Archive")} ${noun}`}
             disabled={busy} onClick={() => onArchive(item.id, !item.archivedAt)}>
             {item.archivedAt ? <RotateCcw size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />}
-          </TooltipButton>
+          </TooltipButton></>}
         </div>
       </div>
       <div className="training-run-details">

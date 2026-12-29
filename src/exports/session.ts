@@ -1,9 +1,23 @@
+import { thinkingAppendix } from "./thinking";
+import { parsePostRevealTranscript } from "../sessions/postRevealTranscript";
+import { buildBlindTranscriptBlocks } from "../sessions/blindDisplay";
+import type { RvSession } from "../sessions/types";
 import { focusPasses, sessionFocusLabel } from "../sessions/sessionFocus";
 import type { RevealArtifactRecord, RevealInput } from "../sessions/types";
 import type { AppRepository } from "../storage/repository";
 import type { InterfaceLanguage } from "../types";
 import { writeExportPackage, type ExportArtifactCopy, type ExportTextFile } from "./native";
 import { renderCompleteSessionMarkdown } from "./sessionDocument";
+
+export async function sessionThinkingRows(repository: AppRepository, session: RvSession, language: InterfaceLanguage) {
+  if (session.researchProjectId || !["Completed","Revealed"].includes(session.state)) return [];
+  const events = await repository.listSessionEvents(session.id);
+  const blind = buildBlindTranscriptBlocks(events,language).flatMap((b,i) => b.thinkingId ?
+    [{id:b.thinkingId,label:["Blind #"+(i+1),b.heading,b.label].filter(Boolean).join(" · ")}] : []);
+  const after = parsePostRevealTranscript(session.postRevealTranscript).flatMap((turn,i) => turn.role==="user" ? [] :
+    [{id:"post:"+session.id+":"+i,label:"Post-Reveal #"+(i+1)+" · "+(turn.role==="monitor"?"Monitor":"Viewer")}]);
+  return [...blind,...after];
+}
 
 export async function exportSessionRecord(
   repository: AppRepository,
@@ -12,6 +26,7 @@ export async function exportSessionRecord(
   language: InterfaceLanguage,
   baseDirectory: string,
   exportedAt = new Date(),
+  withThinking = false,
 ): Promise<string> {
   const [sessions, reveal, scores, clarifications, snapshot, workspaces, profiles] = await Promise.all([
     repository.listRvSessions(workspaceId),
@@ -27,7 +42,7 @@ export async function exportSessionRecord(
 
   const workspace = workspaces.find((item) => item.id === session.workspaceId);
   const profile = profiles.find((item) => item.id === session.profileId);
-  const exportId = `RV_Session_${safePart(session.sessionCode)}_${timestampPart(exportedAt)}`;
+  const exportId = `RV_Session_${safePart(session.sessionCode)}_${timestampPart(exportedAt)}${withThinking?"_Thinking":""}`;
   const artifactCopies = revealArtifactCopies(reveal);
   const mode = session.runType === "automatic_monitor"
     ? (language === "pl" ? "RV z Monitorem" : "Monitored RV")
@@ -56,7 +71,7 @@ export async function exportSessionRecord(
       completedAt: session.completedAt,
       exportedAt,
     },
-  });
+  }) + (withThinking ? await thinkingAppendix(await sessionThinkingRows(repository,session,language),language==="pl") : "");
   const files: ExportTextFile[] = [
     { relativePath: "complete_session.md", content: completeSession },
   ];

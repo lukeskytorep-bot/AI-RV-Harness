@@ -22,6 +22,8 @@ import { TelepathicMetrics } from "../../components/TelepathicMetrics";
 import { HumanLeadGuidanceForm } from "../../components/HumanLeadGuidanceForm";
 import { legacyEvents } from "../../telepathicExchange/transcript";
 import { setTelepathicArchived } from "../../telepathicExchange/archive";
+import { ExportMenu } from "../../components/ExportMenu";
+import { telepathicThinkingRows } from "../../telepathicExchange/export";
 import { saveTelepathicDocument } from "../../exports/telepathy";
 import { LEAD_INSTRUCTION_VERSION } from "../../telepathicExchange/leadGuidance";
 import { freezeTelepathicTrainingLearning } from "../../telepathicExchange/trainingLearning";
@@ -444,10 +446,20 @@ export function TelepathicExchangePanel({ copy, settings, profile, workspace, re
 
   if (!repository || !profile) return <div className="panel telepathic-exchange-panel"><p>{pl ? "Repozytorium lub Profil nie jest gotowy." : "Repository or Profile is not ready."}</p></div>;
 
+  const thinkingRows = async (id:string) => {
+    const record = await repository.getTelepathicSeries(id);
+    return record ? telepathicThinkingRows(record) : [];
+  };
+  const saveSeriesDocument = (id:string, thinking=false) => void execute(async()=>{
+    const record=await repository.getTelepathicSeries(id);
+    if(!record) throw new Error("Series not found.");
+    await saveTelepathicDocument(record,thinking);
+    return record;
+  },id,false);
   const historyPanel = <TelepathicHistory sessionKind="exchange" pl={pl} busy={busy} activeId={activeSeries?.config.seriesId} scope={workspace.name} items={history.items.map(item=>({id:item.seriesId,name:item.participantNames.join(" · "),kind:pl ? "Człowiek + AI" : "Human + AI", roundCount:item.roundCount,status:telepathicStatusLabel(item.status,pl),updatedAt:item.updatedAt,archivedAt:item.archivedAt}))}
     loading={history.loading} error={history.error} hasMore={Boolean(history.nextCursor)} onLoadMore={()=>void history.loadMore()} onRetry={()=>void retryHistory()}
     onOpen={id=>{if(!busy)void openSeries(id);}}
-    onSave={id=>void execute(async()=>{const state=await repository.getTelepathicSeries(id);if(!state)throw new Error("Series not found.");await saveTelepathicDocument(state);return state;})}
+    rows={thinkingRows} onSave={saveSeriesDocument}
     onArchive={(id,archived)=>void execute(()=>setTelepathicArchived(repository,id,archived),id,false).then(success=>{if(success){history.remove(id);if(currentView.current.activeId===id){detailGeneration.current++;setActiveSeries(null);setViewRoundId(null);}}})}/>;
 
   if (!activeSeries) return <TelepathicWorkspace heading={<TelepathicHeading pl={pl} />} history={historyPanel}
@@ -660,6 +672,8 @@ export function TelepathicExchangePanel({ copy, settings, profile, workspace, re
     {Object.keys(activeSeries.finalReflections).length > 0 && <TelepathicFinalReflections pl={pl}
       seriesId={activeSeries.config.seriesId} leadId={activeSeries.plan.rounds[0]?.senderParticipantId ?? ""}
       participants={activeSeries.config.participants} events={events} callPresentation={callPresentation} />}
+      <ExportMenu key={activeSeries.config.seriesId} pl={pl} label={pl?"Zapisz wymianę":"Save exchange"} disabled={busy}
+        rows={()=>thinkingRows(activeSeries.config.seriesId)} save={t=>saveSeriesDocument(activeSeries.config.seriesId,t)}/>
 
     {presentation === "recovery" && <section className="panel telepathic-action-box telepathic-blocked-resolution"><h3>{pl ? "Seria zatrzymana" : "Series blocked"}</h3>{activeSeries.repetitionStopped && <p>{pl ? "Wykryto zapętlenie odpowiedzi. Nie przyjęto niepełnego wyniku." : "Response repetition detected. The incomplete output was not accepted."}</p>}<p>{leadDecisionErrorMessage(activeSeries.rounds[activeSeries.currentRoundIndex]?.blockedReason ?? (pl ? "Wynik wywołania nie został potwierdzony." : "The provider result was not confirmed."),pl)}</p>{unresolvedCalls.length > 0 && recoveryDecision.needsManualResolution ? <><p>{pl ? "Co najmniej jedno wywołanie providera ma niepewny wynik po wysłaniu. Program nie ponowi go sam. Jeżeli świadomie uznasz tę próbę za nieudaną, możesz pozwolić zwykłemu Resume zdecydować, czy pozostała jeszcze bezpieczna próba." : "At least one provider call has an uncertain result after dispatch. The program will not retry it automatically. If you explicitly treat that attempt as failed, normal Resume can decide whether a safe attempt remains."}</p>{unresolvedCalls.map((call) => <div className="telepathic-uncertain-call" key={call.id}><span><strong>{telepathicStageLabel(call.callStage,pl)}</strong><small>{call.participantId} · attempt {call.technicalAttempt} · {call.status}</small></span><button className="secondary-button" disabled={busy || unavailable} onClick={() => void execute(() => allowRetryForUncertainTelepathicCall(engineDeps(), activeSeries.config.seriesId, call.id))}>{call.technicalAttempt<2?(pl ? "Zezwól na ponowienie" : "Allow retry"):(pl?"Rozstrzygnij wyczerpaną próbę":"Resolve exhausted attempt")}</button></div>)}</> : null}</section>}
     {error && <div className="provider-error">{leadDecisionErrorMessage(error,pl)}</div>}

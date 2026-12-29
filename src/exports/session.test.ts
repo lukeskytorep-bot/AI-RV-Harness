@@ -4,6 +4,7 @@ import type { AppRepository } from "../storage/repository";
 const { writeExportPackage } = vi.hoisted(() => ({ writeExportPackage: vi.fn() }));
 vi.mock("./native", () => ({ writeExportPackage }));
 
+import { rememberThinking } from "../providers/displayThinking";
 import { exportSessionRecord } from "./session";
 
 describe("complete session export", () => {
@@ -12,6 +13,7 @@ describe("complete session export", () => {
   it("writes the readable record to the chosen folder without credential references", async () => {
     const recordExport = vi.fn();
     const repository = {
+      listSessionEvents: async()=>[{id:"evt",role:"assistant",eventType:"VIEWER_RESPONSE",content:"viewer response",metadata:{attemptId:"selected"}}],
       listRvSessions: vi.fn().mockResolvedValue([{
         id: "session-1", workspaceId: "workspace-1", profileId: "profile-1", sessionCode: "RVH-ONE",
         state: "Completed", runType: "automatic", preRevealTranscript: "exact instruction\n\nviewer response",
@@ -31,6 +33,8 @@ describe("complete session export", () => {
     } as unknown as AppRepository;
     writeExportPackage.mockResolvedValueOnce("C:/Chosen/RV_Session_RVH-ONE");
 
+    rememberThinking("rv:selected","openrouter",{content:"viewer response",reasoningContent:"SELECTED_PRIVATE"});
+    rememberThinking("rv:other","openrouter",{content:"another",reasoningContent:"OTHER_PRIVATE"});
     const result = await exportSessionRecord(repository, "workspace-1", "session-1", "pl", "C:/Chosen", new Date("2026-08-19T11:00:00Z"));
 
     expect(result).toBe("C:/Chosen/RV_Session_RVH-ONE");
@@ -59,5 +63,13 @@ describe("complete session export", () => {
     expect(request.files.map((file) => file.content).join("\n")).not.toContain("credential-secret-reference");
     expect(request.artifactCopies).toEqual([{ sourcePath: "/managed/reveal.png", relativePath: "reveal_files/01_target_image.png" }]);
     expect(recordExport).toHaveBeenCalledWith("workspace-1", undefined, "complete_session", result, expect.stringMatching(/^[a-f0-9]{64}$/));
+    expect(completeSession).not.toContain("SELECTED_PRIVATE");
+    await exportSessionRecord(repository,"workspace-1","session-1","pl","C:/Chosen",new Date("2026-08-19T11:00:00Z"),true);
+    const extra = writeExportPackage.mock.calls[1][0];
+    expect(extra.exportId).toMatch(/_Thinking$/);
+    expect(extra.artifactCopies).toEqual(request.artifactCopies);
+    expect(extra.files[0].content.startsWith(completeSession)).toBe(true);
+    expect(extra.files[0].content).toContain("SELECTED_PRIVATE");
+    expect(extra.files[0].content).not.toContain("OTHER_PRIVATE");
   });
 });

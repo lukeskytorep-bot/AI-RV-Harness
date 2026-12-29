@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import { TelepathicTranscript, TelepathicTranscriptMessage } from "../../components/TelepathicTranscript";
 import type { TelepathicConversationRoundView } from "../../telepathicExchange/conversationView";
-import { ThinkingBlock, ThinkingExport } from "../../components/ThinkingBlock";
-import { uniqueTelepathicEvents, readableTelepathicText } from "../../telepathicExchange/displayProjection";
+import { ThinkingBlock } from "../../components/ThinkingBlock";
+import { uniqueTelepathicEvents } from "../../telepathicExchange/displayProjection";
 import type { TelepathicCallPresentation } from "../../telepathicExchange/executionPresentation";
 import { telepathicStageLabel } from "../../telepathicExchange/stageLabels";
 import type { TelepathicParticipant, TelepathicTranscriptEvent } from "../../telepathicExchange/types";
@@ -174,9 +174,7 @@ export function TelepathicRound({ pl, seriesId, round, rounds, activeRoundIndex,
       })}
     </div>
 
-    {revealed && <ThinkingExport pl={pl} rows={publicEvents
-      .filter(event => !hidden(event) && event.kind !== "materials")
-      .map(event => ({id:"tel:"+event.providerCallId,label:name(event.authorId)+" · "+telepathicStageLabel(event.stage,pl),content:readableTelepathicText(event,pl)}))} />}
+
     {publicEvents.length > 0 && <details className="panel telepathic-chronology">
       <summary>{pl ? "Przebieg rundy" : "Round timeline"}</summary>
       <ol>{publicEvents.map(event => <li key={event.id}>

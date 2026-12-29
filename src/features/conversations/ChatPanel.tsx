@@ -1,10 +1,11 @@
-import { ThinkingExport } from "../../components/ThinkingBlock";
+import { observeThinking, thinkingVersion } from "../../providers/thinkingHistory";
+import { thinkingAppendix, availableThinking } from "../../exports/thinking";
 import { newRunGenerationSettings } from "../../providers/customCompatibility";
 import { useViewerRoutes } from "../../components/useViewerRoutes";
 import { ViewerRouteNotice } from "../../components/ViewerRouteNotice";
 import { approveChatResponseRetry, chatResponseNeedsResolution, chatResponseOperationState, endChatResponse, hasUnfinishedChatResponse } from "../../chat/responseRecovery";
 import { CircleStop, Play, Archive, ArrowRight, Crosshair, Download, FileCheck2, KeyRound, LockKeyhole, MessageCircle, Paperclip, Pencil, Plus, RadioTower, ShieldCheck, Sparkles, Waves, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useSyncExternalStore, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { prepareViewerNotesForSession, viewerNotesSystemBlock } from "../../aiCenter/viewerNotes";
 import { requireWorkspaceViewerRoute, viewerIdentityLabel } from "../../aiCenter/viewerIdentitySelection";
@@ -44,6 +45,7 @@ export interface ChatPanelProps {
 }
 
 export function ChatPanel({ copy, settings, profile, workspace, repository, fixedMode, onBusyChange }: ChatPanelProps) {
+  useSyncExternalStore(observeThinking,thinkingVersion,thinkingVersion);
   const [mode, setMode] = useState<ChatMode>(fixedMode ?? "conversation");
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -636,7 +638,8 @@ export function ChatPanel({ copy, settings, profile, workspace, repository, fixe
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
 
-  const exportCurrentThread = async () => {
+  const thinkingRows = messages.flatMap((m,i)=>m.role==="assistant"?[{id:"chat:"+m.id,label:"AI #"+(i+1)}]:[]);
+  const exportCurrentThread = async (thinking=false) => {
     const thread = threads.find((item) => item.id === threadId);
     if (!thread || sending) return;
     setError(null);
@@ -650,7 +653,7 @@ export function ChatPanel({ copy, settings, profile, workspace, repository, fixe
         messages,
         ...(selectedModel?.modelId ? { modelId: selectedModel.modelId } : {}),
       });
-      await saveTextFile(settings.interfaceLanguage === "pl" ? "Zapisz rozmowę" : "Save conversation", exported.fileName, exported.content);
+      await saveTextFile(settings.interfaceLanguage === "pl" ? "Zapisz rozmowę" : "Save conversation", thinking ? exported.fileName.replace(/\.md$/, "_Thinking.md") : exported.fileName, exported.content + (thinking ? await thinkingAppendix(thinkingRows, settings.interfaceLanguage==="pl") : ""));
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
 
@@ -673,8 +676,7 @@ export function ChatPanel({ copy, settings, profile, workspace, repository, fixe
             <div className="hierarchy-menu-popover">
               <label><span>{copy.threadTitle}</span><input value={threadTitle} maxLength={160} onChange={(event) => setThreadTitle(event.target.value)} /></label>
               <button className="secondary-button" disabled={!threadTitle.trim() || threadTitle.trim() === savedThreadTitle} onClick={() => void renameThread()}><Pencil size={13} />{copy.renameThread}</button>
-              {!sending && <ThinkingExport pl={settings.interfaceLanguage === "pl"} rows={messages.map(m=>({id:m.role==="assistant"?"chat:"+m.id:undefined,label:m.role,content:m.content}))} />}
-              <button className="secondary-button" disabled={!threadId || sending} onClick={() => void exportCurrentThread()}><Download size={13} />{settings.interfaceLanguage === "pl" ? "Zapisz rozmowę (.md)" : "Save conversation (.md)"}</button>
+              {[false,true].map(withThinking=><button key={String(withThinking)} className="secondary-button" title={withThinking && !availableThinking(thinkingRows) ? (settings.interfaceLanguage==="pl"?"Brak bloków Thinking":"No Thinking blocks available"):undefined} disabled={!threadId || sending || (withThinking && !availableThinking(thinkingRows))} onClick={() => void exportCurrentThread(withThinking)}><Download size={13} />{settings.interfaceLanguage === "pl" ? (withThinking?"Zapisz z Thinking":"Zapisz bez Thinking") : (withThinking?"Save with Thinking":"Save without Thinking")}</button>)}
             </div>
           </details>
         </div>
