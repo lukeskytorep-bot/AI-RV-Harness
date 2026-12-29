@@ -53,7 +53,7 @@ describe("SECURITY-IPC-1C-R1 SQLite IPC boundary", () => {
     expect(operationForWriteQuery(DREAMING_SETTLEMENT_SQL)).toBe("dreaming_settle_memory");
     expect(registeredWriteOperationCount()).toBe(133);
     const guardedThinking = nativeDatabase.match(/Self::ThinkingInsertIfEnabled => "([^"]+)"/)?.[1];
-    expect(guardedThinking).toContain("WHERE EXISTS (SELECT 1 FROM app_settings WHERE key = 'retainThinking' AND value = 'true')");
+    expect(guardedThinking).toContain("WHERE EXISTS (SELECT 1 FROM provider_configs pc WHERE pc.id = $4");
     expect(operationForWriteQuery(guardedThinking!)).toBe("thinking_insert_if_enabled");
     expect(nativeDatabase.match(/#\[serde\(rename = "/g)?.length).toBeGreaterThanOrEqual(127);
     const atomicTrainingArchive = "UPDATE training_runs SET record_json = json_set(record_json, '$.archivedAt', $1, '$.updatedAt', $1), archived_at = $1, updated_at = $1 WHERE id = $2 AND archived_at IS NULL";

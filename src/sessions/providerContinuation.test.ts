@@ -448,11 +448,11 @@ describe("provider continuation session bridge", () => {
 });
 
 it("retains accepted Custom RV reasoning after losing the preview, excluding non-RV calls", async () => {
-  const {connectThinkingHistory,setThinkingRetention}=await import("../providers/thinkingHistory");
+  const {connectThinkingHistory}=await import("../providers/thinkingHistory");
   const {clearDisplayThinking}=await import("../providers/displayThinking");
   const save=vi.fn(async()=>true);
   await connectThinkingHistory({list:async()=>[],read:async()=>undefined,save});
-  setThinkingRetention(true);
+
   try {
     for(const displayViewerThinking of [false,true]) {
       clearDisplayThinking();
@@ -464,6 +464,6 @@ it("retains accepted Custom RV reasoning after losing the preview, excluding non
       });
     }
     expect(save).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledWith("rv:attempt","session","accepted");
+    expect(save).toHaveBeenCalledWith("rv:attempt","session","accepted",config.id);
   } finally {clearDisplayThinking();await connectThinkingHistory();}
 });

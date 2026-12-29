@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import { TelepathicTranscript, TelepathicTranscriptMessage } from "../../components/TelepathicTranscript";
 import type { TelepathicConversationRoundView } from "../../telepathicExchange/conversationView";
-import { ThinkingExport } from "../../components/ThinkingBlock";
+import { ThinkingBlock, ThinkingExport } from "../../components/ThinkingBlock";
 import { uniqueTelepathicEvents, readableTelepathicText } from "../../telepathicExchange/displayProjection";
 import type { TelepathicCallPresentation } from "../../telepathicExchange/executionPresentation";
 import { telepathicStageLabel } from "../../telepathicExchange/stageLabels";
@@ -121,6 +121,9 @@ export function TelepathicRound({ pl, seriesId, round, rounds, activeRoundIndex,
 
     {revealed && round.target && <section className="panel telepathic-reveal">
       <h3>{pl ? "Cel ujawniony" : "Target revealed"} <span className="telepathic-status-chip">Reveal</span></h3>
+      {publicEvents.filter(event => event.stage === "sender_target" && event.kind === "response"
+        && event.authorId === leadId && event.providerCallId).map(event =>
+          <ThinkingBlock key={event.id} id={"tel:"+event.providerCallId} />)}
       <SafeMarkdown content={round.target.content} />
       {round.target.assets.length > 0 && <ul>
         {round.target.assets.map(asset => <li key={asset.artifactId}>{asset.originalFileName}{asset.shortDescription && ` · ${asset.shortDescription}`}</li>)}

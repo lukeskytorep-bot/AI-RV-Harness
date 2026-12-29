@@ -404,7 +404,7 @@ async function invokeAi(
         },
       });
       checkStop(deps);
-      if (state.config.mode !== "ai_ai_training") await rememberThinking("tel:"+result.call.id, route.providerConfig.provider, result.response, state.config.seriesId);
+      await rememberThinking("tel:"+result.call.id, route.providerConfig.provider, result.response, state.config.seriesId, route.providerConfig.id);
       return result.response.content.trim();
     } catch (error) {
       if (error instanceof TelepathicCheckpointError) throw error;

@@ -1,13 +1,13 @@
 export interface ThinkingHistory {
-  setRetention?(value:boolean): Promise<void>;
-  retention?(): Promise<boolean>;
+  setRetention?(id:string,value:boolean): Promise<void>;
+  retention?(id:string): Promise<boolean>;
   list(): Promise<string[]>;
   read(id:string): Promise<string | undefined>;
-  save(id:string, owner:string, text:string): Promise<boolean | void>;
+  save(id:string, owner:string, text:string, connection:string): Promise<boolean | void>;
 }
 
 let storage: ThinkingHistory | undefined;
-let enabled = false;
+
 let revision = 0;
 const listeners = new Set<()=>void>();
 export const thinkingVersion = () => revision;
@@ -33,24 +33,24 @@ export async function connectThinkingHistory(next?: ThinkingHistory) {
   storage = next;
   saved = new Set();
   failed.clear();
-  enabled = false;
+
   if (!next) return;
   const keys = await next.list().catch(() => { console.warn("Thinking history index unavailable"); return []; });
   if (storage === next) saved = new Set(keys);
 }
 
-export function setThinkingRetention(value:boolean) { enabled = value; }
+
 export function hasSavedThinking(id?:string) { return !!id && saved.has(id); }
 export function failedThinking(id?:string) { return !!id && failed.has(id); }
 export async function loadThinking(id:string) {
   if (saved.has(id)) return storage?.read(id);
 }
 
-export async function saveThinking(id:string, owner:string, text?:string) {
-  if (!enabled || !storage || !text || !owner) return;
+export async function saveThinking(id:string, owner:string, text:string, connection:string) {
+  if (!connection || !storage || !text || !owner) return;
   const current = storage;
   try {
-    const written = await current.save(id,owner,text);
+    const written = await current.save(id,owner,text,connection);
     if (written === false) return;
     if (storage === current) {
       saved.add(id);

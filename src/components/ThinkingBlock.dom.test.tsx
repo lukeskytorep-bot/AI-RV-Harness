@@ -7,7 +7,7 @@ import { ThinkingBlock, ThinkingExport } from "./ThinkingBlock";
 it("keeps Custom thoughts collapsed, escaped and scoped by response", () => {
   const response = {content:"Answer",reasoningContent:"<img>private"};
   rememberThinking("chat:a","custom_openai",response);
-  rememberThinking("chat:b","openrouter",response);
+  rememberThinking("chat:b","google",response);
   rememberThinking("chat:c","custom_openai",{...response,content:""});
   const html = renderToStaticMarkup(<ThinkingBlock id="chat:a"/>);
   expect(html).toContain("&lt;img&gt;private");
@@ -46,4 +46,15 @@ it("renders restored history collapsed and exports only on explicit request",asy
     save.mockRestore();
     await connectThinkingHistory();
   }
+});
+
+it("shows OpenRouter text and summaries without encrypted details or duplicate content",()=>{
+  const reasoningDetails=[{type:"reasoning.summary",summary:"Summary"},{type:"reasoning.encrypted",data:"secret"},{type:"reasoning.text",text:"Visible"}];
+  rememberThinking("chat:router","openrouter",{content:"Answer",reasoningDetails});
+  const html=renderToStaticMarkup(<ThinkingBlock id="chat:router"/>);
+  expect(html).toContain("Summary");
+  expect(html).toContain("Visible");
+  expect(html).not.toContain("secret");
+  rememberThinking("chat:router","openrouter",{content:"Answer",reasoningContent:"Primary",reasoningDetails});
+  expect(renderToStaticMarkup(<ThinkingBlock id="chat:router"/>)).not.toContain("Summary");
 });

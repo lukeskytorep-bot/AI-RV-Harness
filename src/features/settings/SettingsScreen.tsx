@@ -60,8 +60,6 @@ export interface SettingsScreenProps {
 }
 
 export function SettingsScreen({ copy, settings, workspaces, repository, onDataChanged, onChange }: SettingsScreenProps) {
-  const [savingThinking,setSavingThinking] = useState(false);
-  const [thinkingError,setThinkingError] = useState(false);
   const [tab, setTab] = useState<"providers" | "models" | "storage" | "targets" | "sessions" | "appearance" | "advanced" | "about">("providers");
   const [protocolResource, setProtocolResource] = useState<ProtocolResource | RvLiteProtocolResource | TelepathicProtocolResource | null>(null);
   const [promptResource, setPromptResource] = useState<FactoryPromptResource | null>(null);
@@ -74,27 +72,6 @@ export function SettingsScreen({ copy, settings, workspaces, repository, onDataC
       <PageHeader title={copy.settings} subtitle={copy.languageResearchNote} />
       <nav className="settings-tabs" aria-label={copy.settings}>{tabs.map(([id, label]) => <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>{label}</button>)}</nav>
       <div className="settings-tab-content">
-        {tab === "providers" && repository?.thinkingHistory && <section className="panel settings-card wide">
-          <strong>Custom OpenAI-compatible</strong>
-          {thinkingError && <small role="alert">{settings.interfaceLanguage==="pl"?"Nie udało się zmienić ustawienia Thinking.":"Could not change the Thinking setting."}</small>}
-          <label className="checkbox-line">
-            <input type="checkbox" checked={!!settings.retainThinking} disabled={savingThinking} onChange={async event=>{
-              const value = event.target.checked;
-              if (!repository.thinkingHistory?.setRetention) return;
-              setSavingThinking(true);
-              setThinkingError(false);
-              try {
-                await repository.thinkingHistory.setRetention(value);
-                onChange({retainThinking:value});
-              } catch { setThinkingError(true); }
-              finally { setSavingThinking(false); }
-            }} />
-            {settings.interfaceLanguage === "pl" ? "Zachowuj bloki Thinking w historii" : "Keep Thinking blocks in history"}
-          </label>
-          <small>{settings.interfaceLanguage === "pl"
-            ? "Zapisuje nowe bloki lokalnie w SQLite. Mogą zawierać prywatne dane i trafiają do kopii bazy. Wyłączenie nie usuwa wcześniejszych bloków."
-            : "Saves new blocks locally in SQLite. They may contain private data and are included in database backups. Turning this off keeps previously saved blocks."}</small>
-        </section>}
         {tab === "providers" && <ProviderSettings copy={copy} repository={repository} section="providers" language={settings.interfaceLanguage} />}
         {tab === "models" && <ProviderSettings copy={copy} repository={repository} section="models" />}
         {tab === "storage" && <StorageSettingsCard copy={copy} workspaces={workspaces} repository={repository} onDataChanged={onDataChanged} />}

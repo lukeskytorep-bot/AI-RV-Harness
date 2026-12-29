@@ -100,7 +100,7 @@ export function ProviderSettings({ copy, repository, section = "all", language =
     }
   };
 
-  const updateWireField = async (config: ProviderConfig, field: CustomOpenAiOutputTokenField | undefined, streamingEnabled: boolean, compatibilityProfile: CustomOpenAiCompatibilityProfile, rv: boolean, stable: boolean) => {
+  const updateWireField = async (config: ProviderConfig, field: CustomOpenAiOutputTokenField | undefined, streamingEnabled: boolean, compatibilityProfile: CustomOpenAiCompatibilityProfile, rv: boolean, stable: boolean, keepThinking?:boolean) => {
     if (!repository) return;
     setBusyId(config.id);
     setWireError(null);
@@ -114,7 +114,7 @@ export function ProviderSettings({ copy, repository, section = "all", language =
         rvActivityHeaders: rv,
         stableViewerIdentity: stable,
       };
-      await updateCustomOpenAiWireSettings(repository, config, settings);
+      await updateCustomOpenAiWireSettings(repository, config, keepThinking === undefined ? settings : {...settings,keepThinking});
       // A failed refresh must not reopen Wire with the pre-save values.
       setProviders(previous => previous.map(item => item.id === config.id
         ? { ...item, ...settings, customOutputTokenField: field }
@@ -165,7 +165,7 @@ export function ProviderSettings({ copy, repository, section = "all", language =
     }
   };
 
-  const add = async (input: { provider: ProviderKind; label: string; apiKey: string; baseUrl?: string; customOutputTokenField?: CustomOpenAiOutputTokenField; stableViewerIdentity?: boolean; rvActivityHeaders?: boolean; customStreamingEnabled?: boolean }) => {
+  const add = async (input: { provider: ProviderKind; label: string; apiKey: string; baseUrl?: string; customOutputTokenField?: CustomOpenAiOutputTokenField; stableViewerIdentity?: boolean; keepThinking?: boolean; rvActivityHeaders?: boolean; customStreamingEnabled?: boolean }) => {
     if (!repository) return;
     setBusyId("new");
     setError(null);
@@ -211,7 +211,7 @@ export function ProviderSettings({ copy, repository, section = "all", language =
                 <button className="secondary-button" disabled={!desktop || busyId !== null} onClick={() => void refresh(config)} title={copy.testRefresh}>
                   <RefreshCw size={14} className={busyId === config.id ? "spin-icon" : ""} />{busyId === config.id ? copy.refreshing : copy.testRefresh}
                 </button>
-                {config.provider === "custom_openai" && <button className="secondary-button" disabled={!desktop || busyId !== null} onClick={() => { setEndpointError(null); setWireError(null); setWireConfig(config); }} title={copy.customWireSettings}>
+                {(config.provider === "custom_openai" || config.provider === "openrouter") && <button className="secondary-button" disabled={!desktop || busyId !== null} onClick={() => { setEndpointError(null); setWireError(null); setWireConfig(config); }} title={copy.customWireSettings}>
                   <Settings2 size={14} />{copy.customWireSettings}
                 </button>}
                 <button className="secondary-button" disabled={!desktop || busyId !== null} onClick={() => setRebindConfig(config)} title={copy.apiKey}>
@@ -226,7 +226,7 @@ export function ProviderSettings({ copy, repository, section = "all", language =
       {section !== "providers" && <ModelRegistry copy={copy} repository={repository} providers={providers} models={models} onChanged={async () => { await reload(); }} />}
       {dialogOpen && <AddProviderDialog language={language} copy={copy} busy={busyId === "new"} onClose={() => setDialogOpen(false)} onSubmit={add} />}
       {rebindConfig && <RebindCredentialDialog copy={copy} config={rebindConfig} busy={busyId === rebindConfig.id} onClose={() => setRebindConfig(null)} onSubmit={(apiKey) => rebind(rebindConfig, apiKey)} />}
-      {wireConfig && <CustomWireSettingsDialog copy={copy} config={wireConfig} endpointError={endpointError} wireError={wireError} onSaveEndpoint={(baseUrl) => updateEndpoint(wireConfig, baseUrl)} busy={busyId === wireConfig.id} onClose={() => { setWireError(null); setWireConfig(null); }} onSubmit={(field, streamingEnabled, compatibilityProfile, rv, stable) => updateWireField(wireConfig, field, streamingEnabled, compatibilityProfile, rv, stable)} />}
+      {wireConfig && <CustomWireSettingsDialog history={repository?.thinkingHistory} copy={copy} config={wireConfig} endpointError={endpointError} wireError={wireError} onSaveEndpoint={(baseUrl) => updateEndpoint(wireConfig, baseUrl)} busy={busyId === wireConfig.id} onClose={() => { setWireError(null); setWireConfig(null); }} onSubmit={(field, streamingEnabled, compatibilityProfile, rv, stable, keep) => updateWireField(wireConfig, field, streamingEnabled, compatibilityProfile, rv, stable, keep)} />}
     </>
   );
 }
@@ -269,8 +269,9 @@ function ModelRegistry({ copy, repository, providers, models, onChanged }: { cop
   );
 }
 
-function AddProviderDialog({ language, copy, busy, onClose, onSubmit }: { language: "en" | "pl"; copy: Copy; busy: boolean; onClose: () => void; onSubmit: (input: { provider: ProviderKind; label: string; apiKey: string; baseUrl?: string; customOutputTokenField?: CustomOpenAiOutputTokenField; stableViewerIdentity?: boolean; rvActivityHeaders?: boolean; customStreamingEnabled?: boolean }) => Promise<void> }) {
+function AddProviderDialog({ language, copy, busy, onClose, onSubmit }: { language: "en" | "pl"; copy: Copy; busy: boolean; onClose: () => void; onSubmit: (input: { provider: ProviderKind; label: string; apiKey: string; baseUrl?: string; customOutputTokenField?: CustomOpenAiOutputTokenField; stableViewerIdentity?: boolean; keepThinking?: boolean; rvActivityHeaders?: boolean; customStreamingEnabled?: boolean }) => Promise<void> }) {
   const [provider, setProvider] = useState<ProviderKind>("openrouter");
+  const [keepThinking,setKeepThinking] = useState(true);
   const [label, setLabel] = useState(PROVIDER_LABELS.openrouter);
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
@@ -282,10 +283,11 @@ function AddProviderDialog({ language, copy, busy, onClose, onSubmit }: { langua
     event.preventDefault();
     const secret = apiKey;
     setApiKey("");
-    void onSubmit({ provider, label, apiKey: secret, ...(provider === "custom_openai" ? { ...(stable ? { stableViewerIdentity: true } : {}), ...(rv ? { rvActivityHeaders: true } : {}), customStreamingEnabled: streamingEnabled } : {}), ...(baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}), ...(provider === "custom_openai" && customOutputTokenField !== "default" ? { customOutputTokenField } : {}) });
+    void onSubmit({ provider, label, apiKey: secret, ...((provider==="openrouter" || provider==="custom_openai") ? {keepThinking} : {}), ...(provider === "custom_openai" ? { ...(stable ? { stableViewerIdentity: true } : {}), ...(rv ? { rvActivityHeaders: true } : {}), customStreamingEnabled: streamingEnabled } : {}), ...(baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}), ...(provider === "custom_openai" && customOutputTokenField !== "default" ? { customOutputTokenField } : {}) });
   };
   const changeProvider = (next: ProviderKind) => {
     setProvider(next);
+    setKeepThinking(true);
     setLabel(PROVIDER_LABELS[next]);
     setBaseUrl("");
     setCustomOutputTokenField("default");
@@ -306,6 +308,10 @@ function AddProviderDialog({ language, copy, busy, onClose, onSubmit }: { langua
           <label className="checkbox-line"><input type="checkbox" checked={rv} onChange={event => setRv(event.target.checked)} />{copy.rvActivityHeaders}</label>
           <label className="checkbox-line"><input type="checkbox" checked={stable} onChange={event => setStable(event.target.checked)} />{copy.stableViewerIdentity}</label>
           </>}
+          {(provider==="openrouter" || provider==="custom_openai") && <>
+            <label className="checkbox-line"><input type="checkbox" checked={keepThinking} disabled={busy} onChange={event=>setKeepThinking(event.target.checked)}/>{copy.retainThinkingLabel}</label>
+            <small>{copy.thinkingHint}</small>
+          </>}
           <label>{copy.apiKey}<input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} required /></label>
           <div className="modal-actions"><button className="secondary-button" type="button" disabled={busy} onClick={onClose}>{copy.cancel}</button><button className="primary-button" type="submit" disabled={busy}>{busy ? copy.refreshing : copy.saveAndTest}</button></div>
         </form>
@@ -314,9 +320,10 @@ function AddProviderDialog({ language, copy, busy, onClose, onSubmit }: { langua
   );
 }
 
-function CustomWireSettingsDialog({ copy, config, busy, endpointError, wireError, onClose, onSubmit, onSaveEndpoint }: {
+function CustomWireSettingsDialog({ history, copy, config, busy: parentBusy, endpointError, wireError, onClose, onSubmit, onSaveEndpoint }: {
+  history?: AppRepository["thinkingHistory"];
   copy: Copy; config: ProviderConfig; busy: boolean; endpointError: string | null; wireError: string | null; onClose: () => void;
-  onSubmit: (field: CustomOpenAiOutputTokenField | undefined, streamingEnabled: boolean, compatibilityProfile: CustomOpenAiCompatibilityProfile, rv: boolean, stable: boolean) => Promise<void>;
+  onSubmit: (field: CustomOpenAiOutputTokenField | undefined, streamingEnabled: boolean, compatibilityProfile: CustomOpenAiCompatibilityProfile, rv: boolean, stable: boolean, keepThinking?:boolean) => Promise<void>;
   onSaveEndpoint: (baseUrl: string) => Promise<void>;
 }) {
   const [baseUrl, setBaseUrl] = useState(config.baseUrl ?? "");
@@ -325,27 +332,53 @@ function CustomWireSettingsDialog({ copy, config, busy, endpointError, wireError
   const [rv, setRv] = useState(!!config.rvActivityHeaders);
   const [streamingEnabled, setStreamingEnabled] = useState(config.customStreamingEnabled ?? false);
   const [compatibilityProfile, setCompatibilityProfile] = useState<CustomOpenAiCompatibilityProfile>(config.customCompatibilityProfile ?? "generic");
-  const submit = (event: FormEvent) => {
+  const [initial,setInitial] = useState<boolean>();
+  const [keep,setKeep] = useState(true);
+  const [pending,setPending] = useState(false);
+  const [failed,setFailed] = useState(false);
+  const busy = parentBusy || pending;
+  useEffect(()=>{
+    let active = true;
+    if (history?.retention) void history.retention(config.id).then(result=>{
+      if (active) { setInitial(result); setKeep(result); }
+    }).catch(()=>{if(active) setFailed(true);});
+    return ()=>{active=false;};
+  },[history,config.id]);
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
-    void onSubmit(value === "default" ? undefined : value, streamingEnabled, compatibilityProfile, rv, stable);
+    if (config.provider === "openrouter" && initial !== undefined && initial !== keep && history?.setRetention) {
+      setPending(true);
+      try { await history.setRetention(config.id,keep); setInitial(keep); setFailed(false); }
+      catch { setFailed(true); return; }
+      finally { setPending(false); }
+    }
+    if (config.provider === "openrouter") { onClose(); return; }
+    void onSubmit(value === "default" ? undefined : value, streamingEnabled, compatibilityProfile, rv, stable, initial !== undefined && initial !== keep ? keep : undefined);
   };
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={busy ? undefined : onClose}>
       <section className="modal form-modal provider-options" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
         <div className="modal-heading"><div><small>{PROVIDER_LABELS[config.provider]}</small><h2>{copy.customWireSettings}</h2><p>{config.label}</p></div><button className="icon-button" type="button" disabled={busy} onClick={onClose}><X size={19} /></button></div>
-        <form onSubmit={(event) => { event.preventDefault(); if (stable === !!config.stableViewerIdentity) void onSaveEndpoint(baseUrl.trim()); }}>
+        {config.provider === "custom_openai" && <form onSubmit={(event) => { event.preventDefault(); if (stable === !!config.stableViewerIdentity) void onSaveEndpoint(baseUrl.trim()); }}>
           <label>{copy.customApiBaseUrl}<input type="url" value={baseUrl} required disabled={busy} onChange={(event) => setBaseUrl(event.target.value)} /></label>
           {stable !== !!config.stableViewerIdentity && <small>{copy.stableViewerSaveHint}</small>}
           {endpointError && <div className="provider-error" role="alert">{endpointError}</div>}
           <div className="modal-actions"><button className="primary-button" type="submit" disabled={busy || stable !== !!config.stableViewerIdentity || !baseUrl.trim() || baseUrl.trim() === config.baseUrl}>{copy.saveAndTest}</button></div>
-        </form>
+        </form>}
         <form onSubmit={submit}>
+          {config.provider === "custom_openai" && <>
           <label>{copy.customOutputTokenField}<select value={value} onChange={(event) => setValue(event.target.value as "default" | CustomOpenAiOutputTokenField)}><option value="default">{copy.customOutputTokenDefault}</option><option value="max_completion_tokens">{copy.customOutputTokenCompletion}</option></select><small>{copy.customOutputTokenFieldHelp}</small></label>
           <label>{copy.customCompatibilityProfile}<select value={compatibilityProfile} disabled={busy} onChange={event => setCompatibilityProfile(event.target.value as CustomOpenAiCompatibilityProfile)}><option value="generic">Generic (OpenAI-compatible)</option><option value="llama_cpp">llama.cpp</option></select><small>{copy.customCompatibilityHelp}</small></label>
           <label className="checkbox-line"><input type="checkbox" checked={streamingEnabled} onChange={(event) => setStreamingEnabled(event.target.checked)} />{copy.customStreamingEnabled}</label>
           <small>{copy.customStreamingHelp}</small>
           <label className="checkbox-line"><input type="checkbox" checked={rv} onChange={event => setRv(event.target.checked)} />{copy.rvActivityHeaders}</label>
           <label className="checkbox-line"><input type="checkbox" checked={stable} onChange={event => setStable(event.target.checked)} />{copy.stableViewerIdentity}</label>
+          </>}
+          {history?.retention && <>
+            <label className="checkbox-line"><input type="checkbox" checked={keep} disabled={busy || initial === undefined} onChange={event=>setKeep(event.target.checked)}/>{copy.retainThinkingLabel}</label>
+            <small>{copy.thinkingHint}</small>
+            {failed && <div role="alert" className="provider-error">{copy.wireSaveFailed}</div>}
+          </>}
           {wireError && <div className="provider-error" role="alert">{wireError}</div>}
           <div className="modal-actions"><button className="secondary-button" type="button" disabled={busy} onClick={onClose}>{copy.cancel}</button><button className="primary-button" type="submit" disabled={busy}>{copy.saveWireSettings}</button></div>
         </form>

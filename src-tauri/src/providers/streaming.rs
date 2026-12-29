@@ -587,7 +587,7 @@ impl OpenRouterStreamAccumulator {
         // Per-delta trimming in the generic reasoning extractor treats " " and
         // "\n" as absent. For DeepSeek and Custom OpenAI the exact string is a stream fragment:
         // dropping it would join adjacent words and corrupt the final trace.
-        let reasoning = if self.flavor == StreamingFlavor::CustomOpenAi {
+        let reasoning = if matches!(self.flavor, StreamingFlavor::CustomOpenAi | StreamingFlavor::OpenRouter) {
             native_reasoning.or_else(|| ["reasoning", "reasoning_content", "thinking"].iter()
                 .filter_map(|field| delta.get(*field).and_then(Value::as_str))
                 .find(|s| !s.is_empty()).map(str::to_owned)).unwrap_or_default()

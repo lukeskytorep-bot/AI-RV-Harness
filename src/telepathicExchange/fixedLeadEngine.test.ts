@@ -273,3 +273,29 @@ it("resumes fixed-lead conversation with empty receiver memory without repeating
   expect(replies.filter(r => r === "READY")).toHaveLength(1);
   expect(replies.filter(r => r === "FROZEN_TARGET_FOR_TEST")).toHaveLength(1);
 });
+
+it("keeps AI-to-AI Thinking linked to accepted calls and outside messages and the public transcript",async()=>{
+  const {connectThinkingHistory}=await import("../providers/thinkingHistory");
+  const {clearDisplayThinking,displayThinking}=await import("../providers/displayThinking");
+  const saved=new Map<string,string>();
+  await connectThinkingHistory({list:async()=>[],read:async id=>saved.get(id),
+    save:async(id,owner,text,connection)=>{
+      saved.set(id,[owner,text,connection].join("/"));
+    }});
+  try {
+    const store=new InMemoryTelepathicExchangeStore();
+    await store.saveTelepathicSeries(createTelepathicSeriesState(config));
+    const attempt:ProviderChatAttempt=async request=>{
+      expect(JSON.stringify(request.messages)).not.toContain("PRIVATE_THINKING");
+      return {content:answer(request,1),reasoningContent:"PRIVATE_THINKING",finishReason:"stop",usage:{}};
+    };
+    const state=await runNextTelepathicAiRound({store,resolveRoute,providerAttempt:attempt},"fixed");
+    expect(state.status).toBe("completed");
+    expect(JSON.stringify(state.transcript)).not.toContain("PRIVATE_THINKING");
+    expect(saved.size).toBeGreaterThan(0);
+    for(const call of state.providerCalls.filter(c=>c.status==="succeeded")){
+      expect(displayThinking("tel:"+call.id)).toBe("PRIVATE_THINKING");
+      expect(saved.get("tel:"+call.id)).toBe("fixed/PRIVATE_THINKING/provider-"+call.participantId);
+    }
+  } finally {clearDisplayThinking();await connectThinkingHistory();}
+});

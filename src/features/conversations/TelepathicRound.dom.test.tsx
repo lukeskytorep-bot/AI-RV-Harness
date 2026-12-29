@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { rememberThinking, clearDisplayThinking } from "../../providers/displayThinking";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -18,6 +19,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  clearDisplayThinking();
 });
 
 it.each(["conversation_exchange", "ai_ai_training"] as const)("%s keeps private material out of the DOM before Reveal", async (mode: TelepathicMode) => {
@@ -52,6 +54,10 @@ it.each(["conversation_exchange", "ai_ai_training"] as const)("%s keeps private 
   const reply = event("2", "receiver", "receiver_first", "OWN_PERCEPTION", ["receiver"]);
   state.transcript = [event("1", "sender", "sender_target", "TARGET_PRIVATE"), reply, reply,
     event("3", "observer", "receiver_first", "BLIND_PRIVATE"), event("4", "observer", "receiver_reveal", "REFLECTION_PRIVATE")];
+  for (const [index,key] of [[0,"target"],[3,"receiver"]] as const) {
+    state.transcript[index].providerCallId=key;
+    rememberThinking("tel:"+key,"openrouter",{content:"visible",reasoningContent:"PRIVATE_"+key});
+  }
   const onRoundChange = vi.fn();
   const render = () => act(async () => {
     const view = mode === "conversation_exchange" ? buildTelepathicConversationView(state) : undefined;
@@ -63,6 +69,7 @@ it.each(["conversation_exchange", "ai_ai_training"] as const)("%s keeps private 
 
   await render();
   expect(host.innerHTML).not.toMatch(/TARGET_PRIVATE|IMAGE_PRIVATE|BLIND_PRIVATE|REFLECTION_PRIVATE/);
+  expect(host.innerHTML).not.toMatch(/PRIVATE_target|PRIVATE_receiver/);
   expect(host.textContent).toContain("Topic hidden");
   expect(host.querySelector('[aria-current="step"]')?.textContent).toContain("Reception");
   expect(host.querySelector(".telepathic-reveal")).toBeNull();
@@ -82,6 +89,9 @@ it.each(["conversation_exchange", "ai_ai_training"] as const)("%s keeps private 
   expect(host.querySelector(".telepathic-reveal")?.textContent).toContain("IMAGE_PRIVATE.png");
   expect(host.innerHTML).not.toContain("/private/");
   expect(host.textContent).toContain("BLIND_PRIVATE");
+  expect(host.textContent).toContain("PRIVATE_receiver");
+  expect(host.querySelector(".telepathic-reveal")?.textContent).toContain("PRIVATE_target");
+  expect(host.querySelector(".telepathic-reveal details[open]")).toBeNull();
   expect(host.textContent).toContain("REFLECTION_PRIVATE");
   expect(host.querySelectorAll(".telepathic-chronology li")).toHaveLength(4);
 

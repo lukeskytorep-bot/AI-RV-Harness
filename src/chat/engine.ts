@@ -523,7 +523,7 @@ async function executeChatTurn(input: Parameters<typeof sendChatTurn>[0], append
       continuationCapture?.issue ? { continuationCaptureInvalid: true } : undefined,
     );
   await persistResponseState({ state: "complete", attempts: [...priorResponseAttempts, { ...responseAttempt, outcome: "complete" }] });
-  await rememberThinking("chat:"+assistant.id, input.providerConfig.provider, response, input.threadId);
+  await rememberThinking("chat:"+assistant.id, input.providerConfig.provider, response, input.threadId, input.providerConfig.id);
   if (continuationCapture?.state) rememberConversationContinuationState(input.threadId, assistant.id, continuationCapture.state);
   else if (continuationCapture?.issue) rememberConversationContinuationIssue(input.threadId, assistant.id, continuationCapture.issue);
   if (input.mode === "conversation" && input.conversationContextKey) saveConversationViewerContextKey(input.threadId, input.conversationContextKey);

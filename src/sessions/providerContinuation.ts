@@ -267,9 +267,9 @@ export async function persistSessionAssistantResponse(input: {
   const retainViewerBlock = async () => {
     if (!input.displayViewerThinking) return;
     const attempt = input.event.metadata?.attemptId;
-    if (input.providerConfig.provider !== "custom_openai" || typeof attempt !== "string") return;
+    if (typeof attempt !== "string") return;
     const id = "rv:"+attempt;
-    await rememberThinking(id, input.providerConfig.provider, input.response, input.sessionId);
+    await rememberThinking(id, input.providerConfig.provider, input.response, input.sessionId, input.providerConfig.id);
   };
   if (!input.route) {
     await input.repository.appendSessionEvent(input.sessionId, input.event);

@@ -27,6 +27,8 @@ export interface ProfileSetupController {
   providerKind: ProviderKind;
   providerLabel: string;
   apiKey: string;
+  keepThinking: boolean;
+  setKeepThinking: (value:boolean)=>void;
   rvActivityHeaders: boolean;
   stableViewerIdentity: boolean;
   setRvActivityHeaders: (value: boolean) => void;
@@ -89,6 +91,7 @@ export function useProfileSetupController({ copy, repository, existingProfile = 
   const [providerKind, setProviderKind] = useState<ProviderKind>("openrouter");
   const [providerLabel, setProviderLabel] = useState(PROVIDER_LABELS.openrouter);
   const [apiKey, setApiKey] = useState("");
+  const [keepThinking,setKeepThinking] = useState(true);
   const [rvActivityHeaders, setRvActivityHeaders] = useState(false);
   const [stableViewerIdentity, setStableViewerIdentity] = useState(false);
   const [baseUrl, setBaseUrl] = useState("");
@@ -181,6 +184,7 @@ export function useProfileSetupController({ copy, repository, existingProfile = 
   const changeProviderKind = (kind: ProviderKind) => {
     setProviderKind(kind);
     setProviderLabel(PROVIDER_LABELS[kind]);
+    setKeepThinking(true);
     setRvActivityHeaders(false);
     setStableViewerIdentity(false);
     setBaseUrl("");
@@ -203,6 +207,7 @@ export function useProfileSetupController({ copy, repository, existingProfile = 
           provider: providerKind,
           label: providerLabel,
           apiKey,
+          ...((providerKind === "custom_openai" || providerKind === "openrouter") ? {keepThinking} : {}),
           ...(providerKind === "custom_openai" && rvActivityHeaders ? { rvActivityHeaders: true } : {}),
           ...(providerKind === "custom_openai" && stableViewerIdentity ? { stableViewerIdentity: true } : {}),
           ...((providerKind === "custom_openai" || providerKind === "blackbox") && baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
@@ -330,7 +335,7 @@ export function useProfileSetupController({ copy, repository, existingProfile = 
     providerKinds: PROVIDER_KINDS,
     setProviderLabel,
     setApiKey,
-    rvActivityHeaders, setRvActivityHeaders,
+    keepThinking, setKeepThinking, rvActivityHeaders, setRvActivityHeaders,
     stableViewerIdentity, setStableViewerIdentity,
     setBaseUrl,
     setBlackboxManualModelId,

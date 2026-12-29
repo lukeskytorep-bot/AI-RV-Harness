@@ -62,7 +62,9 @@ it.each([true, false])("saves a new Custom SSE choice (%s) and uses it for the f
     await act(async () => root.render(<ProviderSettings copy={copy} repository={repository} section="providers" />));
     await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === copy.addProvider)!.click());
     const dialog = host.querySelector("[role=dialog]")!;
-    expect(dialog.querySelector("[type=checkbox]")).toBeNull();
+    expect(dialog.querySelectorAll("[type=checkbox]")).toHaveLength(1);
+    expect(dialog.querySelector<HTMLInputElement>("[type=checkbox]")?.checked).toBe(true);
+    expect(dialog.textContent).toContain(copy.retainThinkingLabel);
     await act(async () => {
       const select = dialog.querySelector("select")!;
       select.value = "custom_openai";

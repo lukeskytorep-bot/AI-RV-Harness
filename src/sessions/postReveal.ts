@@ -205,7 +205,7 @@ async function sendPostRevealTurnOwned(input: {
   }
   } catch (cause) { throw new PostRevealCheckpointError(cause); }
   releasePostRevealReceipt(input.repository, input.sessionId, response);
-  await rememberThinking("post:"+input.sessionId+":"+(parsePostRevealTranscript(transcript).length-1), input.providerConfig.provider, response, input.sessionId);
+  await rememberThinking("post:"+input.sessionId+":"+(parsePostRevealTranscript(transcript).length-1), input.providerConfig.provider, response, input.sessionId, input.providerConfig.id);
   return { transcript, response };
 }
 
@@ -597,7 +597,7 @@ async function sendMonitorPostRevealReviewOwned(input: {
   try { transcript = await input.repository.appendPostRevealTurn(input.sessionId, "monitor", response.content); }
   catch (cause) { throw new PostRevealCheckpointError(cause); }
   releasePostRevealReceipt(input.repository, input.sessionId, response);
-  await rememberThinking("post:"+input.sessionId+":"+(parsePostRevealTranscript(transcript).length-1), input.providerConfig.provider, response, input.sessionId);
+  await rememberThinking("post:"+input.sessionId+":"+(parsePostRevealTranscript(transcript).length-1), input.providerConfig.provider, response, input.sessionId, input.providerConfig.id);
   return { transcript, response };
 }
 

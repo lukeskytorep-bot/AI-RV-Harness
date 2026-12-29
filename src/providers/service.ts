@@ -25,7 +25,7 @@ export async function credentialFingerprint(secret: string): Promise<string> {
 
 export async function addProvider(
   repository: AppRepository,
-  input: { provider: ProviderKind; label: string; apiKey: string; baseUrl?: string; customOutputTokenField?: CustomOpenAiOutputTokenField; stableViewerIdentity?: boolean; rvActivityHeaders?: boolean; customStreamingEnabled?: boolean },
+  input: { provider: ProviderKind; label: string; apiKey: string; baseUrl?: string; customOutputTokenField?: CustomOpenAiOutputTokenField; stableViewerIdentity?: boolean; keepThinking?: boolean; rvActivityHeaders?: boolean; customStreamingEnabled?: boolean },
 ): Promise<ProviderConfig> {
   const apiKey = input.apiKey.trim();
   const label = input.label.trim();
@@ -59,6 +59,7 @@ export async function addProvider(
       baseUrl: input.baseUrl?.trim() || undefined,
       ...(input.provider === "custom_openai" && input.customOutputTokenField ? { customOutputTokenField: input.customOutputTokenField } : {}),
       ...(input.provider === "custom_openai" ? { ...(input.stableViewerIdentity ? { stableViewerIdentity: true } : {}), ...(input.rvActivityHeaders ? { rvActivityHeaders: true } : {}), customStreamingEnabled: input.customStreamingEnabled ?? true } : {}),
+      ...((input.provider === "custom_openai" || input.provider === "openrouter") ? {keepThinking:input.keepThinking ?? true} : {}),
       fingerprint: await credentialFingerprint(apiKey),
     });
     notifyProviderRoutesChanged();

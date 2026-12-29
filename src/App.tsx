@@ -1,5 +1,5 @@
 import { clearDisplayThinking } from "./providers/displayThinking";
-import { connectThinkingHistory, refreshThinkingIndex, setThinkingRetention } from "./providers/thinkingHistory";
+import { connectThinkingHistory, refreshThinkingIndex } from "./providers/thinkingHistory";
 import { CoordinatorWelcome, PreviousDatabaseWelcome, needsReleaseWelcome } from "./components/ReleaseWelcome";
 import type { TargetCodeMode } from "./domain/targetCodeMode";
 import {
@@ -242,7 +242,7 @@ export default function App() {
   }, [settings.animations, settings.interfaceLanguage, settings.textScale, settings.theme]);
 
   useEffect(() => {
-    setThinkingRetention(Boolean(repository && !loading && settings.retainThinking));
+
     if (!repository || loading) return;
     if (settingsSaveQueueRef.current?.repository !== repository) {
       settingsSaveQueueRef.current = {
@@ -382,20 +382,16 @@ export default function App() {
   useEffect(() => {
     const history = repository?.thinkingHistory;
     if (!history || loading) return;
-    let active = true;
     const sync = async () => {
       if (document.hidden) return;
       try {
-        const value = await history.retention?.();
-        if (!active) return;
-        if (value !== undefined) setSettings(old=>!!old.retainThinking===value ? old : {...old,retainThinking:value});
         await refreshThinkingIndex(history);
       } catch { console.warn("Thinking history refresh unavailable"); }
     };
     window.addEventListener("focus",sync);
     const timer = window.setInterval(sync,30000);
-    return () => { active=false; window.removeEventListener("focus",sync); window.clearInterval(timer); };
-  },[repository,loading,settings.retainThinking]);
+    return () => { window.removeEventListener("focus",sync); window.clearInterval(timer); };
+  },[repository,loading]);
 
   const updateSettings = (patch: Partial<AppSettings>) => setSettings((current) => ({ ...current, ...patch }));
 
@@ -670,6 +666,7 @@ function FirstRunSetup({
             {(setup.providerKind === "custom_openai" || setup.providerKind === "blackbox") && <label className="wide">{copy.baseUrl}<input type="url" value={setup.baseUrl} onChange={(event) => setup.setBaseUrl(event.target.value)} disabled={busy} placeholder={setup.providerKind === "blackbox" ? "https://enterprise.blackbox.ai" : "https://example.com/v1"} /></label>}
             {setup.providerKind === "custom_openai" && <label className="checkbox-line"><input type="checkbox" checked={setup.rvActivityHeaders} disabled={setup.busy} onChange={event => setup.setRvActivityHeaders(event.target.checked)} />{copy.rvActivityHeaders}</label>}
             {setup.providerKind === "custom_openai" && <label className="checkbox-line"><input type="checkbox" checked={setup.stableViewerIdentity} disabled={setup.busy} onChange={event => setup.setStableViewerIdentity(event.target.checked)} />{copy.stableViewerIdentity}</label>}
+            {(setup.providerKind === "custom_openai" || setup.providerKind === "openrouter") && <label className="checkbox-line wide" title={copy.thinkingHint}><input type="checkbox" checked={setup.keepThinking} disabled={setup.busy} onChange={event=>setup.setKeepThinking(event.target.checked)} />{copy.retainThinkingLabel}</label>}
             <label className="wide">{copy.apiKey}<input type="password" autoComplete="off" value={setup.apiKey} onChange={(event) => setup.setApiKey(event.target.value)} disabled={busy} /></label>
             {setup.providerKind === "blackbox" && setup.blackboxManualModelRequired && <label className="wide">{copy.blackboxManualModelId}<input value={setup.blackboxManualModelId} onChange={(event) => setup.setBlackboxManualModelId(event.target.value)} disabled={busy} placeholder="provider/model-id" /><small>{copy.blackboxManualModelLead}</small></label>}
           </div>}

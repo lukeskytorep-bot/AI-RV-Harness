@@ -62,6 +62,7 @@ function setupWithModels(providerModels: ProviderModel[], viewerModelId: string)
     providerKind: provider.provider,
     providerLabel: provider.label,
     apiKey: "",
+    keepThinking:true,setKeepThinking:vi.fn(),
     rvActivityHeaders: false, setRvActivityHeaders: vi.fn(),
     stableViewerIdentity: false, setStableViewerIdentity: vi.fn(),
     baseUrl: "",

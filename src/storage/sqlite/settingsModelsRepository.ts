@@ -62,7 +62,7 @@ export class SqliteSettingsModelsRepository implements SettingsModelsRepository 
     const rows = await this.dependencies.select<{ key: string; value: string }[]>("SELECT key, value FROM app_settings WHERE key NOT GLOB 'rvh.think.v1:*' AND substr(key,1,27) <> 'rvh.research.evaluation.v1:'");
     const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
     return {
-      ...(values.retainThinking === "true" ? {retainThinking:true} : {}),
+
       ...(values.interfaceLanguage ? { interfaceLanguage: values.interfaceLanguage as AppSettings["interfaceLanguage"] } : {}),
       ...(values.sessionLanguage ? { sessionLanguage: values.sessionLanguage as AppSettings["sessionLanguage"] } : {}),
       ...(values.theme ? { theme: values.theme as AppSettings["theme"] } : {}),
@@ -156,6 +156,10 @@ export class SqliteSettingsModelsRepository implements SettingsModelsRepository 
       config.customCompatibilityProfile = customCompatibilityProfile(input.customCompatibilityProfile);
       statements.push({ query: "INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, $3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at", values: [`provider.customCompatibilityProfile.${config.id}`, config.customCompatibilityProfile, timestamp] });
     }
+    if ((input.provider === "openrouter" || input.provider === "custom_openai") && input.keepThinking !== undefined) {
+      statements.push({query:"INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, $3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        values:["provider.keepThinking."+input.id,String(input.keepThinking),timestamp]});
+    }
     await this.dependencies.executeTransaction(statements);
     return config;
   }
@@ -192,11 +196,11 @@ export class SqliteSettingsModelsRepository implements SettingsModelsRepository 
       customCompatibilityProfile(current.customCompatibilityProfile) === settings.customCompatibilityProfile &&
       !!current.rvActivityHeaders === settings.rvActivityHeaders &&
       !!current.stableViewerIdentity === settings.stableViewerIdentity;
-    if (unchanged) return false;
+    if (unchanged && settings.keepThinking === undefined) return false;
     const timestamp = (this.dependencies.now ?? nowIso)();
     const upsertSql = `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, $3)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`;
-    const statements: DatabaseTransactionStatement[] = [
+    const statements: DatabaseTransactionStatement[] = unchanged ? [] : [
       settings.customOutputTokenField !== undefined
         ? { query: upsertSql, values: [customOutputTokenFieldSettingKey(id), settings.customOutputTokenField, timestamp] }
         : { query: "DELETE FROM app_settings WHERE key = $1", values: [customOutputTokenFieldSettingKey(id)] },
@@ -205,6 +209,9 @@ export class SqliteSettingsModelsRepository implements SettingsModelsRepository 
       { query: upsertSql, values: [customStreamingEnabledSettingKey(id), settings.customStreamingEnabled ? "true" : "false", timestamp] },
       { query: upsertSql, values: [`provider.customCompatibilityProfile.${id}`, settings.customCompatibilityProfile, timestamp] },
     ];
+    if (settings.keepThinking !== undefined) statements.push({
+      query:upsertSql,values:["provider.keepThinking."+id,String(settings.keepThinking),timestamp],
+    });
     await this.dependencies.executeTransaction(statements);
     return true;
   }
@@ -287,6 +294,7 @@ export class SqliteSettingsModelsRepository implements SettingsModelsRepository 
     statements.push({ query: "DELETE FROM app_settings WHERE key = $1", values: [customOutputTokenFieldSettingKey(id)] });
     statements.push({ query: "DELETE FROM app_settings WHERE key = $1", values: [customStreamingEnabledSettingKey(id)] });
     statements.push({ query: "DELETE FROM app_settings WHERE key = $1", values: [rvActivityHeadersSettingKey(id)] });
+    statements.push({query:"DELETE FROM app_settings WHERE key = $1",values:["provider.keepThinking."+id]});
     statements.push({ query: "DELETE FROM app_settings WHERE key = $1", values: [stableViewerIdentitySettingKey(id)] });
     statements.push({ query: "DELETE FROM app_settings WHERE key = $1", values: [`provider.customCompatibilityProfile.${id}`] });
     statements.push({ query: "DELETE FROM provider_configs WHERE id = $1", values: [id] });

@@ -20,6 +20,7 @@ export type CustomReasoningMode = "default" | "on" | "off";
 export type CustomOpenAiCompatibilityProfile = "generic" | "llama_cpp";
 
 export interface CustomOpenAiWireSettings {
+  keepThinking?: boolean;
   customOutputTokenField?: CustomOpenAiOutputTokenField;
   customStreamingEnabled: boolean;
   customCompatibilityProfile: CustomOpenAiCompatibilityProfile;
@@ -64,6 +65,7 @@ export interface ProviderConfig {
 }
 
 export interface CreateProviderConfigInput {
+  keepThinking?: boolean;
   id: string;
   provider: ProviderKind;
   label: string;

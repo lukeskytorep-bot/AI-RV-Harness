@@ -4,9 +4,16 @@ const blocks = new Map<string, string>();
 let size = 0;
 const limit = 8 * 1024 * 1024;
 
-export function rememberThinking(key: string, provider: string, response: {content:string; reasoningContent?:string}, owner?:string) {
-  const text = response.reasoningContent;
-  if (provider !== "custom_openai" || !text?.trim() || !response.content.trim() || text.length > limit) return;
+export function rememberThinking(key: string, provider: string, response: {content:string; reasoningContent?:string; reasoningDetails?:unknown[]}, owner?:string, connection?:string) {
+  const text = response.reasoningContent?.trim() ? response.reasoningContent :
+    provider === "openrouter" ? response.reasoningDetails?.flatMap(item=>{
+      if (!item || typeof item !== "object") return [];
+      const part = item as Record<string,unknown>;
+      if (part.type === "reasoning.text" && typeof part.text === "string") return [part.text];
+      if (part.type === "reasoning.summary" && typeof part.summary === "string") return [part.summary];
+      return [];
+    }).join("\n") : undefined;
+  if ((provider !== "custom_openai" && provider !== "openrouter") || !text?.trim() || !response.content.trim() || text.length > limit) return;
   size -= blocks.get(key)?.length ?? 0;
   blocks.delete(key);
   blocks.set(key, text);
@@ -16,7 +23,7 @@ export function rememberThinking(key: string, provider: string, response: {conte
     size -= blocks.get(first)!.length;
     blocks.delete(first);
   }
-  if (owner) return saveThinking(key, owner, text);
+  if (owner && connection) return saveThinking(key, owner, text, connection);
 }
 
 export function clearDisplayThinking() { blocks.clear(); size = 0; }
