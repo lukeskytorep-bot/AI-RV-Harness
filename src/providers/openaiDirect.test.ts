@@ -86,3 +86,41 @@ describe("DIRECT-6 FIX-1 saved profiles", () => {
     expect(applyReasoningRegistryToProviderModel(cached).capabilities).toMatchObject({supportsStreaming:true,maxOutputTokens:128000});
   });
 });
+
+describe("DIRECT-6.1 exact GPT-6 Chat Completions routes", () => {
+  for (const id of ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"]) {
+    const canDisable = id !== "gpt-6.2-sol";
+    it(id + " refreshes limits and only streams on exact direct routes", () => {
+      const model = discover(id);
+      const refreshed = applyReasoningRegistryToProviderModel({
+        ...model, capabilities: {...model.capabilities, contextTokens: 123, maxOutputTokens: 123, supportsStreaming: false},
+      });
+      expect(refreshed.capabilities).toMatchObject({
+        contextTokens: 1050000, maxOutputTokens: 128000, supportsStreaming: true,
+        reasoning: { mandatory: !canDisable, efforts: [...(canDisable ? ["none"] : []), "low", "medium", "high", "xhigh"] },
+      });
+      expect(streamingTransportMode(config,id)).toBe("streaming");
+      expect(streamingTransportMode(config,id+"-other")).toBe("non_streaming");
+      expect(streamingTransportMode({...config,provider:"custom_openai"},id)).toBe("non_streaming");
+    });
+    it(id + " preserves Auto and explicit efforts", async () => {
+      const model = discover(id);
+      const auto = await send(model,{});
+      expect(auto.reasoningEffort).toBeUndefined();
+      expect(auto.topP).toBeUndefined();
+      expect(auto.temperature).toBeUndefined();
+      for (const effort of model.capabilities.reasoning.efforts) {
+        expect(await send(model,{reasoningEffort:effort})).toMatchObject({
+          reasoningEffort:effort, reasoningTransportValue:effort,
+        });
+      }
+    });
+    it(id + " rejects unregistered settings before native dispatch", async () => {
+      const model = discover(id);
+      const invalid: GenerationSettings[] = [{temperature:0.3},{topP:0.7},{topK:1},{seed:42},{reasoningEffort:"minimal"}];
+      if (!canDisable) invalid.push({reasoningEffort:"none"});
+      for (const settings of invalid) await expect(send(model,settings)).rejects.toThrow();
+      expect(bridge.invoke).not.toHaveBeenCalled();
+    });
+  }
+});

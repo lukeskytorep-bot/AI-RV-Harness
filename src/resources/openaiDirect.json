@@ -110,5 +110,40 @@
       "xhigh"
     ],
     "sampling": "never"
+  },
+  "gpt-6.2-sol": {
+    "context": 1050000,
+    "output": 128000,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ],
+    "sampling": "never"
+  },
+  "gpt-6.1-terra": {
+    "context": 1050000,
+    "output": 128000,
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ],
+    "sampling": "never"
+  },
+  "gpt-6-luna": {
+    "context": 1050000,
+    "output": 128000,
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ],
+    "sampling": "never"
   }
 }
