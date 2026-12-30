@@ -3,35 +3,117 @@ import type { SessionEventRecord } from "./types";
 // Only rebuild known geometric primitives. Never mount or decode the input as HTML/XML.
 const geometry = new Map(Object.entries({
   line:"x1 y1 x2 y2", circle:"cx cy r", ellipse:"cx cy rx ry",
-  rect:"x y width height", polygon:"points", polyline:"points",
+  rect:"x y width height", polygon:"points", polyline:"points", path:"d",
 }));
 const root = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500">';
 const numeric = (v:string) => /^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(v) && Math.abs(Number(v)) <= 4000;
 const paint = /^(?:none|black|white|grey|gray|red|green|blue|orange|purple|brown|yellow|#[a-fA-F0-9]{3}(?:[a-fA-F0-9]{3})?)$/;
 
+const widths=new Map(Object.entries({M:2,L:2,H:1,V:1,C:6,S:4,Q:4,T:2,A:7,Z:0}));
+const numberToken=/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
+
+// Read each argument explicitly. Arc flags may be adjacent to each other or the endpoint.
+function pathData(input:string):string | undefined {
+  const d=input.trim();
+  if(!/^[Mm]/.test(d)) return;
+  let i=0,command="",segments=0,drawable=false;
+  const out:string[]=[];
+  const spaces=()=>{while(i<d.length && /\s/.test(d[i])) i++;};
+  while(i<d.length){
+    if(widths.has(d[i].toUpperCase())){
+      command=d[i++];
+      out.push(command);
+      spaces();
+    } else if(!command) return;
+    const letter=command.toUpperCase();
+    const count=widths.get(letter)!;
+    if(++segments>2048) return;
+    if(!count){command="";continue;}
+    const repeated=out.at(-1)!==command;
+    for(let k=0;k<count;k++){
+      if((k||repeated) && d[i]===","){i++;spaces();}
+      if(letter==="A" && (k===3||k===4)){
+        if(d[i]!=="0" && d[i]!=="1") return;
+        out.push(d[i++]);
+      } else {
+        numberToken.lastIndex=i;
+        const token=numberToken.exec(d)?.[0];
+        if(!token || Math.abs(Number(token))>4000 || (letter==="A" && k<2 && Number(token)<0)) return;
+        i+=token.length;
+        out.push(String(Number(token)));
+      }
+      spaces();
+    }
+    if(letter!=="M" || repeated) drawable=true;
+  }
+  return drawable?out.join(" "):undefined;
+}
+
+function transformList(value:string){
+  const functions=value.trim().split(/\)\s*,?\s*(?=[a-z])/);
+  if(functions.length>4) return false;
+  return functions.every((item,i)=>{
+    const m=/^(translate|scale|rotate)\(([^()]*)\)$/.exec(item+(i<functions.length-1?")":""));
+    if(!m) return false;
+    const args=m[2].trim().split(/(?:\s*,\s*|\s+)/);
+    if(!args.every(numeric)) return false;
+    if(m[1]==="rotate") return [1,3].includes(args.length);
+    return args.length<=2 && (m[1]!=="scale" || args.every(v=>Math.abs(+v)>=0.01 && Math.abs(+v)<=8));
+  });
+}
+
+function validPaint(v:string){
+  if(paint.test(v)) return true;
+  const rgb=/^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i.exec(v);
+  return !!rgb && rgb.slice(1).every(x=>Number(x)<=255);
+}
+
+const presentation=new Map<string,(v:string)=>boolean>([
+  ["fill",validPaint],["stroke",validPaint],
+  ["stroke-width",v=>numeric(v)&&+v>=0&&+v<=50],
+  ["stroke-linecap",v=>["butt","square","round"].includes(v)],
+  ["stroke-linejoin",v=>["round","bevel","miter"].includes(v)],
+  ["fill-rule",v=>["evenodd","nonzero"].includes(v)],
+  ["stroke-dasharray",v=>{
+    const a=v.trim().split(/[\s,]+/);
+    return v==="none" || (a.length<=24 && a.every(x=>numeric(x)&&+x>=1));
+  }],
+  ["transform",transformList],
+]);
+for(const k of ["opacity","fill-opacity","stroke-opacity"]) presentation.set(k,v=>numeric(v)&&+v>=0&&+v<=1);
+
 export function parseSketch(raw:string) {
   const issues:string[] = [];
-  if (raw.length>48000) return {svg:"",draft:"",issues:["SVG exceeds 48000 characters. Simplify."]};
+  if (raw.length>96000) return {svg:"",draft:"",issues:["SVG exceeds 96000 characters. Simplify."]};
   let draft=raw.trim().replace(/^```(?:svg|xml)?(?=\s|<)/i,"").replace(/```$/,"").trim()
     .replace(/[“”„]/g,'"').replace(/^(svg\s)/,"<$1")
-    .replace(/<(line|rect|circle|ellipse|polygon|polyline)\b([^<>]*)>\s*<\/\1\s*>/g,"<$1$2>")
-    .replace(/<(line|rect|circle|ellipse|polygon|polyline)\b([^<>]*?)(?<!\/)>/g,"<$1$2/>")
+    .replace(/<(line|rect|circle|ellipse|polygon|polyline|path)\b([^<>]*)>\s*<\/\1\s*>/g,"<$1$2>")
+    .replace(/<(line|rect|circle|ellipse|polygon|polyline|path)\b([^<>]*?)(?<!\/)>/g,"<$1$2/>")
     .replace(/(["'])\s*[,;]\s*(?=[\w-]+\s*=)/g,"$1 ")
     .replace(/<\/svg\s*$/,"</svg>");
   if (/^<svg\b/.test(draft) && !draft.includes("</svg>") && draft.endsWith(">")) draft+="</svg>";
   const parts=draft.match(/<[^<>]*>|[^<>]+|[<>]/g)?.filter(x=>x.trim()) ?? [];
-  if (parts.length>162) return {draft,svg:"",issues:["Too many elements. Maximum 160 shapes."]};
+  if (parts.length>514) return {draft,svg:"",issues:["Too many elements. Maximum 256 shapes and groups combined."]};
   if (!/^<svg[\s>]/.test(parts[0]??"")) issues.push("Missing svg root");
   if (parts.at(-1)!=="</svg>") issues.push("Missing closing svg");
   const shapes:string[]=[];
-  let visible=false;
+  const groups:Map<string,string>[]=[];
+  let visible=false, geometryCount=0, elements=0;
+  const attributes=(attrs:Map<string,string>)=>Array.from(attrs,([k,v])=>' '+k+'="'+v+'"').join("");
   parts.forEach((part,i)=>{
     if (i===parts.length-1 && part==="</svg>") return;
+    if(part==="</g>"){
+      if(!groups.pop()) issues.push("Unexpected closing group #"+(i+1));
+      else shapes.push("</g>");
+      return;
+    }
     const tag=/^<([a-z]+)\b([^<>]*?)\/?\s*>$/.exec(part);
     const name=tag?.[1]??"";
     const isRoot=i===0 && name==="svg";
     const fail=(why:string)=>issues.push("#"+(i+1)+" "+why);
-    if (!tag || (!isRoot && !geometry.has(name))) return fail("Unsupported element or malformed tag");
+    const group=name==="g";
+    if(!isRoot) elements++;
+    if (!tag || (!isRoot && !group && !geometry.has(name))) return fail("Unsupported element or malformed tag");
     const required=geometry.get(name)?.split(" ")??[];
     const attrs=new Map<string,string>();
     const remainder=tag[2].replace(/\s+([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g,(_,key,a,b)=>{
@@ -40,11 +122,16 @@ export function parseSketch(raw:string) {
       attrs.set(key,value);
       if (isRoot) {
         if (!(key==="xmlns" && value==="http://www.w3.org/2000/svg" || key==="viewBox" && value.trim().split(/[\s,]+/).join(" ")==="0 0 800 500")) fail("Invalid root attribute "+key);
-      } else if (key==="stroke" || key==="fill") {
-        if (!paint.test(value)) fail("Invalid color "+key);
-      } else if (key==="stroke-width") {
-        if (!numeric(value)||+value<=0||+value>30) fail("Invalid stroke-width");
+      } else if (presentation.has(key)) {
+        if (!presentation.get(key)!(value)) fail("Invalid "+key);
+      } else if (name==="rect" && (key==="rx"||key==="ry")) {
+        if(!numeric(value)||+value<0) fail("Invalid corner radius");
       } else if (!required.includes(key)) fail("Unsupported "+key);
+      else if (key==="d") {
+        const path=pathData(value);
+        if(!path) fail("Invalid path d. Start M, check argument counts, arc radii and flags (0 or 1).");
+        else attrs.set(key,path);
+      }
       else if (key==="points") {
         const points=value.trim().split(/[\s,]+/);
         if (points.length<(name==="polygon"?6:4)||points.length%2||points.length>1024||!points.every(numeric)) fail("Invalid point pairs");
@@ -54,18 +141,35 @@ export function parseSketch(raw:string) {
     });
     if (remainder.trim()) fail("Malformed attributes");
     if (isRoot) return;
+    if (group){
+      if(groups.length>=8) return fail("Maximum group depth 8");
+      if(part.endsWith("/>")) return fail("Empty group");
+      groups.push(attrs);
+      shapes.push("<g"+attributes(attrs)+">");
+      return;
+    }
+    geometryCount++;
     for (const key of required) if (!attrs.has(key)) fail("Missing "+key);
-    if (!attrs.has("stroke")) attrs.set("stroke","#26364a");
-    if (!attrs.has("fill")) attrs.set("fill","none");
-    if (!attrs.has("stroke-width")) attrs.set("stroke-width","2");
-    if (attrs.get("stroke")==="none" && (name==="line" || attrs.get("fill")==="none")) fail("Invisible shape");
-    if (!issues.length && mayBeVisible(name,attrs)) visible=true;
-    shapes.push("<"+name+Array.from(attrs,([k,v])=>' '+k+'="'+v+'"').join("")+"/>");
+    const inherited=new Map<string,string>();
+    for(const parent of groups) for(const [k,v] of parent) inherited.set(k,v);
+    for(const [key,value] of [["stroke","#26364a"],["fill","none"],["stroke-width","2"]]){
+      if(!attrs.has(key) && !inherited.has(key)) attrs.set(key,value);
+    }
+    const style=new Map([...inherited,...attrs]);
+    const hidden=groups.some(g=>Number(g.get("opacity"))===0) || Number(attrs.get("opacity"))===0;
+    if (!issues.length && !hidden && mayBeVisible(name,style)) visible=true;
+    shapes.push("<"+name+attributes(attrs)+"/>");
   });
-  if (!shapes.length) issues.push("Missing geometry");
+  if(groups.length && parts.at(-1)==="</svg>"){
+    const closing="</g>".repeat(groups.length);
+    draft=draft.replace(/<\/svg>$/,closing+"</svg>");
+    shapes.push(closing);
+  }
+  if (elements>256) issues.push("Maximum 256 shapes and groups combined");
+  if (!geometryCount) issues.push("Missing geometry");
   if (!issues.length && !visible) issues.push(blankIssue);
   const svg=[root,...shapes,"</svg>"].join("\n");
-  if (svg.length>48000) issues.push("Simplify geometry");
+  if (svg.length>96000) issues.push("Simplify geometry");
   return {draft,issues,svg:issues.length?"":svg};
 }
 
@@ -104,8 +208,9 @@ const blankIssue="No visible drawing on the white 800 x 500 canvas. Move or scal
 // Conservative rejection before rendering. Keep overlapping shapes and thick strokes.
 function mayBeVisible(name:string,a:Map<string,string>) {
   const ink=(key:string)=>! /^(none|white|#fff|#ffffff)$/i.test(a.get(key)!);
-  const stroke=ink("stroke");
-  if(!stroke && (name==="line" || !ink("fill"))) return false;
+  const stroke=ink("stroke") && Number(a.get("stroke-width"))>0 && Number(a.get("stroke-opacity"))!==0;
+  if(!stroke && (name==="line" || !ink("fill") || Number(a.get("fill-opacity"))===0)) return false;
+  if(name==="path" || a.has("transform")) return true; // final pixel test after transforms
   const n=(key:string)=>Number(a.get(key));
   const pad=stroke?n("stroke-width")/2:0;
   let xs:number[],ys:number[];
