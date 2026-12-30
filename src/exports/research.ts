@@ -5,7 +5,6 @@ import { JUDGE_RUBRIC_VERSION } from "../judge/types";
 import { getJudgePrompt } from "../judge/prompt";
 import type { AppRepository } from "../storage/repository";
 import type { RevealArtifactRecord } from "../sessions/types";
-import { stableStringify } from "../research/planner";
 import type { ResearchConfig, ResearchResults } from "../research/types";
 import { researchRequestedSamplingValue } from "../research/samplingPolicy";
 import { RESEARCH_CONTEXT_REQUEST_EVIDENCE_EVENT } from "../research/contextRequestEvidence";
@@ -343,7 +342,3 @@ function artifactExportPath(anonymousSessionId: string, index: number, artifact:
   return `${root}/artifact_${index + 1}.${extensionFor(artifact)}`;
 }
 async function sha256Text(text: string): Promise<string> { const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)); return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join(""); }
-
-export function exportMasterRecordWire(value: unknown): string {
-  return stableStringify(value);
-}

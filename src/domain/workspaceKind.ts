@@ -41,9 +41,3 @@ export function canArchiveWorkspace(workspace: Workspace, activeWorkspaces: read
   return siblings.some((item) => isWorkspaceCompatible(item, "conversation"))
     && siblings.some((item) => isWorkspaceCompatible(item, "rv"));
 }
-
-export function workspaceKindLabelKey(kind: WorkspaceKind): "conversationWorkspace" | "rvWorkspace" | "legacyCombinedWorkspace" {
-  if (kind === "conversation") return "conversationWorkspace";
-  if (kind === "rv") return "rvWorkspace";
-  return "legacyCombinedWorkspace";
-}

@@ -7,7 +7,6 @@ import {
 } from "../providers/inputTokenEstimate";
 import type { ProviderMessage } from "../providers/types";
 
-export const DEFAULT_UNKNOWN_OUTPUT_LIMIT = 8192;
 export { IMAGE_TOKEN_RESERVE, TOKENIZER_SAFETY_FACTOR, CONTINUATION_BYTES_PER_TOKEN, CONTINUATION_TOKEN_SAFETY_FACTOR };
 
 export interface ContextBudget {

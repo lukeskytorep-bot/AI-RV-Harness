@@ -23,14 +23,12 @@ import type {
 } from "./types";
 import { loadRevealImageForJudge } from "../artifacts/native";
 import { assertViewerNoteBasePair, viewerNoteBaseFromSnapshot } from "./baseVersion";
-import { ensureViewerIdentityForRoute, normalizedViewerBaseUrl, prepareViewerRoute } from "./viewerIdentityRoute";
+import { ensureViewerIdentityForRoute, prepareViewerRoute } from "./viewerIdentityRoute";
 import { requireExistingViewerIdentity } from "./viewerIdentitySelection";
 
 export const VIEWER_NOTES_ESTIMATOR_VERSION = "conservative-char-v1" as const;
 export const VIEWER_NOTES_CAPACITIES = [512, 1024, 2048, 4096, 8192] as const;
 export const VIEWER_NOTES_DEFAULT_CAPACITY: ViewerNoteCapacity = 1024;
-
-export const normalizeBaseUrl = normalizedViewerBaseUrl;
 
 export async function prepareViewerNotesForSession(input: {
   repository: AppRepository;

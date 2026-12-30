@@ -529,7 +529,3 @@ async function executeChatTurn(input: Parameters<typeof sendChatTurn>[0], append
   if (input.mode === "conversation" && input.conversationContextKey) saveConversationViewerContextKey(input.threadId, input.conversationContextKey);
   return { user, assistant, response };
 }
-
-export function estimateChatTokens(messages: ProviderMessage[]): number {
-  return estimateContextBudget(messages, undefined, 1).estimatedInputTokens;
-}
