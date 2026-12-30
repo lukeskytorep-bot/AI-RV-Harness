@@ -7,9 +7,22 @@ function requireDesktop(): void {
   if (!isTauriRuntime()) throw new Error("Artifact storage requires the desktop runtime.");
 }
 
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+export function checkImageSize(file: File): void {
+  if (file.size < 1 || file.size > MAX_IMAGE_BYTES) {
+    throw new Error("Image must be between 1 byte and 5 MiB.");
+  }
+}
+
+export function checkRevealSize(file: File): void {
+  if (normalizedMime(file).startsWith("image/")) checkImageSize(file);
+  else if (file.size > 25 * 1024 * 1024) throw new Error("Reveal document exceeds the 25 MiB per-file limit.");
+}
+
 export async function storeRevealArtifact(sessionId: string, file: File): Promise<RevealArtifactRecord> {
   requireDesktop();
-  if (file.size > 25 * 1024 * 1024) throw new Error("Reveal artifact exceeds the 25 MB per-file limit.");
+  checkRevealSize(file);
   const bytes = new Uint8Array(await file.arrayBuffer());
   return invoke<RevealArtifactRecord>("store_reveal_artifact", {
     request: {
@@ -23,7 +36,7 @@ export async function storeRevealArtifact(sessionId: string, file: File): Promis
 
 export async function storeTargetArtifact(targetId: string, file: File): Promise<RevealArtifactRecord> {
   requireDesktop();
-  if (file.size > 25 * 1024 * 1024) throw new Error("Target image exceeds the 25 MB per-file limit.");
+  checkImageSize(file);
   const mimeType = normalizedMime(file);
   if (!mimeType.startsWith("image/")) throw new Error("Target artifacts must be supported images.");
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -42,15 +55,8 @@ export async function loadRevealImageForJudge(artifact: RevealArtifactRecord): P
   return invoke<ProviderImageInput>("read_reveal_image_for_judge", { path: artifact.path });
 }
 
-export async function imageFileToProviderInput(file: File): Promise<ProviderImageInput> {
-  const mimeType = normalizedMime(file);
-  if (!new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]).has(mimeType)) throw new Error("Unsupported chat image type.");
-  if (file.size < 1 || file.size > 10 * 1024 * 1024) throw new Error("Chat image must be between 1 byte and 10 MB.");
-  return { mimeType, dataBase64: bytesToBase64(new Uint8Array(await file.arrayBuffer())) };
-}
-
 function normalizedMime(file: File): string {
-  if (file.type) return file.type.toLowerCase();
+  if (file.type && file.type.toLowerCase() !== "application/octet-stream") return file.type.toLowerCase();
   const lower = file.name.toLowerCase();
   if (lower.endsWith(".md")) return "text/markdown";
   if (lower.endsWith(".txt")) return "text/plain";

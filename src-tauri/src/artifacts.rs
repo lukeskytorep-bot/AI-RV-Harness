@@ -7,6 +7,23 @@ use tauri::Manager;
 
 use crate::documents;
 
+const MAX_NEW_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+
+fn check_image_size(size: usize) -> Result<(), String> {
+    if !(1..=MAX_NEW_IMAGE_BYTES).contains(&size) {
+        return Err("Image must be between 1 byte and 5 MiB.".to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn image_size_boundaries() {
+    assert!(check_image_size(0).is_err());
+    assert!(check_image_size(1).is_ok());
+    assert!(check_image_size(5_242_880).is_ok());
+    assert!(check_image_size(5_242_881).is_err());
+}
+
 const MAX_ARTIFACT_BYTES: usize = 25 * 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
@@ -85,10 +102,11 @@ pub fn store_reveal_artifact(app: tauri::AppHandle, request: StoreRevealArtifact
     validate_session_id(&request.session_id)?;
     let mut mime = normalize_mime(&request.mime_type, &request.original_file_name)?;
     let bytes = BASE64.decode(request.data_base64.as_bytes()).map_err(|_| "invalid artifact encoding".to_string())?;
-    if bytes.is_empty() || bytes.len() > MAX_ARTIFACT_BYTES {
-        return Err("reveal artifact must be between 1 byte and 25 MB".to_string());
+    if !mime.starts_with("image/") && (bytes.is_empty() || bytes.len() > MAX_ARTIFACT_BYTES) {
+        return Err("Reveal document must be between 1 byte and 25 MiB.".to_string());
     }
     if mime.starts_with("image/") {
+        check_image_size(bytes.len())?;
         let (detected, _, _) = documents::validate_image_bytes(&request.original_file_name, &bytes)?;
         if mime != detected { return Err("image MIME type does not match its byte signature".to_string()); }
         mime = detected.to_string();
@@ -119,9 +137,7 @@ pub fn store_target_artifact(app: tauri::AppHandle, request: StoreTargetArtifact
         return Err("target artifact must be a supported image".to_string());
     }
     let bytes = BASE64.decode(request.data_base64.as_bytes()).map_err(|_| "invalid artifact encoding".to_string())?;
-    if bytes.is_empty() || bytes.len() > MAX_ARTIFACT_BYTES {
-        return Err("target image must be between 1 byte and 25 MB".to_string());
-    }
+    check_image_size(bytes.len())?;
     let (detected, _, _) = documents::validate_image_bytes(&request.original_file_name, &bytes)?;
     if mime != detected { return Err("image MIME type does not match its byte signature".to_string()); }
     mime = detected.to_string();

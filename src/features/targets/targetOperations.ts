@@ -1,4 +1,4 @@
-import { storeTargetArtifact } from "../../artifacts/native";
+import { checkImageSize, storeTargetArtifact } from "../../artifacts/native";
 import { createId, type AppRepository } from "../../storage/repository";
 import { createUserTarget, updateUserTarget } from "../../targets/service";
 import type { TargetRecord, TargetUsageRecord } from "../../targets/types";
@@ -49,6 +49,7 @@ export async function createFeatureTarget(
   input: CreateFeatureTargetInput,
   dependencies: CreateFeatureTargetDependencies = defaultCreateDependencies,
 ): Promise<TargetRecord> {
+  input.images.forEach(checkImageSize);
   const targetId = dependencies.createTargetId();
   const revealArtifacts = input.images.length
     ? await Promise.all(input.images.map((file) => dependencies.storeArtifact(targetId, file)))

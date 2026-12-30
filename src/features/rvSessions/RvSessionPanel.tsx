@@ -49,7 +49,7 @@ import { runAutomaticCustomSession } from "../../sessions/customController";
 import { runAutomaticRvLiteSession } from "../../sessions/rvLiteController";
 import { createSessionReplay, isRecoverableProviderInterruption } from "../../sessions/resumeReplay";
 import { runOrdinaryBatch, selectBatchTargets, type OrdinaryBatchProgress, type OrdinaryBatchSessionResult } from "../../sessions/batch";
-import { storeRevealArtifact } from "../../artifacts/native";
+import { checkRevealSize, storeRevealArtifact } from "../../artifacts/native";
 import type { RevealArtifactRecord, RevealInput, RvSession, SessionEventRecord } from "../../sessions/types";
 import type { SessionStreamPreview } from "../../sessions/streamingPreview";
 import { chooseDirectory } from "../../storage/native";
@@ -665,6 +665,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
     setArtifactBusy(true);
     setRunError(null);
     try {
+      Array.from(files).forEach(checkRevealSize);
       const stored: RevealArtifactRecord[] = [];
       const textParts: string[] = [];
       for (const file of Array.from(files)) {
