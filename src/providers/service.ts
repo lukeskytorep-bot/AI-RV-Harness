@@ -5,7 +5,7 @@ import { notifyProviderRoutesChanged } from "./changes";
 import type { AppRepository } from "../storage/repository";
 import { createId } from "../storage/repository";
 import { changeCustomOpenAiEndpoint, deleteCredentialSecret, discoverModels, hasCredentialSecret, providerBindingEndpoint, rebindCredentialSecret, storeCredentialSecret } from "./native";
-import type { CustomOpenAiCompatibilityProfile, CustomOpenAiOutputTokenField, ProviderConfig, ProviderKind, ProviderModel } from "./types";
+import type { CustomOpenAiOutputTokenField, ProviderConfig, ProviderKind, ProviderModel } from "./types";
 
 export const PROVIDER_MODEL_CACHE_LIMIT_PER_PROVIDER = 2000;
 
@@ -213,11 +213,6 @@ export async function removeProvider(repository: AppRepository, config: Provider
   notifyProviderRoutesChanged();
 }
 
-export async function updateCustomOpenAiCompatibilityProfile(repository: AppRepository, config: ProviderConfig, profile: CustomOpenAiCompatibilityProfile): Promise<void> {
-  if (config.provider !== "custom_openai") throw new Error("Compatibility profile is available only for Custom OpenAI-compatible providers.");
-  await repository.updateProviderCustomCompatibilityProfile(config.id, profile);
-  notifyProviderRoutesChanged();
-}
 
 export async function updateCustomOpenAiWireSettings(
   repository: AppRepository,

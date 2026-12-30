@@ -1,6 +1,5 @@
 import { telepathicManualRetryCandidate } from "./recovery";
 import { telepathicRecoveryDecision, type TelepathicRecoveryDecision, type TelepathicRecoveryPolicy } from "./recovery";
-import type { TelepathicHistoryPage, TelepathicHistoryCursor } from "./historySummaries";
 import { visibleTranscript } from "./transcript";
 import { telepathicRuntimeMetrics } from "./runtimeMetrics";
 import type { TelepathicExchangeRepository } from "../storage/contracts/telepathicExchangeRepository";
@@ -208,19 +207,12 @@ export function buildTelepathicConversationView(state: TelepathicSeriesState): T
   };
 }
 
-export function telepathicConversationSummary(state: TelepathicSeriesState | TelepathicConversationSeriesView): TelepathicConversationSeriesSummary {
-  return { seriesId: state.config.seriesId, roundCount: state.config.roundCount, status: state.status, updatedAt: state.updatedAt, archivedAt: state.archivedAt };
-}
 
 export async function loadTelepathicConversationView(repository: TelepathicExchangeRepository, seriesId: string): Promise<TelepathicConversationSeriesView | null> {
   const state = await repository.getTelepathicSeries(seriesId);
   return state ? buildTelepathicConversationView(state) : null;
 }
 
-export async function listTelepathicConversationSummaries(repository: TelepathicExchangeRepository, seriesWorkspaceId: string, includeArchived = false, cursor?: TelepathicHistoryCursor): Promise<TelepathicHistoryPage> {
-  const page = await repository.listTelepathicSeriesSummaries({ mode: "conversation_exchange", seriesWorkspaceId, archive: includeArchived ? "all" : "active", limit: 50, ...(cursor ? { cursor } : {}) });
-  return page;
-}
 
 export async function runTelepathicConversationUiAction(task: () => Promise<TelepathicSeriesState>): Promise<TelepathicConversationSeriesView> {
   return buildTelepathicConversationView(await task());

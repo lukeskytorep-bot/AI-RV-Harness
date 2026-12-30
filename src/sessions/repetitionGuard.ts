@@ -177,10 +177,6 @@ export function sanitizeRepetitiveOutput(
 }
 
 /** Legacy formatter kept for downstream source compatibility. */
-export function formatRepetitionStopReason(finding: RepetitionInspection): string {
-  const fragment = finding.fragment?.replace(/\s+/g, " ").trim().slice(0, 120);
-  return `OUTPUT TRUNCATED: clear generation loop detected${finding.rule ? ` [${finding.rule}]` : ""}${fragment ? ` — ${fragment}` : ""}`;
-}
 
 export interface RepetitionFenceState { marker: "`" | "~"; length: number }
 

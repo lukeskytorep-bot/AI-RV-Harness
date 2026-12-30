@@ -116,16 +116,6 @@ export async function profileSystemPromptSnapshot(
   };
 }
 
-export async function customSystemPromptSnapshot(
-  editableInput: string,
-  id: string,
-  language: InterfaceLanguage = "en",
-): Promise<ViewerSystemPromptSnapshot | undefined> {
-  const editable = normalizeProfileSystemPrompt(editableInput);
-  if (!editable) return undefined;
-  const content = buildLegacyEffectiveViewerPrompt(language, editable);
-  return { id, version: "1", content, contentSha256: await sha256Text(content) };
-}
 
 async function sha256Text(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));

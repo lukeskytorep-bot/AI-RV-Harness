@@ -35,15 +35,6 @@ export async function saveCustomProtocol(
   });
 }
 
-export async function duplicateCustomProtocol(repository: CustomProtocolRepository, source: CustomProtocolVersion, newName: string): Promise<CustomProtocolVersion> {
-  return saveCustomProtocol(repository, {
-    name: newName,
-    description: source.description,
-    language: source.language,
-    systemPrompt: source.systemPrompt,
-    steps: source.steps,
-  });
-}
 
 export function dryRunCustomProtocol(protocol: CustomProtocolVersion): CustomProtocolDryRunStep[] {
   return [
