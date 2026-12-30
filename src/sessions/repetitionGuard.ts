@@ -176,8 +176,6 @@ export function sanitizeRepetitiveOutput(
   };
 }
 
-/** Legacy formatter kept for downstream source compatibility. */
-
 export interface RepetitionFenceState { marker: "`" | "~"; length: number }
 
 /**

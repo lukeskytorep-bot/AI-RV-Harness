@@ -109,7 +109,8 @@ describe("VIEWER-LEARNING-2 boundaries", () => {
   it.each([
     ["Monitor", ["src/monitor", "src/features/monitor", "src/resources/systemPrompts.ts"], "87097f8e0db0e4b4da63a382bcb5f73656a50535a854c12d8c5c09c8e33e3f47", true],
     // RV Lite 2026-12-14 includes both frozen 2026-08-09 resources. Keep all protocol files pinned.
-    ["protocols", ["src/protocols", "src/resources/protocolRegistry.ts", "src/resources/protocols"], "9c3e6acbeb7307b3121c0404e5f5845872e9ac8233ed133433333af139025430", false],
+    // CLEAN-EXPORTS-2 removed only duplicateCustomProtocol from src/protocols/custom.ts. Protocol resources are unchanged.
+    ["protocols", ["src/protocols", "src/resources/protocolRegistry.ts", "src/resources/protocols"], "7a2c5e1e2df626c14dd437cb57c6784990f9db03957ca56d437cb2ddc697ab9b", false],
   ] as const)("keeps %s byte-identical to the accepted base after normalizing allowed S2 wiring", (_label, roots, expected, normalizeMonitorStreaming) => {
     expect(aggregateHash([...roots], normalizeMonitorStreaming)).toBe(expected);
   });
