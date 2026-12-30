@@ -3,7 +3,7 @@ import { canonicalZaiReasoningEffort } from "./providers/zaiDirectReasoning";
 import { resolveGenerationSettings } from "./providers/capabilities";
 import type { GenerationSettings, ProviderModel, ReasoningEffort } from "./providers/types";
 import type { InterfaceLanguage, Profile, ViewerSystemPromptSnapshot } from "./types";
-import { buildEffectiveViewerPrompt, buildLegacyEffectiveViewerPrompt, FACTORY_PROMPT_VERSION, factoryViewerEditablePrompt } from "./resources/systemPrompts";
+import { buildEffectiveViewerPrompt, buildLegacyEffectiveViewerPrompt, FACTORY_PROMPT_VERSION, factoryViewerEditablePrompt, isExactLegacyFactoryViewerEditable } from "./resources/systemPrompts";
 
 export const DEFAULT_VIEWER_TEMPERATURE = 0.9;
 export const MAX_PROFILE_SYSTEM_PROMPT_LENGTH = 100_000;
@@ -101,9 +101,7 @@ export async function profileSystemPromptSnapshot(
 ): Promise<ViewerSystemPromptSnapshot | undefined> {
   if (!profile) return undefined;
   const storedEditable = normalizeProfileSystemPrompt(profile.defaultViewerSystemPrompt ?? "");
-  const isBundledFactoryEditable = storedEditable === factoryViewerEditablePrompt("pl")
-    || storedEditable === factoryViewerEditablePrompt("en");
-  const editable = !storedEditable || isBundledFactoryEditable
+  const editable = !storedEditable || isExactLegacyFactoryViewerEditable(storedEditable) !== null
     ? factoryViewerEditablePrompt(language)
     : storedEditable;
   const content = profile.cleanStart ? buildEffectiveViewerPrompt(language, "", false) : buildLegacyEffectiveViewerPrompt(language, editable);

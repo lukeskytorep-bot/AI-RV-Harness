@@ -14,7 +14,7 @@ import type { TrainingRunRecord } from "../training/types";
 import type { InterfaceLanguage } from "../types";
 import { fieldPerceptionLexicon, type FieldPerceptionLexiconResource } from "./fieldLexicon";
 import type { AiIdentity } from "./types";
-import type { FieldGuideCapacity, FieldGuideSessionSnapshot, FieldGuideUpdateAuditRecord, FieldGuideUpdateStatus } from "./fieldGuideTypes";
+import type { FieldGuideCapacity, FieldGuideUpdateAuditRecord, FieldGuideUpdateStatus } from "./fieldGuideTypes";
 
 export interface FieldGuideUpdatePacket {
   packetVersion: "field-guide-update-v1";
@@ -418,23 +418,25 @@ async function runFieldGuideUpdateOwned(input: {
   }
   if (existing && learningAuditHasKnownResult(existing)) return settle(existing);
 
-
+  const auditSource = {
+    sourceTrainingRunId: input.trainingRun.id,
+    sourceSessionId: input.sessionId,
+    aiIdentityId: frozen.aiIdentityId,
+    language: frozen.language,
+    baseVersionId: frozen.versionId,
+    baseContentSha256: frozen.contentSha256,
+    packetSha256,
+    lexiconId: lexicon.id,
+    lexiconVersion: lexicon.version,
+    lexiconSha256: lexicon.sha256,
+    capacityTokens: frozen.capacityTokens,
+  };
   const alreadyCreated = (await input.repository.listFieldGuideVersions(frozen.aiIdentityId)).find((version) => version.sourceSessionId === input.sessionId && version.sourceSnapshot.fieldGuideUpdatePacketSha256 === packetSha256);
   if (alreadyCreated) {
     const recovered: FieldGuideUpdateAuditRecord = {
       ...(existing ?? {
         id: `field_guide_update_${crypto.randomUUID()}`,
-        sourceTrainingRunId: input.trainingRun.id,
-        sourceSessionId: input.sessionId,
-        aiIdentityId: frozen.aiIdentityId,
-        language: frozen.language,
-        baseVersionId: frozen.versionId,
-        baseContentSha256: frozen.contentSha256,
-        packetSha256,
-        lexiconId: lexicon.id,
-        lexiconVersion: lexicon.version,
-        lexiconSha256: lexicon.sha256,
-        capacityTokens: frozen.capacityTokens,
+        ...auditSource,
         createdAt: new Date().toISOString(),
       }),
       attemptCount: Math.max(existing?.attemptCount ?? 1, 1),
@@ -465,17 +467,7 @@ async function runFieldGuideUpdateOwned(input: {
   const auditId = existing?.id ?? `field_guide_update_${crypto.randomUUID()}`;
   let audit: FieldGuideUpdateAuditRecord = {
     id: auditId,
-    sourceTrainingRunId: input.trainingRun.id,
-    sourceSessionId: input.sessionId,
-    aiIdentityId: frozen.aiIdentityId,
-    language: frozen.language,
-    baseVersionId: frozen.versionId,
-    baseContentSha256: frozen.contentSha256,
-    packetSha256,
-    lexiconId: lexicon.id,
-    lexiconVersion: lexicon.version,
-    lexiconSha256: lexicon.sha256,
-    capacityTokens: frozen.capacityTokens,
+    ...auditSource,
     attemptCount: 0,
     status: "PENDING",
     createdAt: existing?.createdAt ?? new Date().toISOString(),
@@ -574,10 +566,6 @@ async function runFieldGuideUpdateOwned(input: {
   audit = { ...audit, status: "UPDATE", resultVersionId: version.id, providerRequestId: finalResponse.providerRequestId, rawFinalResponseSha256: rawHash, changeSummary: parsed.changeSummary, completedAt: new Date().toISOString() };
   await persistAudit(input.repository, input.trainingRun.id, audit);
   return settle(audit);
-}
-
-export function fieldGuideSnapshotForUpdate(snapshot: FieldGuideSessionSnapshot): Pick<FieldGuideSessionSnapshot, "versionId" | "contentSha256" | "content" | "capacityTokens"> {
-  return { versionId: snapshot.versionId, contentSha256: snapshot.contentSha256, content: snapshot.content, capacityTokens: snapshot.capacityTokens };
 }
 
 export const runFieldGuideUpdate = (input: Parameters<typeof runFieldGuideUpdateOwned>[0]) => withRvWorkflow(input.repository as AppRepository,input.sessionId,input.signal,(repository,signal)=>runFieldGuideUpdateOwned({...input,repository,signal}));

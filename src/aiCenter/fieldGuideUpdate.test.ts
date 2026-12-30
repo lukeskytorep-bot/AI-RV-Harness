@@ -414,3 +414,25 @@ for (const scenario of ["clean", "initial-code", "repair-code", "clean-repair", 
   if (blocked) { expect(h.activeVersion.id).toBe("fg-v1"); expect(h.activeVersion.content).toBe(h.sessionFrozen.content); }
   else expect(h.created[0].sourceSnapshot.sourceSessionCode).toBe(snapshot.sessionCode);
 });
+
+it("recovers a committed version with the same audit provenance without calling the provider again", async () => {
+  const first = integrationHarness();
+  const chat = vi.fn(async () => response('{"decision":"UPDATE","fieldGuide":"Retain the spatial relationship of two contrasting textures.","changeSummary":"Refined the structural signature."}'));
+  const run = (h: ReturnType<typeof integrationHarness>) => runFieldGuideUpdate({
+    budgetPolicy: "training_reveal", repository: h.repository, trainingRun: h.run,
+    sessionId: "session-1", postRevealReview: "Review", providerConfig: provider, model, chat,
+  });
+  const result = await run(first);
+  expect(result?.status).toBe("UPDATE");
+  const restored = integrationHarness();
+  restored.created.push(...first.created);
+  const recovered = await run(restored);
+  expect(recovered?.status).toBe("UPDATE");
+  expect(chat).toHaveBeenCalledTimes(1);
+  expect(restored.created).toHaveLength(1);
+  for (const key of ["sourceTrainingRunId","sourceSessionId","aiIdentityId","language","baseVersionId",
+    "baseContentSha256","packetSha256","lexiconId","lexiconVersion","lexiconSha256","capacityTokens","resultVersionId"] as const) {
+    expect(recovered?.audit[key]).toBeDefined();
+    expect(recovered?.audit[key]).toBe(result?.audit[key]);
+  }
+});

@@ -133,3 +133,10 @@ describe("Profile Viewer defaults", () => {
   });
 
 });
+
+it.each([["pl","en"],["en","pl"]] as const)("localizes only exact factory prompts from %s to %s", async (from,to)=>{
+  const factory = factoryViewerEditablePrompt(from);
+  const snapshot = (text:string) => profileSystemPromptSnapshot({...profile, defaultViewerSystemPrompt:text},to);
+  expect(await snapshot("  "+factory+"\n")).toEqual(await snapshot(factoryViewerEditablePrompt(to)));
+  expect((await snapshot(factory+"\nCUSTOM_SUFFIX"))?.content).toContain("CUSTOM_SUFFIX");
+});
