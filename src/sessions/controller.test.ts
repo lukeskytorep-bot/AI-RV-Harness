@@ -681,3 +681,40 @@ it.each([2, 3, 4, "Monitor command"])("keeps Full RCP incomplete when %s returns
   expect(log).not.toContain("sealed");
   expect(log).not.toContain("reveal");
 });
+
+it.each([true,false])("isolates RCP sketches, repairs and failure (success=%s)",async success=>{
+  let phase=0, drawings=0;
+  const log:string[]=[];
+  const snapshots:SessionSnapshot[]=[];
+  const seen:string[]=[];
+  const result=await runAutomaticRcpSession({
+    repository:fakeRepository(log,snapshots),workspaceId:"w",profileId:"p",providerConfig:config,model,
+    protocol:getFullRcp("en"),sessionLanguage:"en",requestedSettings:{maxOutputTokens:16384},svgSketches:true,
+    chat:async({messages})=>{
+      const text=JSON.stringify(messages);
+      if(text.includes("Sketch only spatial")){
+        drawings++;
+        seen.push(phase+" "+text);
+        return {content:success && drawings%2===0?'<svg><circle cx="7" cy="8" r="5"/></svg>':'<svg><circle cx="7" bogus="abc">',usage:{}};
+      }
+      seen.push("RV "+text);
+      return {content:"phase "+(++phase)+" unique response",usage:{}};
+    }
+  });
+  expect(phase).toBe(6);
+  expect(drawings).toBe(success?6:9);
+  expect(snapshots[0].svgSketches).toBe(true);
+  expect(log.filter(l=>l==="event:RCP_SVG")).toHaveLength(3);
+  expect(seen.filter(x=>x.startsWith("RV")).join("")).not.toMatch(/<svg|bogus|Sketch only spatial/);
+  expect(result.transcript).not.toContain("<svg");
+  for(const p of [2,3,4]){
+    const attempts=seen.filter(x=>x.startsWith(String(p)));
+    expect(attempts).toHaveLength(success?2:3);
+    for(const text of attempts.slice(1)){
+      expect(text).toContain("Missing cy");
+      expect(text).toContain("Missing r");
+      expect(text).toContain("Unsupported bogus");
+      expect(text).toContain("/></svg>");
+    }
+  }
+});

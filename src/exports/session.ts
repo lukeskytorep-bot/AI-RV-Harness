@@ -1,3 +1,4 @@
+import { sketches, sketchPng } from "../sessions/svgSketch";
 import { thinkingAppendix } from "./thinking";
 import { parsePostRevealTranscript } from "../sessions/postRevealTranscript";
 import { buildBlindTranscriptBlocks } from "../sessions/blindDisplay";
@@ -16,7 +17,8 @@ export async function sessionThinkingRows(repository: AppRepository, session: Rv
     [{id:b.thinkingId,label:["Blind #"+(i+1),b.heading,b.label].filter(Boolean).join(" · ")}] : []);
   const after = parsePostRevealTranscript(session.postRevealTranscript).flatMap((turn,i) => turn.role==="user" ? [] :
     [{id:"post:"+session.id+":"+i,label:"Post-Reveal #"+(i+1)+" · "+(turn.role==="monitor"?"Monitor":"Viewer")}]);
-  return [...blind,...after];
+  const drawings=sketches(events).filter(d=>d.svg).map(d=>({svg:true,id:d.thinkingId,label:"SVG "+d.pass+" / "+d.phase}));
+  return [...blind,...drawings,...after];
 }
 
 export async function exportSessionRecord(
@@ -27,6 +29,7 @@ export async function exportSessionRecord(
   baseDirectory: string,
   exportedAt = new Date(),
   withThinking = false,
+  format:"svg"|"png"="svg",
 ): Promise<string> {
   const [sessions, reveal, scores, clarifications, snapshot, workspaces, profiles] = await Promise.all([
     repository.listRvSessions(workspaceId),
@@ -42,7 +45,18 @@ export async function exportSessionRecord(
 
   const workspace = workspaces.find((item) => item.id === session.workspaceId);
   const profile = profiles.find((item) => item.id === session.profileId);
-  const exportId = `RV_Session_${safePart(session.sessionCode)}_${timestampPart(exportedAt)}${withThinking?"_Thinking":""}`;
+  const drawings=snapshot?.svgSketches?sketches(await repository.listSessionEvents(session.id))
+    .filter(d=>d.svg && d.offset<=session.preRevealTranscript.length).sort((a,b)=>b.offset-a.offset):[];
+  let illustrated=session.preRevealTranscript;
+  const images:ExportTextFile[]=[];
+  for(const d of drawings){
+    const title=(language==="pl"?"Szkic po fazie ":"Sketch after phase ")+d.phase;
+    const relativePath="drawings/phase-"+d.phase+"-"+d.pass+".png";
+    if(format==="png") images.push({relativePath,content:await sketchPng(d.svg)});
+    const figure=format==="png"?"!["+title+"]("+relativePath+")":"```svg\n"+d.svg+"\n```";
+    illustrated=illustrated.slice(0,d.offset)+"\n\n### "+title+"\n\n"+figure+"\n\n"+illustrated.slice(d.offset);
+  }
+  const exportId = `RV_Session_${safePart(session.sessionCode)}_${timestampPart(exportedAt)}${images.length?"_PNG":""}${withThinking?"_Thinking":""}`;
   const artifactCopies = revealArtifactCopies(reveal);
   const mode = session.runType === "automatic_monitor"
     ? (language === "pl" ? "RV z Monitorem" : "Monitored RV")
@@ -52,7 +66,8 @@ export async function exportSessionRecord(
   const completeSession = renderCompleteSessionMarkdown({
     title: `${session.sessionCode} — ${language === "pl" ? "pełny zapis sesji" : "complete session record"}`,
     language,
-    session,
+    session:{...session,preRevealTranscript:illustrated},
+    illustrated:drawings.length>0,
     ...(snapshot?.protocol?.id === "telepathic-protocol" ? { events: await repository.listSessionEvents(session.id), sessionLanguage: snapshot.sessionLanguage } : {}),
     revealText: reveal?.text ?? "",
     revealFilesMarkdown: revealFilesMarkdown(reveal),
@@ -73,6 +88,7 @@ export async function exportSessionRecord(
     },
   }) + (withThinking ? await thinkingAppendix(await sessionThinkingRows(repository,session,language),language==="pl") : "");
   const files: ExportTextFile[] = [
+    ...images,
     { relativePath: "complete_session.md", content: completeSession },
   ];
   const manifestHash = await sha256Text(completeSession);

@@ -73,3 +73,30 @@ describe("complete session export", () => {
     expect(extra.files[0].content).not.toContain("OTHER_PRIVATE");
   });
 });
+
+it("places only accepted sketches at the original offsets in both Markdown variants",async()=>{
+  const svg=await import("../sessions/svgSketch");
+  const png=vi.spyOn(svg,"sketchPng").mockResolvedValue("data:image/png;base64,TEST");
+  const session={id:"s",sessionCode:"RVH-S",state:"Completed",runType:"automatic",preRevealTranscript:"A1\n\nB2",postRevealTranscript:""};
+  const repository={
+    listRvSessions:async()=>[session],getReveal:async()=>null,listJudgeScores:async()=>[],listTargetClarifications:async()=>[],
+    listWorkspaces:async()=>[],listProfiles:async()=>[],recordExport:async()=>{},
+    getSessionSnapshot:async()=>({svgSketches:true,protocol:{id:"full-rcp",version:"1"}}),
+    listSessionEvents:async()=>[2,3].map(phase=>({eventType:"RCP_SVG",sessionId:"s",metadata:{phase,offset:2,passIndex:1,
+      thinkingId:"rv:s-svg-1-2",svg:phase===2?'<svg><circle cx="4" cy="5" r="2"/></svg>':""}}))
+  } as unknown as AppRepository;
+  rememberThinking("rv:s-svg-1-2","openrouter",{content:"svg",reasoningContent:"secretSketch"});
+  try {
+    for(const fmt of ["png","svg"] as const) for(const thinking of [false,true]){
+      await exportSessionRecord(repository,"w","s","en","folder",new Date(),thinking,fmt);
+      const files=writeExportPackage.mock.calls.at(-1)![0].files;
+      const md=files.at(-1).content;
+      expect(md).toMatch(/A1[\s\S]+Sketch after phase 2[\s\S]+B2/);
+      expect(md).not.toContain("Sketch after phase 3");
+      expect(md.includes("secretSketch")).toBe(thinking);
+      expect(md).toContain(fmt==="svg"?"```svg":"(drawings/phase-2-1.png)");
+      if(fmt==="png") expect(files[0]).toEqual({relativePath:"drawings/phase-2-1.png",content:"data:image/png;base64,TEST"});
+    }
+    expect(session.preRevealTranscript).toBe("A1\n\nB2");
+  } finally {png.mockRestore();}
+});

@@ -1,3 +1,5 @@
+import { sketches } from "../sessions/svgSketch";
+import { PhaseSketch } from "./PhaseSketch";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { buildBlindTranscriptBlocks } from "../sessions/blindDisplay";
 import { hasCompleteEventCoverage } from "../sessions/blindTranscriptEvidence";
@@ -17,6 +19,12 @@ export function BlindTranscriptRecord({ events, fallbackTranscript, interfaceLan
   liveSnapshot?: boolean;
 }) {
   const blocks = buildBlindTranscriptBlocks(events, interfaceLanguage);
+  const byKey=new Map(blocks.map(b=>[b.key,[] as ReturnType<typeof sketches>]));
+  let last="";
+  for(const event of events){
+    if(byKey.has(event.id)) last=event.id;
+    if(event.eventType==="RCP_SVG") byKey.get(last)?.push(...sketches([event]));
+  }
   const hasStoredTranscript = Boolean(fallbackTranscript.trim());
   const completeEventCoverage = hasCompleteEventCoverage(events, fallbackTranscript, sessionLanguage);
   const showLegacyFallback = hasStoredTranscript && !completeEventCoverage;
@@ -48,6 +56,7 @@ export function BlindTranscriptRecord({ events, fallbackTranscript, interfaceLan
       {block.note && <p className="blind-transcript-instruction-note">{block.note}</p>}
       <ThinkingBlock id={block.thinkingId} />
       <SafeMarkdown content={block.content} />
+      {byKey.get(block.key)?.map(item=><PhaseSketch key={item.key} item={item} pl={interfaceLanguage==="pl"}/>)}
     </section>)}
   </div>;
 }

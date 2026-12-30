@@ -1,7 +1,7 @@
 import { displayThinking } from "../providers/displayThinking";
 import { hasSavedThinking, loadThinking } from "../providers/thinkingHistory";
 
-export type ThinkingRef = {id?: string; label: string};
+export type ThinkingRef = {svg?:boolean; id?: string; label: string};
 export function availableThinking(rows: ThinkingRef[]) {
   return rows.some(({id}) => displayThinking(id) || hasSavedThinking(id));
 }

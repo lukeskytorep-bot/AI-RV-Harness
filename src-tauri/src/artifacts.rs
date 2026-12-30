@@ -201,6 +201,21 @@ pub fn write_export_package(app: tauri::AppHandle, request: WriteExportRequest) 
     Ok(WriteExportResponse { directory: directory.to_string_lossy().to_string() })
 }
 
+fn decode_sketch_png(content: &str) -> Result<Vec<u8>, String> {
+    let encoded = content.strip_prefix("data:image/png;base64,").ok_or("missing PNG prefix")?;
+    let bytes = BASE64.decode(encoded).map_err(|_| "invalid PNG encoding".to_string())?;
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
+        return Err("invalid PNG header".to_string());
+    }
+    Ok(bytes)
+}
+
+#[test]
+fn rejects_text_disguised_as_sketch_png() {
+    assert!(decode_sketch_png("data:image/png;base64,SGVsbG8=").is_err());
+    assert!(decode_sketch_png("data:image/svg+xml;base64,SGVsbG8=").is_err());
+}
+
 fn write_export_contents(app: &tauri::AppHandle, request: &WriteExportRequest, directory: &Path) -> Result<(), String> {
     let mut total_text_bytes = 0usize;
     for file in &request.files {
@@ -214,7 +229,12 @@ fn write_export_contents(app: &tauri::AppHandle, request: &WriteExportRequest, d
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        fs::write(destination, file.content.as_bytes()).map_err(|error| error.to_string())?;
+        if file.relative_path.starts_with("drawings/phase-") && file.relative_path.ends_with(".png") {
+            let bytes = decode_sketch_png(&file.content)?;
+            fs::write(destination, bytes).map_err(|error| error.to_string())?;
+        } else {
+            fs::write(destination, file.content.as_bytes()).map_err(|error| error.to_string())?;
+        }
     }
     if !request.artifact_copies.is_empty() {
         let managed_root = managed_artifact_root(app)?;

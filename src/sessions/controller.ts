@@ -11,6 +11,7 @@ import { assertFocusPassesComplete, focusFeedbackIntroduction, focusTranscriptCo
 import { resolveGenerationSettings } from "../providers/capabilities";
 import { sha256Text } from "../application/sha256";
 import { assertCapturedMonitorConnection, monitorConnectionIdentity } from "./monitorConnectionIdentity";
+import { drawPhase } from "./rcpSketch";
 import { createProviderChatExecutor, providerChatOnce } from "../providers/requestExecutor";
 import type { OperationKind } from "../providers/operationResourceProfiles";
 import { ProviderCallError } from "../providers/providerError";
@@ -68,6 +69,7 @@ type SessionRepository = Pick<
 > & Partial<Pick<AppRepository, "appendSessionEventWithProviderState" | "getSessionSnapshot" | "getRvSession">>;
 
 export interface AutomaticRcpRunInput {
+  svgSketches?: true;
   targetCodeMode?: TargetCodeMode;
   /** Frozen ordinary-Research policy from Experiment Lock; never read live from Profile. */
   researchTargetCodePolicy?: import("./rcpTargetCode").RcpTargetCodePolicy;
@@ -406,6 +408,7 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
     ? (input.repository.getSessionSnapshot ? (await input.repository.getSessionSnapshot(input.resumeSession.id))?.monitor?.generationSettings : undefined) ?? {}
     : newRunGenerationSettings(input.monitor.providerConfig, {})) : undefined;
   const snapshot: SessionSnapshot = {
+    ...(input.svgSketches ? { svgSketches: true } : {}),
     schemaVersion: 4,
     ...focusSnapshotFields(sessionFocus,input.providerConfig,input.model),
     ...(rcpProfileTargetCode ? { rcpProfileTargetCode } : {}),
@@ -795,6 +798,12 @@ async function runAutomaticRcpSessionOwned(input: AutomaticRcpRunInput): Promise
           input.onStreamPreview?.(null);
           if (stopAfterSanitizedAnthropicDeepening) return stop(ANTHROPIC_SANITIZED_TURN_AUTO_STOP_REASON);
         }
+      }
+      if (input.svgSketches && !researchRun && (input.operationKind ?? "rv_session_viewer")==="rv_session_viewer"
+          && phase>=2 && phase<=4 && !input.signal?.aborted) {
+        await drawPhase(input,effectiveSettings,sessionId,passIndex,phase,transcript.length,response.content,
+          (usage,ms)=>{ metrics=recordProviderRequest(metrics,usage,ms); });
+        notify(input,sessionId,sessionCode,currentState,transcript,phase,undefined,metrics,startedAtMs);
       }
     }
 

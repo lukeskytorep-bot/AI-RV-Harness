@@ -65,14 +65,14 @@ export function SessionInspection({ repository, workspaceId, sessionId, language
   if (error) return <div className="provider-error">{error}</div>;
   if (!session) return <div className="session-inspection-loading">{pl ? "Wczytywanie sesji…" : "Loading session…"}</div>;
 
-  const exportSession = async (thinking:boolean) => {
+  const exportSession = async (thinking:boolean, format?:"svg"|"png") => {
     const destination = await chooseDirectory(pl ? "Wybierz folder zapisu sesji" : "Choose where to save the session");
     if (!destination) return;
     setExporting(true);
     setError(null);
     setExportPath(null);
     try {
-      setExportPath(await exportSessionRecord(repository, workspaceId, sessionId, language, destination, new Date(), thinking));
+      setExportPath(await exportSessionRecord(repository, workspaceId, sessionId, language, destination, new Date(), thinking, format));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -81,7 +81,7 @@ export function SessionInspection({ repository, workspaceId, sessionId, language
   };
 
   return <section className="session-inspection">
-    <header><div><small>{session.sessionCode}</small><h3>{pl ? "Pełny zapis sesji" : "Complete session record"}</h3></div><div className="session-inspection-actions"><ExportMenu key={sessionId} pl={pl} label={pl?"Zapisz sesję":"Save session"} disabled={!isTauriRuntime() || exporting} rows={()=>sessionThinkingRows(repository,session,language)} save={t=>void exportSession(t)}/><span className={`status-chip ${session.state === "Completed" ? "ready" : "next"}`}>{session.state}</span></div></header>
+    <header><div><small>{session.sessionCode}</small><h3>{pl ? "Pełny zapis sesji" : "Complete session record"}</h3></div><div className="session-inspection-actions"><ExportMenu key={sessionId} pl={pl} label={pl?"Zapisz sesję":"Save session"} disabled={!isTauriRuntime() || exporting} rows={()=>sessionThinkingRows(repository,session,language)} save={(t,fmt)=>void exportSession(t,fmt)}/><span className={`status-chip ${session.state === "Completed" ? "ready" : "next"}`}>{session.state}</span></div></header>
     {exportPath && <div className="storage-success">{pl ? "Sesję zapisano" : "Session saved"}: {exportPath}</div>}
     {snapshot && <dl className="session-inspection-meta"><div><dt>{pl ? "Protokół" : "Protocol"}</dt><dd>{snapshot.protocol.id} · {snapshot.protocol.version}</dd></div><div><dt>{pl ? "Model" : "Model"}</dt><dd>{snapshot.modelRoute}</dd></div><div><dt>{pl ? "Język" : "Language"}</dt><dd>{snapshot.sessionLanguage.toUpperCase()}</dd></div></dl>}
     <article><h4><LockKeyhole size={15} />{pl ? "Zapieczętowana część ślepa — dokładne polecenia i odpowiedzi" : "Sealed blind record — exact instructions and responses"}</h4><BlindTranscriptRecord events={events} fallbackTranscript={session.preRevealTranscript} interfaceLanguage={language} sessionLanguage={snapshot?.sessionLanguage} /></article>

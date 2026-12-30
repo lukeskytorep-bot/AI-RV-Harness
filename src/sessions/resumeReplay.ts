@@ -38,6 +38,7 @@ export function isRecoverableProviderInterruption(session: RvSession, events: Se
   if (["uncertain", "finished_rejected", "exhausted", "authorized"].includes(decision.kind)) return true;
   const stop = [...events].reverse().find((event) => event.eventType === "SESSION_STOPPED");
   const reason = stop?.content?.toLowerCase() ?? "";
+  if (/user stop/.test(reason) && snapshot?.svgSketches && events.filter(e=>e.sequenceNumber<(stop?.sequenceNumber??0)).at(-1)?.eventType==="RCP_SVG_INTERRUPTED") return true;
   if (/user stop/.test(reason) && events.some(event=>event.eventType==="FOCUS_PASS_STARTED")) return true;
   if (!reason || /user stop|cost limit|content[_ -]?filter|safety|blocked|api key|credential|unauthorized|forbidden|context length|invalid model|route mismatch/.test(reason)) return false;
   const stopSequence = stop?.sequenceNumber ?? Number.POSITIVE_INFINITY;

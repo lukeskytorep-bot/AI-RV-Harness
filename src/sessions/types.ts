@@ -130,6 +130,7 @@ export type SessionContinuationRouteSnapshot =
     };
 
 export interface SessionSnapshot {
+  svgSketches?: true;
   /** Reserved B1 metadata contract; native generation remains unavailable. Legacy absence is unchanged. */
   nativeConnection?: import("../providers/nativeConnectionIdentity").NativeConnectionSnapshot;
   telepathicProfileTargetCode?: import("./telepathicTargetCode").TelepathicTargetCodeSnapshot;

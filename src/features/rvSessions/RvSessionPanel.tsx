@@ -255,7 +255,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
       if (!cancelled) setLiveBlindEvents({ sessionId: requestedSessionId, events: [] });
     });
     return () => { cancelled = true; };
-  }, [repository, progress?.sessionId, progress?.state, progress?.transcript, progress?.pendingMonitorInstruction?.invocationId]);
+  }, [repository, progress?.sessionId, progress?.state, progress?.transcript, progress?.metrics?.requestCount, progress?.pendingMonitorInstruction?.invocationId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -578,6 +578,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
         return result;
       }
       const result = await runAutomaticRcpSession({
+        ...(executionScope==="single" && protocol==="rcp" ? {svgSketches:true as const} : {}),
         repository,
         workspaceId: workspace.id,
         profileId: profile.id,
@@ -887,7 +888,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
         setProtocol("rcp");
         const current = getFullRcp(snapshot.sessionLanguage);
         const resource: ProtocolResource = { ...current, content: snapshot.protocol.fullContent, contentSha256: snapshot.protocol.contentSha256 };
-        result = await runAutomaticRcpSession({ repository: runRepository, workspaceId: workspace.id, profileId: profile.id, providerConfig, model: viewerModel, protocol: resource, ...capturedCode.restartOptions, sessionLanguage: snapshot.sessionLanguage, requestedSettings: snapshot.generationSettings.requested, sessionFocus: snapshot.sessionFocus, viewerNotes: snapshot.viewerNotes, aiIsBeDisplayName: snapshot.identities?.aiIsBeDisplayName, humanIsBeDisplayName: snapshot.identities?.humanIsBeDisplayName, ...(viewerPrompt ? { rvSystemPrompt: viewerPrompt } : {}), ...(capturedSpecialTask ? { specialTask: capturedSpecialTask } : {}), ...(capturedTarget ? { automaticTarget: capturedTarget } : {}), ...(capturedAutomaticReveal ? { capturedAutomaticReveal } : {}), ...(monitor ? { monitor } : {}), ...(resume ? { resumeSession: session, ...(snapshot.continuationRoute ? { resumeContinuationRoute: snapshot.continuationRoute } : {}) } : {}), ...(runChat ? { chat: runChat } : {}), signal: controller.signal, maxRetries: settings.maxRetries, requestTimeoutMs: settings.requestTimeoutMs, sessionCodePrefix: settings.sessionCodePrefix, streamWorkflowContext: "rv_session", onStreamPreview: setStreamPreview, onProgress: setProgress });
+        result = await runAutomaticRcpSession({ svgSketches:snapshot.svgSketches, repository: runRepository, workspaceId: workspace.id, profileId: profile.id, providerConfig, model: viewerModel, protocol: resource, ...capturedCode.restartOptions, sessionLanguage: snapshot.sessionLanguage, requestedSettings: snapshot.generationSettings.requested, sessionFocus: snapshot.sessionFocus, viewerNotes: snapshot.viewerNotes, aiIsBeDisplayName: snapshot.identities?.aiIsBeDisplayName, humanIsBeDisplayName: snapshot.identities?.humanIsBeDisplayName, ...(viewerPrompt ? { rvSystemPrompt: viewerPrompt } : {}), ...(capturedSpecialTask ? { specialTask: capturedSpecialTask } : {}), ...(capturedTarget ? { automaticTarget: capturedTarget } : {}), ...(capturedAutomaticReveal ? { capturedAutomaticReveal } : {}), ...(monitor ? { monitor } : {}), ...(resume ? { resumeSession: session, ...(snapshot.continuationRoute ? { resumeContinuationRoute: snapshot.continuationRoute } : {}) } : {}), ...(runChat ? { chat: runChat } : {}), signal: controller.signal, maxRetries: settings.maxRetries, requestTimeoutMs: settings.requestTimeoutMs, sessionCodePrefix: settings.sessionCodePrefix, streamWorkflowContext: "rv_session", onStreamPreview: setStreamPreview, onProgress: setProgress });
       } else {
         setProtocol("custom");
         const saved = JSON.parse(snapshot.protocol.fullContent) as { systemPrompt?: string; steps: string[] };
@@ -945,7 +946,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
     setRecentSessions((await repository.listRvSessions(workspace.id)).filter((session) => !session.researchProjectId));
   };
 
-  const saveCurrentSession = async (id:string, thinking:boolean) => {
+  const saveCurrentSession = async (id:string, thinking:boolean, format?:"svg"|"png") => {
     if (!repository || !id || sessionExportBusy) return;
     const destination = await chooseDirectory(copy.chooseSessionExportFolder);
     if (!destination) return;
@@ -953,7 +954,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
     setRunError(null);
     setSessionExportPath(null);
     try {
-      setSessionExportPath({id, path:await exportSessionRecord(repository, workspace.id, id, resolvedLanguage, destination, new Date(), thinking)});
+      setSessionExportPath({id, path:await exportSessionRecord(repository, workspace.id, id, resolvedLanguage, destination, new Date(), thinking, format)});
     } catch (cause) {
       setRunError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -1123,7 +1124,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
               {executionScope === "single" && <JudgeEvaluation readOnly={Boolean(endedSessions[progress.sessionId]) || ownership.unavailable} copy={copy} repository={repository} sessionId={progress.sessionId} language={resolvedLanguage} models={allModels} providerConfigs={providerConfigs} profile={profile} defaultModelKey={resolveRoleDefault(profile, "judge", providerConfigs, allModels)} maxRetries={settings.maxRetries} timeoutMs={settings.requestTimeoutMs} onCompleted={() => { setProgress((current) => current ? { ...current, state: "Completed" } : current); void repository?.listRvSessions(workspace.id).then((sessions) => setRecentSessions(sessions.filter((session) => !session.researchProjectId))); }} />}
               {executionScope === "single" && progress.state === "Revealed" && !endedSessions[progress.sessionId] && <button disabled={ownership.unavailable || endingSession!==null || postRevealBusy} className="secondary-button save-only-button" onClick={() => void completeWithoutEvaluation()}>{copy.saveOnly}</button>}
               {executionScope === "single" && <div className="session-export-action"><ExportMenu key={progress.sessionId} pl={settings.interfaceLanguage==="pl"} label={sessionExportBusy ? copy.savingSession : copy.saveSession}
-                disabled={!isTauriRuntime() || sessionExportBusy} save={t=>void saveCurrentSession(progress.sessionId,t)}
+                disabled={!isTauriRuntime() || sessionExportBusy} save={(t,fmt)=>void saveCurrentSession(progress.sessionId,t,fmt)}
                 rows={async()=>{if(!repository)return [];const item=(await repository.listRvSessions(workspace.id)).find(s=>s.id===progress.sessionId);return item?sessionThinkingRows(repository,item,resolvedLanguage):[];}}/>{sessionExportPath?.id===progress.sessionId && <div className="storage-success">{copy.sessionExported}: {sessionExportPath.path}</div>}</div>}
             </>}
             {progress.state === "Interrupted" && !endedSessions[progress.sessionId] && <><div className="provider-error"><CircleStop size={16} /><span><strong>{copy.interrupted}</strong>{recoverableSessions[progress.sessionId] ? <><small>{settings.interfaceLanguage === "pl" ? "Provider modelu nie zwrócił kompletnej odpowiedzi. Dotychczasowy przebieg został zapisany i można go kontynuować." : "The model provider did not return a complete response. The completed portion was saved and can be continued."}</small>{progress.stopReason && <details><summary>{settings.interfaceLanguage === "pl" ? "Szczegół techniczny" : "Technical detail"}</summary>{progress.stopReason}</details>}</> : progress.stopReason ? ` · ${progress.stopReason}` : ""}</span></div>{recoverableSessions[progress.sessionId] && (() => { const interruptedSession = recentSessions.find((item) => item.id === progress.sessionId); return interruptedSession ? <div className="session-resume-actions"><button className="primary-button" disabled={ownership.unavailable || endingSession!==null || sessionRunning || batchRunning || postRevealBusy} onClick={() => void runCapturedSession(interruptedSession, true)}>{settings.interfaceLanguage === "pl" ? "Kontynuuj sesję" : "Continue session"}</button><button className="secondary-button" disabled={ownership.unavailable || endingSession!==null || sessionRunning || batchRunning || postRevealBusy} onClick={() => void runCapturedSession(interruptedSession, false)}>{settings.interfaceLanguage === "pl" ? "Rozpocznij ponownie" : "Start again"}</button></div> : null; })()}</>}
@@ -1255,7 +1256,7 @@ export function RvSessionPanel({ copy, settings, profile, profiles = [], workspa
             return <div key={session.id}>
               <div className="recent-session-row"><button className="recent-session-open" disabled={incomplete} onClick={() => void loadStoredSession(session)}><span><strong>{session.sessionCode}</strong><small>{ended?(settings.interfaceLanguage==="pl"?"Zakończona przez użytkownika":"Ended by user"):session.state}{historyFocusCounts[session.id] ? ` · ${historyFocusCounts[session.id]} ${settings.interfaceLanguage === "pl" ? (historyFocusCounts[session.id] === 1 ? "sesja" : "sesje") : (historyFocusCounts[session.id] === 1 ? "session" : "sessions")}` : ""}</small></span><ChevronRight size={13} /></button><ExportMenu pl={settings.interfaceLanguage==="pl"} label={copy.saveSession+" · "+session.sessionCode}
                 disabled={!isTauriRuntime() || sessionExportBusy || !["Revealed","Completed"].includes(session.state)}
-                rows={()=>repository?sessionThinkingRows(repository,session,resolvedLanguage):[]} save={t=>void saveCurrentSession(session.id,t)}
+                rows={()=>repository?sessionThinkingRows(repository,session,resolvedLanguage):[]} save={(t,fmt)=>void saveCurrentSession(session.id,t,fmt)}
                 archive={{action:()=>void archiveStoredSession(session), disabled:ownership.unavailable || endingSession!==null || incomplete || sessionRunning || batchRunning || postRevealBusy}}/></div>
               {sessionExportPath?.id===session.id && <small role="status" style={{overflowWrap:"anywhere"}}>{copy.sessionExported}: {sessionExportPath.path}</small>}
               {incomplete && <div className="session-recovery"><small>{recovery ? (settings.interfaceLanguage === "pl" ? "Znaleziono bezpieczny checkpoint Protokołu Telepatycznego." : "A safe Telepathic Protocol checkpoint was found.") : copy.recoveryRequired}</small>{recovery && <button disabled={ownership.unavailable || endingSession!==null || sessionRunning || batchRunning || postRevealBusy} onClick={() => void resumeTelepathicSession(session)}>{recoveryLabel}</button>}<button disabled={ownership.unavailable || endingSession!==null || sessionRunning || batchRunning || postRevealBusy} onClick={() => void preserveInterrupted(session)}>{copy.markInterrupted}</button></div>}

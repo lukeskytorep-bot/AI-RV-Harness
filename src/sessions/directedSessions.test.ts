@@ -12,7 +12,7 @@ import type { CustomProtocolVersion } from "../protocols/types";
 import { runAutomaticRcpSession, submitExternalReveal } from "./controller";
 import { runAutomaticRvLiteSession } from "./rvLiteController";
 import { runAutomaticCustomSession } from "./customController";
-import { createSessionReplay } from "./resumeReplay";
+import { createSessionReplay, isRecoverableProviderInterruption } from "./resumeReplay";
 import { focusOpening, validateSessionFocus, type SessionFocusPlan } from "./sessionFocus";
 import { reconstructAcceptedBlindTranscript } from "../components/BlindTranscriptRecord";
 import { runOrdinaryBatch } from "./batch";
@@ -224,4 +224,48 @@ it.each(["core", "extended"] as const)("without-code %s retains frozen mode thro
  const replay=await createSessionReplay({repository:restored,session,events:await restored.listSessionEvents(session.id),liveChat:async({messages})=>{expect(JSON.stringify(messages)).not.toContain(code);calls++;return response(calls);}});
  const final=await runner(kind,replay.repository,{...extra,targetCodeMode:"with_code",resumeSession:session,resumeContinuationRoute:snapshot.continuationRoute,chat:replay.chat});
  expect(final.state).toBe("AwaitingReveal");expect(final.sessionCode).toBe(code);expect(final.transcript).not.toContain(code);expect((await restored.getSessionSnapshot(session.id))?.profileTargetCode?.policy.mode).toBe("without_code");
+});
+
+it.each([false,true])("resumes a stopped sketch without replaying completed sketches, double Focus=%s",async doubled=>{
+  const {repository}=setup();
+  const controller=new AbortController();
+  const opts={svgSketches:true,sessionFocus:doubled?plan:undefined};
+  let viewers=0;
+  const calls:number[]=[];
+  const chat=async({messages}:{messages:ProviderMessage[]})=>{
+    if(!messages[0].content.includes("Sketch only spatial")) return {content:"Evidence "+(++viewers),usage:{}};
+    calls.push(viewers);
+    if(calls.length===2) controller.abort();
+    return {content:'<svg><circle cx="20" cy="20" r="10"/></svg>',usage:{}};
+  };
+  const stopped=await runner("rcp",repository,{...opts,chat,signal:controller.signal});
+  expect(stopped.state).toBe("Interrupted");
+  const session=(await repository.listRvSessions("w"))[0],snapshot=(await repository.getSessionSnapshot(session.id))!;
+  const events=await repository.listSessionEvents(session.id);
+  expect(isRecoverableProviderInterruption(session,events,snapshot)).toBe(true);
+  const replay=await createSessionReplay({repository,session,events,liveChat:chat});
+  const result=await runner("rcp",replay.repository,{...opts,resumeSession:session,resumeContinuationRoute:snapshot.continuationRoute,chat:replay.chat});
+  expect(result.state).toBe("AwaitingReveal");
+  expect(calls).toEqual(doubled?[2,3,3,4,8,9,10]:[2,3,3,4]);
+  const all=await repository.listSessionEvents(session.id);
+  expect(all.filter(e=>e.eventType==="VIEWER_RESPONSE").map(e=>e.content)).toEqual(Array.from({length:doubled?12:6},(_,i)=>"Evidence "+(i+1)));
+  expect(all.filter(e=>e.eventType==="RCP_SVG").map(e=>[e.metadata?.passIndex,e.metadata?.phase])).toEqual((doubled?[1,2]:[1]).flatMap(i=>[2,3,4].map(p=>[i,p])));
+});
+
+it("sends an off-canvas sketch back for repair and keeps the clipped replacement",async()=>{
+  const {repository}=setup();
+  let viewers=0;
+  const prompts:string[]=[];
+  const result=await runner("rcp",repository,{svgSketches:true,sessionFocus:undefined,
+    chat:async({messages}:{messages:ProviderMessage[]})=>{
+      if(!messages[0].content.includes("Sketch only spatial")) return {content:"Evidence "+(++viewers),usage:{}};
+      prompts.push(messages[1].content);
+      return {content:'<svg><rect x="'+(prompts.length===1?2000:-10)+'" y="12" width="100" height="100" fill="red"/></svg>',usage:{}};
+    }});
+  expect(prompts).toHaveLength(4);
+  expect(prompts[1]).toContain("No visible drawing");
+  expect(prompts[1]).toContain('x="2000"');
+  expect(result.transcript).not.toContain("No visible drawing");
+  const events=await repository.listSessionEvents(result.sessionId);
+  expect(events.filter(e=>e.eventType==="RCP_SVG" && e.metadata?.svg)).toHaveLength(3);
 });

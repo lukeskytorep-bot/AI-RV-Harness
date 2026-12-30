@@ -7,7 +7,7 @@ type Props = {
   pl: boolean;
   label: string;
   rows: () => ThinkingRef[] | Promise<ThinkingRef[]>;
-  save: (thinking: boolean) => void;
+  save: (thinking: boolean,format?:"svg"|"png") => void;
   disabled?: boolean;
   archive?: { action: () => void; disabled?: boolean; restore?: boolean };
 };
@@ -17,11 +17,13 @@ export function ExportMenu({pl,label,rows,save,disabled,archive}: Props) {
   const panel = useRef<HTMLDivElement>(null);
   const [anchor,setAnchor] = useState<DOMRect>();
   const [status,setStatus] = useState<"loading"|"ready"|"empty"|"error">("loading");
+  const [format,setFormat]=useState<"svg"|"png">();
   const close = () => setAnchor(undefined);
   useEffect(() => {
     if (!anchor) return;
     let active = true;
     if (!disabled) void Promise.resolve().then(rows).then(items => {
+      if(active && items.some(i=>i.svg)) setFormat("svg");
       if (active) setStatus(availableThinking(items) ? "ready" : "empty");
     }).catch(() => { if (active) setStatus("error"); });
     const outside = (e:Event) => {
@@ -50,7 +52,7 @@ export function ExportMenu({pl,label,rows,save,disabled,archive}: Props) {
     <button ref={trigger} type="button" className={archive?"icon-button":"secondary-button"}
       style={{width:"fit-content",justifySelf:"end"}} aria-label={label} title={label} aria-expanded={!!anchor}
       disabled={disabled && (!archive || archive.disabled)}
-      onClick={e=>{setStatus("loading");setAnchor(anchor?undefined:e.currentTarget.getBoundingClientRect());}}>
+      onClick={e=>{setFormat(undefined);setStatus("loading");setAnchor(anchor?undefined:e.currentTarget.getBoundingClientRect());}}>
       {archive?<MoreHorizontal size={16}/>:<><Download size={14}/>{label}<ChevronDown size={13}/></>}
     </button>
     {anchor && createPortal(<div ref={panel} tabIndex={-1} role="group" aria-label={label}
@@ -59,8 +61,12 @@ export function ExportMenu({pl,label,rows,save,disabled,archive}: Props) {
         width:236,maxWidth:"calc(100vw - 16px)",maxHeight:"calc(100vh - 16px)",overflow:"auto",
         left:Math.max(8,Math.min(innerWidth-244,anchor.right-236)),
         ...(anchor.bottom+205<innerHeight?{top:anchor.bottom+4}:{bottom:Math.max(8,Math.min(innerHeight-205,innerHeight-anchor.top+4))})}}>
-      <button type="button" className="secondary-button" disabled={disabled} onClick={()=>select(()=>save(false))}>{pl?"Zapisz bez Thinking":"Save without Thinking"}</button>
-      <button type="button" className="secondary-button" disabled={disabled||status!=="ready"} onClick={()=>select(()=>save(true))}>
+      {format && <select aria-label={pl?"Format rysunków":"Drawing format"} value={format} onChange={e=>setFormat(e.target.value==="png"?"png":"svg")}>
+        <option value="svg">{pl?"Markdown + kod SVG":"Markdown + SVG code"}</option>
+        <option value="png">Markdown + PNG</option>
+      </select>}
+      <button type="button" className="secondary-button" disabled={disabled||status==="loading"} onClick={()=>select(()=>format?save(false,format):save(false))}>{pl?"Zapisz bez Thinking":"Save without Thinking"}</button>
+      <button type="button" className="secondary-button" disabled={disabled||status!=="ready"} onClick={()=>select(()=>format?save(true,format):save(true))}>
         {pl?"Zapisz z Thinking":"Save with Thinking"}{!disabled && hint && <small> · {hint}</small>}
       </button>
       {archive && <button type="button" className="secondary-button" disabled={archive.disabled} onClick={()=>select(archive.action)}>

@@ -44,3 +44,20 @@ it("deduplicates blocks, reports partial coverage and protects Markdown boundari
   expect(md).toContain("````text");
   await expect(thinkingAppendix([],false)).rejects.toThrow("No Thinking");
 });
+
+it("offers both drawing formats independently of Thinking",async()=>{
+  Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});
+  const host=document.createElement("div");
+  document.body.append(host);
+  const root=createRoot(host);
+  const save=vi.fn();
+  try{
+    await act(async()=>root.render(<ExportMenu pl={false} label="Session" rows={()=>[{svg:true,label:"SVG"}]} save={save}/>));
+    await act(async()=>host.querySelector("button")!.click());
+    const select=document.querySelector<HTMLSelectElement>('[role="group"] select')!;
+    expect(select.value).toBe("svg");
+    await act(async()=>{select.value="png";select.dispatchEvent(new Event("change",{bubbles:true}));});
+    await act(async()=>document.querySelector<HTMLButtonElement>('[role="group"] button')!.click());
+    expect(save).toHaveBeenCalledWith(false,"png");
+  }finally{await act(async()=>root.unmount());host.remove();}
+});

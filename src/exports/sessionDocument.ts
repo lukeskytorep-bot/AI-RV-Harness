@@ -9,6 +9,7 @@ import { renderMarkdownExportDocument } from "./document";
 import type { StandardExportMetadata } from "./document/types";
 
 export interface CompleteSessionMarkdownInput {
+  illustrated?: boolean;
   title: string;
   language: InterfaceLanguage;
   session: RvSession;
@@ -29,7 +30,7 @@ export function renderCompleteSessionMarkdown(input: CompleteSessionMarkdownInpu
   const blind = input.events ? readableBlindTranscript(input.events, input.session.preRevealTranscript, input.sessionLanguage ?? input.language) : input.session.preRevealTranscript;
   const blindRecord = blind === input.session.preRevealTranscript ? blind
     : `${pl ? "> Pełną instrukcję wysłaną Viewerowi pokazano obok polecenia Monitora. Oryginalny zapieczętowany zapis pozostaje niezmieniony." : "> The full instruction sent to the Viewer is shown alongside the Monitor command. The original sealed record remains unchanged."}\n\n${blind}`;
-  const body = `## ${pl ? "Zapieczętowana część ślepa — dokładne polecenia i odpowiedzi" : "Sealed blind record — exact instructions and responses"}
+  const body = `## ${input.illustrated ? (pl?"Część ślepa z dodatkowymi szkicami":"Blind transcript with supplementary sketches") : pl ? "Zapieczętowana część ślepa — dokładne polecenia i odpowiedzi" : "Sealed blind record — exact instructions and responses"}
 
 ${blindRecord.trim() || "—"}
 
