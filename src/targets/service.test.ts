@@ -85,3 +85,23 @@ describe("target service", () => {
   });
 
 });
+
+it.each([
+  ["training", "bundled_factory_training_pack", "factory-training-targets-84", true],
+  ["training", "bundled_factory_training_pack", "factory-training-targets-94", true],
+  ["training", "bundled_factory_training_pack", "factory-training-targets-95", false],
+  ["training", "imported", "factory-training-targets-94", false],
+  ["user", "bundled_factory_training_pack", "factory-training-targets-84", false],
+] as const)("checks historical Reveal eligibility for %s / %s / %s", async (collection, origin, packId, eligible) => {
+  const target = {
+    id: "factory_training_01_01", collection, title: "Original", revealText: "Original reveal",
+    tags: [], createdAt: "now", updatedAt: "now",
+    sourceMetadata: { origin, packId, revealTextPl: "Zapisany opis" },
+  };
+  const original = await buildAutomaticTargetReveal({ ...target, sourceMetadata: {} }, "pl");
+  const current = await buildAutomaticTargetReveal(target, "pl");
+  expect(current.hash).not.toBe(original.hash);
+  expect(await resolveAutomaticTargetRevealForResume(target, "pl", current.hash)).toEqual(current);
+  const resumed = await resolveAutomaticTargetRevealForResume(target, "pl", original.hash);
+  expect(resumed).toEqual(eligible ? original : undefined);
+});

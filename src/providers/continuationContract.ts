@@ -84,35 +84,35 @@ export type MistralAssistantContentChunk =
 
 export type ProviderContinuationState =
   | {
-      schemaVersion: 1;
+      schemaVersion: typeof CONTINUATION_CONTRACT_VERSION;
       transport: "openrouter";
       format: "openrouter-reasoning-details";
       replayFingerprint: ProviderReplayFingerprint;
       reasoningDetails: OpenRouterReasoningDetail[];
     }
   | {
-      schemaVersion: 1;
+      schemaVersion: typeof CONTINUATION_CONTRACT_VERSION;
       transport: "google-native";
       format: "google-thought-parts";
       replayFingerprint: ProviderReplayFingerprint;
       parts: GoogleThoughtPart[];
     }
   | {
-      schemaVersion: 1;
+      schemaVersion: typeof CONTINUATION_CONTRACT_VERSION;
       transport: "anthropic-native";
       format: "anthropic-thinking-blocks";
       replayFingerprint: ProviderReplayFingerprint;
       blocks: AnthropicThinkingBlock[];
     }
   | {
-      schemaVersion: 1;
+      schemaVersion: typeof CONTINUATION_CONTRACT_VERSION;
       transport: "mistral-native";
       format: "mistral-assistant-content";
       replayFingerprint: ProviderReplayFingerprint;
       content: MistralAssistantContentChunk[];
     }
   | {
-      schemaVersion: 1;
+      schemaVersion: typeof CONTINUATION_CONTRACT_VERSION;
       transport: "custom-openai";
       format: "custom-reasoning-content";
       replayFingerprint: ProviderReplayFingerprint;
@@ -120,7 +120,7 @@ export type ProviderContinuationState =
       visibleContent: string;
     }
   | {
-      schemaVersion: 1;
+      schemaVersion: typeof CONTINUATION_CONTRACT_VERSION;
       transport: "zai-direct";
       format: "zai-reasoning-content";
       replayFingerprint: ProviderReplayFingerprint;
@@ -128,7 +128,7 @@ export type ProviderContinuationState =
       visibleContent: string;
     }
   | {
-      schemaVersion: 1;
+      schemaVersion: typeof CONTINUATION_CONTRACT_VERSION;
       transport: "ollama-cloud";
       format: "ollama-thinking-content";
       replayFingerprint: ProviderReplayFingerprint;
@@ -443,7 +443,7 @@ function validateProviderContinuationStateInternal(input: unknown): Continuation
   const structureScan = scanSensitiveStructure(input);
   if (structureScan === "forbidden") return { ok: false, code: "forbidden_sensitive_field", message: "continuation state contains a forbidden sensitive field" };
   if (structureScan === "invalid") return { ok: false, code: "invalid_payload", message: "continuation state contains a cyclic, excessively deep, or otherwise unsupported structure" };
-  if (input.schemaVersion !== 1) return { ok: false, code: "unknown_schema_version", message: "unsupported continuation state schema version" };
+  if (input.schemaVersion !== CONTINUATION_CONTRACT_VERSION) return { ok: false, code: "unknown_schema_version", message: "unsupported continuation state schema version" };
   if (input.transport !== "openrouter" && input.transport !== "google-native" && input.transport !== "anthropic-native" && input.transport !== "mistral-native" && input.transport !== "ollama-cloud" && input.transport !== "custom-openai" && input.transport !== "zai-direct") {
     return { ok: false, code: "unknown_transport", message: "unsupported continuation transport" };
   }
@@ -463,7 +463,7 @@ function validateProviderContinuationStateInternal(input: unknown): Continuation
       if (!item.ok) throw new Error("unreachable OpenRouter detail parse state");
       return item.value;
     });
-    value = { schemaVersion: 1, transport: "openrouter", format: "openrouter-reasoning-details", replayFingerprint: fingerprint, reasoningDetails };
+    value = { schemaVersion: CONTINUATION_CONTRACT_VERSION, transport: "openrouter", format: "openrouter-reasoning-details", replayFingerprint: fingerprint, reasoningDetails };
   } else if (input.transport === "google-native") {
     if (input.format !== "google-thought-parts") return { ok: false, code: "unknown_format", message: "unsupported Google continuation format" };
     if (!exactKeys(input, ["schemaVersion", "transport", "format", "replayFingerprint", "parts"])) return { ok: false, code: "invalid_payload", message: "Google continuation state contains unapproved fields" };
@@ -477,7 +477,7 @@ function validateProviderContinuationStateInternal(input: unknown): Continuation
     if (!googleParts.length || !googleParts.some((part) => part.thought === true || part.thoughtSignature !== undefined)) {
       return { ok: false, code: "invalid_payload", message: "Google continuation state contains no thought or thoughtSignature data" };
     }
-    value = { schemaVersion: 1, transport: "google-native", format: "google-thought-parts", replayFingerprint: fingerprint, parts: googleParts };
+    value = { schemaVersion: CONTINUATION_CONTRACT_VERSION, transport: "google-native", format: "google-thought-parts", replayFingerprint: fingerprint, parts: googleParts };
   } else if (input.transport === "anthropic-native") {
     if (input.format !== "anthropic-thinking-blocks") return { ok: false, code: "unknown_format", message: "unsupported Anthropic continuation format" };
     if (!exactKeys(input, ["schemaVersion", "transport", "format", "replayFingerprint", "blocks"])) return { ok: false, code: "invalid_payload", message: "Anthropic continuation state contains unapproved fields" };
@@ -487,7 +487,7 @@ function validateProviderContinuationStateInternal(input: unknown): Continuation
     const limitError = validateBlockCountAndSize(input.blocks); if (limitError) return limitError;
     const blocks = input.blocks.map(parseAnthropicBlock);
     if (!blocks.length || blocks.some((item) => item === null)) return { ok: false, code: "invalid_payload", message: "invalid Anthropic thinking block" };
-    value = { schemaVersion: 1, transport: "anthropic-native", format: "anthropic-thinking-blocks", replayFingerprint: fingerprint, blocks: blocks as AnthropicThinkingBlock[] };
+    value = { schemaVersion: CONTINUATION_CONTRACT_VERSION, transport: "anthropic-native", format: "anthropic-thinking-blocks", replayFingerprint: fingerprint, blocks: blocks as AnthropicThinkingBlock[] };
   } else if (input.transport === "mistral-native") {
     if (input.format !== "mistral-assistant-content") return { ok: false, code: "unknown_format", message: "unsupported Mistral continuation format" };
     if (!exactKeys(input, ["schemaVersion", "transport", "format", "replayFingerprint", "content"])) return { ok: false, code: "invalid_payload", message: "Mistral continuation state contains unapproved fields" };
@@ -501,7 +501,7 @@ function validateProviderContinuationStateInternal(input: unknown): Continuation
     if (!mistralContent.some((chunk) => chunk.type === "thinking") || !mistralContent.some((chunk) => chunk.type === "text")) {
       return { ok: false, code: "invalid_payload", message: "Mistral continuation state must preserve both thinking and visible text chunks" };
     }
-    value = { schemaVersion: 1, transport: "mistral-native", format: "mistral-assistant-content", replayFingerprint: fingerprint, content: mistralContent };
+    value = { schemaVersion: CONTINUATION_CONTRACT_VERSION, transport: "mistral-native", format: "mistral-assistant-content", replayFingerprint: fingerprint, content: mistralContent };
   } else if (input.transport === "custom-openai") {
     if (input.format !== "custom-reasoning-content") return { ok: false, code: "unknown_format", message: "unsupported Custom thinking format" };
     if (!exactKeys(input, ["schemaVersion", "transport", "format", "replayFingerprint", "reasoningContent", "visibleContent"])) return { ok: false, code: "invalid_payload", message: "unexpected Custom thinking fields" };
@@ -509,7 +509,7 @@ function validateProviderContinuationStateInternal(input: unknown): Continuation
     if (!fingerprint) return { ok: false, code: "invalid_fingerprint", message: "invalid Custom replay fingerprint" };
     if (typeof input.reasoningContent !== "string" || !input.reasoningContent.trim() || typeof input.visibleContent !== "string") return { ok: false, code: "invalid_payload", message: "invalid Custom thinking text" };
     if (safeUtf8Bytes(input.reasoningContent)! > CONTINUATION_LIMITS_V1.maxBlockBytes) return { ok: false, code: "block_too_large", message: "Custom thinking exceeds block limit" };
-    value = { schemaVersion: 1, transport: "custom-openai", format: "custom-reasoning-content", replayFingerprint: fingerprint, reasoningContent: input.reasoningContent, visibleContent: input.visibleContent };
+    value = { schemaVersion: CONTINUATION_CONTRACT_VERSION, transport: "custom-openai", format: "custom-reasoning-content", replayFingerprint: fingerprint, reasoningContent: input.reasoningContent, visibleContent: input.visibleContent };
   } else if (input.transport === "zai-direct") {
     if (input.format !== "zai-reasoning-content") return { ok: false, code: "unknown_format", message: "Unsupported Z.AI reasoning format." };
     if (!exactKeys(input, ["schemaVersion", "transport", "format", "replayFingerprint", "reasoningContent", "visibleContent"])) return { ok: false, code: "invalid_payload", message: "Unexpected Z.AI reasoning fields." };
@@ -517,7 +517,7 @@ function validateProviderContinuationStateInternal(input: unknown): Continuation
     if (!fingerprint) return { ok: false, code: "invalid_fingerprint", message: "Invalid Z.AI replay fingerprint." };
     if (typeof input.reasoningContent !== "string" || !input.reasoningContent.trim() || typeof input.visibleContent !== "string") return { ok: false, code: "invalid_payload", message: "Invalid Z.AI reasoning text." };
     if (new TextEncoder().encode(input.reasoningContent).length > CONTINUATION_LIMITS_V1.maxBlockBytes) return { ok: false, code: "block_too_large", message: "Z.AI reasoning exceeds the block limit." };
-    value = { schemaVersion: 1, transport: "zai-direct", format: "zai-reasoning-content", replayFingerprint: fingerprint, reasoningContent: input.reasoningContent, visibleContent: input.visibleContent };
+    value = { schemaVersion: CONTINUATION_CONTRACT_VERSION, transport: "zai-direct", format: "zai-reasoning-content", replayFingerprint: fingerprint, reasoningContent: input.reasoningContent, visibleContent: input.visibleContent };
   } else {
     if (input.format !== "ollama-thinking-content") return { ok: false, code: "unknown_format", message: "unsupported Ollama continuation format" };
     if (!exactKeys(input, ["schemaVersion", "transport", "format", "replayFingerprint", "content"])) return { ok: false, code: "invalid_payload", message: "Ollama continuation state contains unapproved fields" };
@@ -531,7 +531,7 @@ function validateProviderContinuationStateInternal(input: unknown): Continuation
     if (!mistralContent.some((chunk) => chunk.type === "thinking") || !mistralContent.some((chunk) => chunk.type === "text")) {
       return { ok: false, code: "invalid_payload", message: "Ollama continuation state must preserve both thinking and visible text chunks" };
     }
-    value = { schemaVersion: 1, transport: "ollama-cloud", format: "ollama-thinking-content", replayFingerprint: fingerprint, content: mistralContent };
+    value = { schemaVersion: CONTINUATION_CONTRACT_VERSION, transport: "ollama-cloud", format: "ollama-thinking-content", replayFingerprint: fingerprint, content: mistralContent };
   }
 
   const sizeBytes = safeUtf8Bytes(value);

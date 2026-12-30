@@ -2,9 +2,9 @@ import type { AppRepository } from "../storage/repository";
 import type { TargetRecord } from "./types";
 import type { InterfaceLanguage } from "../types";
 import { FACTORY_TARGET_LOCALIZATION_PACK_ID, FACTORY_TARGET_LOCALIZATION_PACK_VERSION, getBundledTrainingLocalizationPl, validateBundledTrainingLocalizationsPl } from "./bundledLocalization";
+import { FACTORY_TARGET_PACK_ID } from "./factoryPack";
 
-export const LEGACY_FACTORY_TARGET_PACK_ID = "factory-training-targets-84";
-export const FACTORY_TARGET_PACK_ID = "factory-training-targets-94";
+export { LEGACY_FACTORY_TARGET_PACK_ID, FACTORY_TARGET_PACK_ID } from "./factoryPack";
 export const FACTORY_TARGET_PACK_VERSION = "2.0.0";
 /** @deprecated kept for export compatibility */
 export const STARTER_TARGET_PACK_ID = FACTORY_TARGET_PACK_ID;

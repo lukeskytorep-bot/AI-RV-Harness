@@ -1,3 +1,4 @@
+import { isBundledFactoryTarget } from "./factoryPack";
 import type { InterfaceLanguage } from "../types";
 import { getBundledTrainingLocalizationPl } from "./bundledLocalization";
 import type { TargetRecord } from "./types";
@@ -29,9 +30,7 @@ export function localizedTargetRecord(target: TargetRecord, language: InterfaceL
 }
 
 function bundledFactoryPolish(target: TargetRecord) {
-  if (target.collection !== "training"
-    || target.sourceMetadata.origin !== "bundled_factory_training_pack"
-    || !["factory-training-targets-84", "factory-training-targets-94"].includes(String(target.sourceMetadata.packId))) {
+  if (!isBundledFactoryTarget(target)) {
     return undefined;
   }
   try {

@@ -1,3 +1,4 @@
+import { isBundledFactoryTarget } from "./factoryPack";
 import type { AppRepository } from "../storage/repository";
 import { createId } from "../storage/repository";
 import type { RevealArtifactRecord } from "../sessions/types";
@@ -94,9 +95,7 @@ export async function resolveAutomaticTargetRevealForResume(
   const current = await buildAutomaticTargetReveal(target, language);
   if (current.hash === expectedHash) return current;
 
-  if (target.collection === "training"
-    && target.sourceMetadata.origin === "bundled_factory_training_pack"
-    && ["factory-training-targets-84", "factory-training-targets-94"].includes(String(target.sourceMetadata.packId))) {
+  if (isBundledFactoryTarget(target)) {
     const legacy = await buildAutomaticTargetReveal({ ...target, sourceMetadata: {} }, language);
     if (legacy.hash === expectedHash) return legacy;
   }
