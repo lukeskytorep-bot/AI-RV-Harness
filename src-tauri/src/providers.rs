@@ -158,8 +158,18 @@ pub enum CustomOpenAiCompatibilityProfile {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DreamingStage {
+    Review,
+    HypothesesRepair,
+    FieldGuide,
+    ViewerNotes,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderChatRequest {
+    dreaming_stage: Option<DreamingStage>,
     provider: ProviderKind,
     credential_id: String,
     provider_config_id: String,

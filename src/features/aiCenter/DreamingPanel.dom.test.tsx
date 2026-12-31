@@ -42,7 +42,7 @@ it("requires a fresh dry run after a changed guide without asking for a language
     },
   }) as unknown as Awaited<ReturnType<typeof prepareDreaming>>);
   vi.mocked(startPreparedDreaming).mockImplementation(async (_input, preview) => {
-    if (preview.preparation.memory.fieldGuide.sha256 !== guideHash) throw new Error("Run inputs changed");
+    if (preview && preview.preparation.memory.fieldGuide.sha256 !== guideHash) throw new Error("Run inputs changed");
     persist();
     return { id: "saved" } as Awaited<ReturnType<typeof startPreparedDreaming>>;
   });
@@ -64,6 +64,7 @@ it("requires a fresh dry run after a changed guide without asking for a language
     expect(host.querySelector('ol[aria-label="Dreaming stages"]')?.children).toHaveLength(3);
     expect(host.querySelector('aside[aria-label="Dreaming history"]')).not.toBeNull();
     expect(host.querySelector('section[aria-label="Dreaming setup"]')).not.toBeNull();
+    expect(button("Start").disabled).toBe(false);
     await click("Dry run");
     expect(host.querySelector('section[aria-label="Dry run result"]')).not.toBeNull();
     expect(host.textContent).not.toContain("Output is capped at the reported maximum");
@@ -82,14 +83,15 @@ it("requires a fresh dry run after a changed guide without asking for a language
 
     await click("Start");
     expect(persist).toHaveBeenCalledOnce();
-    await act(async () => root.render(<DreamingPanel key="custom"
+    await act(async () => root.render(<DreamingPanel key="openrouter"
       repository={{} as AppRepository} profile={{ id: "p", name: "Profile", createdAt: "t", updatedAt: "t" }}
-      viewers={[{ id: "viewer", provider: "custom_openai", modelDisplayName: "Viewer" } as AiIdentity]}
+      viewers={[{ id: "viewer", provider: "openrouter", modelDisplayName: "Viewer" } as AiIdentity]}
       sessionLanguage="en" interfaceLanguage="en" timeoutMs={120_000}
     />));
     expect(button("Start").disabled).toBe(false);
     await click("Start");
     expect(persist).toHaveBeenCalledTimes(2);
+    expect(startPreparedDreaming).toHaveBeenLastCalledWith(expect.anything(), undefined);
   } finally {
     await act(async () => root.unmount());
     environment.IS_REACT_ACT_ENVIRONMENT = previous;

@@ -422,3 +422,17 @@ describe("I1 effective request envelope", () => {
 
 
 });
+
+it("delegates Dreaming limits to OpenRouter without weakening manual sampling or explicit routing", async () => {
+  const endpointDiscovery = vi.fn().mockRejectedValue(new Error("offline"));
+  const request = { config: openrouter, modelId: "google/gemma-3-27b-it",
+    messages: [{ role: "user" as const, content: "test" }],
+    settings: { ...settings(50176), effective: { maxOutputTokens: 50176, topK: 100, seed: 42 } },
+    endpointDiscovery, providerRouting: { only: ["chosen"], allowFallbacks: false }, dreamingAdvisory: true };
+  const result = await resolveEffectiveRequestEnvelope({ ...request, operationId: "dreaming.field_guide" });
+  expect(result.localStopMessage).toBeUndefined();
+  expect(result.providerRouting).toEqual({ ...request.providerRouting, requireParameters: true });
+  expect(endpointDiscovery).not.toHaveBeenCalled();
+  const ordinary = await resolveEffectiveRequestEnvelope({ ...request, operationId: "conversation" });
+  expect(ordinary.localStopMessage).toBeTruthy();
+});

@@ -6,6 +6,7 @@ vi.mock("../storage", () => ({ isTauriRuntime: () => true }));
 vi.mock("./debug", () => ({ recordProviderDebug: vi.fn(), detailedProviderDiagnosticsEnabled: () => false }));
 
 import { normalizeModelDiscovery, resolveGenerationSettings } from "./capabilities";
+import { executeProviderChat } from "./requestExecutor";
 import { providerChatAttempt } from "./native";
 import type { ProviderConfig, GenerationSettings } from "./types";
 
@@ -123,4 +124,20 @@ describe("DIRECT-6.1 exact GPT-6 Chat Completions routes", () => {
       expect(bridge.invoke).not.toHaveBeenCalled();
     });
   }
+});
+
+it.each([
+  ["dreaming.review", true, "review"], ["dreaming.field_guide", true, "field_guide"],
+  ["dreaming.viewer_notes", true, "viewer_notes"], ["dreaming.hypotheses_repair", true, "hypotheses_repair"],
+  ["dreaming.review", false, undefined], ["dreaming.invalid", true, undefined],
+  ["training.review", true, undefined], ["conversation", false, undefined],
+] as const)("limits the OpenAI IPC marker to %s (advisory=%s)", async (operationId, dreamingAdvisory, expected) => {
+  const maxOutputTokens = 49152;
+  await executeProviderChat({ config, modelId: "gpt-4o", messages: [{ role: "user", content: "test" }],
+    settings: { requested: { maxOutputTokens }, effective: { maxOutputTokens }, omitted: [] },
+    operationId, dreamingAdvisory, configuredRetries: 0 });
+  const calls = bridge.invoke.mock.calls.filter(([cmd]) => cmd === "provider_chat");
+  expect(calls).toHaveLength(1);
+  expect(calls[0][1].request.maxOutputTokens).toBe(maxOutputTokens);
+  expect(calls[0][1].request.dreamingStage).toBe(expected);
 });

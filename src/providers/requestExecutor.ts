@@ -50,7 +50,18 @@ export class ProviderExecutionError extends Error {
   }
 }
 
+function openAiDreamingStage(operation?: string): Parameters<typeof providerChatAttempt>[0]["dreamingStage"] {
+  switch (operation) {
+    case "dreaming.review": return "review";
+    case "dreaming.hypotheses_repair": return "hypotheses_repair";
+    case "dreaming.field_guide": return "field_guide";
+    case "dreaming.viewer_notes": return "viewer_notes";
+    default: return undefined;
+  }
+}
+
 export type ProviderChatAttempt = (request: {
+  dreamingStage?: ReturnType<typeof openAiDreamingStage>;
   rvActivity?: RvActivity;
   config: ProviderConfig;
   modelId: string;
@@ -181,6 +192,7 @@ export async function executeProviderChat(input: {
   endpointDiscovery?: OpenRouterEndpointDiscovery;
   capacityProtectedRouting?: boolean;
   requireVerifiedRouting?: boolean;
+  dreamingAdvisory?: boolean;
   streamWorkflowContext?: StreamWorkflowContext;
   onStreamEvent?: (event: ProviderStreamEvent) => void;
   internalOnStreamEvent?: (event: ProviderStreamEvent) => void;
@@ -214,6 +226,7 @@ export async function executeProviderChat(input: {
       : undefined,
     capacityProtectedRouting: input.capacityProtectedRouting,
     requireVerifiedRouting: input.requireVerifiedRouting,
+    dreamingAdvisory: input.dreamingAdvisory,
     streamWorkflowContext: input.streamWorkflowContext,
   });
   const providerRouting = dispatch.providerRouting;
@@ -254,6 +267,8 @@ export async function executeProviderChat(input: {
           : undefined;
         try {
           const response = await attempt({
+            ...(input.config.provider === "openai" && input.dreamingAdvisory
+              ? { dreamingStage: openAiDreamingStage(input.operationId) } : {}),
             ...(input.config.provider === "custom_openai" && input.config.rvActivityHeaders ? { rvActivity: rvActivityFor(input) } : {}),
             config: input.config,
             modelId: input.modelId,

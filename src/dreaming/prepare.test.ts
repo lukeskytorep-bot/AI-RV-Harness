@@ -35,7 +35,7 @@ function fixtures(provider: ProviderConfig["provider"] = "openai") {
     id: "config", provider, label: "Provider", credentialId: "credential",
     credentialFingerprint: "fingerprint", enabled: true, createdAt: "t", updatedAt: "t",
   } satisfies ProviderConfig;
-  const [model] = normalizeModelDiscovery(config, { data: [{ id: "m", context_length: 256_000 }] });
+  const [model] = normalizeModelDiscovery(config, provider === "google" ? { models: [{ name: "models/m" }] } : { data: [{ id: "m", context_length: 256_000 }] });
   model.capabilities = { ...model.capabilities, source: "provider", contextTokens: 256_000, maxOutputTokens: 65_536 };
   const identity = {
     id: "viewer", role: "viewer", profileId: profile.id, providerConfigId: config.id,
@@ -201,7 +201,7 @@ describe("Dreaming preparation", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it("lets a Custom server check unknown limits while respecting reported ceilings", async () => {
+  it("treats unknown and insufficient Custom limits as advisory", async () => {
     const { input, model, addSession } = fixtures("custom_openai");
     addSession("review", "2026-11-25");
     delete model.capabilities.contextTokens;
@@ -210,10 +210,10 @@ describe("Dreaming preparation", () => {
     expect(plan.blockers).toEqual([]);
     expect(plan.preparation.resources.budgets.every(b => b.unconfirmedContext)).toBe(true);
     model.capabilities.maxOutputTokens = 100;
-    expect((await prepareDreaming(input)).blockers).toContain("capacity");
+    expect((await prepareDreaming(input)).blockers).toEqual([]);
     delete model.capabilities.maxOutputTokens;
     model.capabilities.contextTokens = 100;
-    expect((await prepareDreaming(input)).blockers).toContain("capacity");
+    expect((await prepareDreaming(input)).blockers).toEqual([]);
     const retry = plan.preparation.resources.budgets.find(b => b.operation === "review" && b.slot === 1)!;
     model.capabilities.contextTokens = retry.requiredContext - 1;
     const adjusted = await prepareDreaming(input);
@@ -232,18 +232,49 @@ describe("Dreaming preparation", () => {
     expect(preview.blockers).toContain("sources");
   });
 
-  it("blocks unverified capacity and an empty source selection before persisting", async () => {
+  it("requires sources but lets a speculative retry exceed the reported limit", async () => {
     const { input, addSession, model, create } = fixtures();
     expect((await prepareDreaming(input)).blockers).toContain("sources");
+    await expect(startPreparedDreaming(input)).rejects.toThrow("No matching");
     addSession("first", "2026-11-25");
     model.capabilities.maxOutputTokens = 40_000;
     const preview = await prepareDreaming(input);
-    expect(preview.blockers).toEqual(["capacity"]);
-    await expect(startPreparedDreaming(input, preview)).rejects.toThrow();
-    expect(create).not.toHaveBeenCalled();
+    expect(preview.blockers).toEqual([]);
+    expect(preview.preparation.resources.budgets[1]).toMatchObject({ verified: false, effectiveOutputTokens: 49152 });
+    model.capabilities.contextTokens = 5000;
+    await startPreparedDreaming(input, preview);
+    expect(create).toHaveBeenCalledOnce();
   });
 
-  it("verifies endpoint capacity once per discovery and pins only eligible OpenRouter routes", async () => {
+  it.each(["google", "openai", "anthropic", "zai", "deepseek", "mistral", "blackbox", "custom_openai", "ollama_cloud", "openrouter"] as const)(
+    "starts %s without a preview or advertised limits", async provider => {
+      const { input, model, addSession, create } = fixtures(provider);
+      addSession("first", "2026-11-25");
+      delete model.capabilities.contextTokens;
+      delete model.capabilities.maxOutputTokens;
+      const run = await startPreparedDreaming(input);
+      expect(create).toHaveBeenCalledOnce();
+      expect(run.snapshot.preparation?.resources.budgets[1]).toMatchObject({ verified: false, effectiveOutputTokens: 49152 });
+    },
+  );
+
+  it("ignores confidence and parameter order, but checks actual profile preferences", async () => {
+    const { input, model, addSession, create } = fixtures("custom_openai");
+    addSession("first", "2026-11-25");
+    model.capabilities.supportedParameters = ["top_p", "temperature"];
+    model.capabilities.temperature = { supported: true, confidence: "verified" };
+    const plan = await prepareDreaming(input);
+    model.capabilities.temperature.confidence = "unknown";
+    model.capabilities.supportedParameters.reverse();
+    const run = await startPreparedDreaming(input, plan);
+    expect(run.snapshot.preparation?.resources.budgets[0].settings.effective.temperature).toBe(0.9);
+    await expect(startPreparedDreaming({ ...input, profile: {
+      ...input.profile, defaultViewerModelId: model.modelId, defaultViewerTemperature: 0.3,
+    } }, plan)).rejects.toThrow("Run inputs changed");
+    expect(create).toHaveBeenCalledOnce();
+  });
+
+  it("shows OpenRouter endpoint recommendations only in the preview", async () => {
     const { input, addSession } = fixtures("openrouter");
     addSession("first", "2026-11-25");
     vi.mocked(discoverOpenRouterModelEndpoints).mockResolvedValue({
@@ -256,6 +287,9 @@ describe("Dreaming preparation", () => {
     expect(preview.blockers).toEqual([]);
     expect(discoverOpenRouterModelEndpoints).toHaveBeenCalledTimes(1);
     expect(preview.preparation.resources.budgets.every(budget => budget.routing?.only?.join() === "strong")).toBe(true);
+    const saved = await startPreparedDreaming(input, preview);
+    expect(saved.snapshot.preparation!.resources.budgets.every(item => !item.routing)).toBe(true);
+    expect(discoverOpenRouterModelEndpoints).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -265,14 +299,19 @@ describe("DREAM-6 transport acceptance matrix", () => {
     vi.unstubAllGlobals();
   });
 
-  it.each([[10, false], [20, false], [30, false], [10, true]] as const)("runs %i sources with the full lexicon through saved memory, Custom=%s", async (requestedSessions, custom) => {
-    const fixture = fixtures(custom ? "custom_openai" : "openai");
+  it.each([[10, false, undefined], [20, false, undefined], [30, false, undefined], [10, true, undefined], [10, false, "openrouter"], [10, false, "ollama_cloud"], [10, false, "openai"]] as const)("runs %i sources with the full lexicon through saved memory, Custom=%s, low limits=%s", async (requestedSessions, custom, lowLimits) => {
+    const fixture = fixtures(lowLimits ?? (custom ? "custom_openai" : "openai"));
     const { model, config, identity, store, sessions, events, addSession } = fixture;
     model.capabilities.contextTokens = 175_000;
     if (custom) {
       delete model.capabilities.contextTokens;
       delete model.capabilities.maxOutputTokens;
       model.capabilities.source = "compatibility";
+    }
+    if (lowLimits) {
+      model.capabilities.contextTokens = 4096;
+      model.capabilities.maxOutputTokens = 1024;
+      vi.mocked(discoverOpenRouterModelEndpoints).mockRejectedValue(new Error("offline"));
     }
     let writes = Promise.resolve();
     vi.stubGlobal("navigator", { locks: { request: (_name: string, _options: LockOptions, callback: (lock: object) => Promise<unknown>) => {
@@ -315,6 +354,8 @@ describe("DREAM-6 transport acceptance matrix", () => {
     expect(preview.selection.selected).toHaveLength(requestedSessions);
     if (custom) expect(preview.selection.selected.slice(0, 2)).toEqual(["review-01", "review-02"]);
     const run = await startPreparedDreaming(input, preview);
+    if (lowLimits) expect(run.snapshot.preparation!.resources.budgets.every(item => !item.verified)).toBe(true);
+    const discoveryCount = vi.mocked(discoverOpenRouterModelEndpoints).mock.calls.length;
     const delivered: string[] = [];
     const measured: Array<{ step: string; input: number; outputLimit: number }> = [];
     let guideAttempts = 0;
@@ -363,6 +404,7 @@ describe("DREAM-6 transport acceptance matrix", () => {
     });
     const execution = { repository, scope: run.scope, runId: run.id, attempt };
     const review = await executeDreamingReview(execution);
+    expect(vi.mocked(discoverOpenRouterModelEndpoints).mock.calls.length).toBe(discoveryCount);
     expect(review.result?.sourceIds).toEqual(preview.selection.selected);
     expect((await prepareDreaming(input)).preparation.notebook?.content).toBe("PRIVATE-NOTE");
     expect(delivered).toEqual(preview.selection.selected.map((_, i) => "S" + String(i + 1).padStart(2, "0")));

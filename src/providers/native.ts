@@ -128,6 +128,7 @@ export async function discoverOpenRouterModelEndpoints(config: ProviderConfig, m
 
 /** One physical HTTP attempt. Domain code must use requestExecutor instead. */
 export async function providerChatAttempt(input: {
+  dreamingStage?: "review" | "field_guide" | "viewer_notes" | "hypotheses_repair";
   rvActivity?: import("./rvActivity").RvActivity;
   config: ProviderConfig;
   modelId: string;
@@ -203,6 +204,7 @@ export async function providerChatAttempt(input: {
         ...nativeConfig(input.config),
         providerConfigId: input.config.id,
         ...(busy ? { rvRunBusy: true } : {}),
+        ...(provider === "openai" && input.dreamingStage ? { dreamingStage: input.dreamingStage } : {}),
         requestId,
         ...(nativeWorkflowBinding(input.signal) ? { workflowOwnership: nativeWorkflowBinding(input.signal) } : {}),
         modelId: input.modelId,

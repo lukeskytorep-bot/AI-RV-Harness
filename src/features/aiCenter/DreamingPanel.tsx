@@ -184,7 +184,8 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
     setRunning(true);
     setError("");
     try {
-      const execution = { repository, scope: run.scope, runId: run.id, signal: controller.signal };
+      const execution = { repository, scope: run.scope, runId: run.id, signal: controller.signal,
+        onProviderFailure: (message: string) => setError((pl ? "Błąd wywołania · " : "Request failed · ") + message) };
       const progress = await executeDreamingReview({ ...execution, onProgress: setReview });
       setReview(progress);
       if (progress.state === "done") {
@@ -227,10 +228,8 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
       timeoutMs,
     };
     try {
-      if (start && (previewState || selectedViewer.provider === "custom_openai")) {
-        const plan = previewState ?? await prepareDreaming(input);
-        if (plan.blockers.length) { setPreview(plan); return; }
-        const run = await startPreparedDreaming(input, plan);
+      if (start) {
+        const run = await startPreparedDreaming(input, previewState);
         setSaved(run.id);
         setPreview(undefined);
         if (run.snapshot?.preparation?.resources?.reviewProtocol === 1) {
@@ -250,7 +249,6 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
   const blockers = {
     transport: pl ? "Żądanie przekracza limit transportu." : "The request exceeds the transport limit.",
     sources: pl ? "Brak zgodnych ukończonych sesji." : "No matching completed sessions.",
-    capacity: pl ? "Nie udało się potwierdzić wymaganej pojemności kontekstu lub wyjścia dla tej trasy." : "The required context or output capacity could not be verified for this route.",
     snapshot_size: pl ? "Pakiet przekracza limit zapisu. Zmniejsz liczbę sesji." : "The packet exceeds the storage limit. Select fewer sessions.",
   };
   const exclusions = {
@@ -290,9 +288,9 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
     field_guide: "Field Guide", viewer_notes: "Viewer Notes",
   })[operation] ?? operation;
   const failureLabel = (reason: string) => ({
+    capacity: pl ? "Przekroczona pojemność dokumentu" : "Document capacity exceeded",
     invalid_json: pl ? "Nieprawidłowy JSON" : "Invalid JSON",
     invalid_schema: pl ? "Niezgodny format odpowiedzi" : "Invalid response schema",
-    capacity: pl ? "Przekroczona pojemność dokumentu" : "Document capacity exceeded",
     output_limit: pl ? "Osiągnięto limit wyjścia" : "Output limit reached",
     invalid_output: pl ? "Brak poprawnej odpowiedzi" : "Invalid final response",
     provider_failure: pl ? "Błąd dostawcy" : "Provider failure",
@@ -305,6 +303,7 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
     preserved: pl ? "Zachowano poprzednią wersję" : "Previous version preserved",
     conflict: pl ? "Konflikt" : "Conflict",
   };
+  const uncertain = preview?.preparation.resources.budgets.some(item => !item.verified);
   const sourceStatuses = preview?.snapshot.sources?.map(source => preview?.preparation.resources.sourceHistory?.[source.eventId]) ?? [];
   const number = (value: number) => value.toLocaleString(pl ? "pl-PL" : "en-US");
   const phaseState = (stage: "review" | "field_guide" | "viewer_notes") => {
@@ -377,16 +376,15 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
           <div className="dreaming-actions">
             <button className="secondary-button" disabled={!selectedViewer || busy || running} onClick={() => void prepare(false)}><ScanLine size={16} aria-hidden="true" />{pl ? "Próba na sucho" : "Dry run"}</button>
             {running ? <button className="stop-button" onClick={() => reviewAbort.current?.abort(new DreamingCancellation("user_stop"))}><Square size={15} aria-hidden="true" />STOP</button>
-              : <button className="primary-button" disabled={!selectedViewer || busy || (preview ? preview.blockers.length > 0 : selectedViewer.provider !== "custom_openai")} onClick={() => void prepare(true)}><Play size={16} aria-hidden="true" />Start</button>}
+              : <button className="primary-button" disabled={!selectedViewer || busy || running} onClick={() => void prepare(true)}><Play size={16} aria-hidden="true" />Start</button>}
           </div>
-          {!preview && !running && selectedViewer?.provider === "custom_openai" && <p className="dreaming-hint">{pl ? "Start sam sprawdzi dane. Próba na sucho jest opcjonalna. Przy nieznanym limicie serwer może odrzucić żądanie." : "Start checks the data automatically. Dry run is optional. The server may reject a request if its limits are unknown."}</p>}
-          {!preview && !running && selectedViewer?.provider !== "custom_openai" && <p className="dreaming-hint">{pl ? "Najpierw wykonaj próbę na sucho. Start uaktywni się po sprawdzeniu warunków." : "Run a dry check first. Start becomes available after validation."}</p>}
+          {!preview && !running && selectedViewer && <p className="dreaming-hint">{pl ? "Start sam sprawdzi dane. Próba na sucho jest opcjonalna. Przy nieznanym limicie serwer może odrzucić żądanie." : "Start checks the data automatically. Dry run is optional. The server may reject a request if its limits are unknown."}</p>}
           {busy && !running && <p role="status" className="dreaming-hint">{pl ? "Sprawdzanie danych…" : "Checking inputs…"}</p>}
           {error && <p role="alert" className="provider-error dreaming-error">{error}</p>}
         </section>
 
         {preview && <section className="dreaming-card" aria-label={pl ? "Wynik próby na sucho" : "Dry run result"}>
-          <div className="dreaming-card-heading"><ShieldCheck size={19} aria-hidden="true" /><div><h3>{pl ? "Gotowość do Start" : "Readiness"}</h3><p>{preview.blockers.length ? (pl ? "Wymagana uwaga przed rozpoczęciem." : "Review the blockers before starting.") : (pl ? "Warunki przygotowania spełnione." : "Preparation checks passed.")}</p></div><span className={`dreaming-status is-${preview.blockers.length ? "warning" : "success"}`}>{preview.blockers.length ? (pl ? "Sprawdź" : "Review") : (pl ? "Gotowe" : "Ready")}</span></div>
+          <div className="dreaming-card-heading"><ShieldCheck size={19} aria-hidden="true" /><div><h3>{pl ? "Gotowość do Start" : "Readiness"}</h3><p>{preview.blockers.length ? (pl ? "Wymagana uwaga przed rozpoczęciem." : "Review the blockers before starting.") : uncertain ? (pl ? "Nie udało się potwierdzić wszystkich limitów. Możesz rozpocząć Dreaming. Serwer może odrzucić żądanie." : "Some limits could not be confirmed. You can start Dreaming. The provider may reject the request.") : (pl ? "Warunki przygotowania spełnione." : "Preparation checks passed.")}</p></div><span className={`dreaming-status is-${preview.blockers.length || uncertain ? "warning" : "success"}`}>{preview.blockers.length ? (pl ? "Sprawdź" : "Review") : uncertain ? (pl ? "Ostrzeżenie" : "Warning") : (pl ? "Gotowe" : "Ready")}</span></div>
           <div className="dreaming-metrics">
             <div><small>{pl ? "Wybrane sesje" : "Selected sessions"}</small><strong>{preview.selection.selected.length}<span> / {count}</span></strong></div>
             <div><small>{pl ? "Partie źródeł" : "Source batches"}</small><strong>{preview.preparation.resources.sourceBatches.length}</strong></div>
@@ -415,8 +413,9 @@ function DreamingPanelSession({ repository, profile, viewers, selectedViewer, se
           <details className="dreaming-disclosure"><summary>{pl ? "Diagnostyka przygotowania" : "Preparation diagnostics"}</summary>
             <dl className="dreaming-technical"><dt>{pl ? "Trasa" : "Route"}</dt><dd>{preview.snapshot.modelRoute}</dd><dt>{pl ? "Wybrane sesje" : "Selected sessions"}</dt><dd>{preview.selection.selected.length}</dd><dt>{pl ? "Zamrożone zdarzenia dowodowe" : "Frozen evidence events"}</dt><dd>{preview.snapshot.sources?.length ?? 0}</dd><dt>Field Guide ID</dt><dd>{preview.preparation.memory.fieldGuide.versionId ?? "—"}</dd><dt>Viewer Notes ID</dt><dd>{preview.preparation.memory.viewerNotes.versionId ?? "—"}</dd><dt>{pl ? "Maks. tur" : "Max. turns"}</dt><dd>{preview.preparation.resources.maxReviewTurns}</dd></dl>
             {preview.selection.excluded.length > 0 && <p><small>{pl ? "Wykluczenia według przyczyny: " : "Exclusions by reason: "}{Object.keys(exclusions).map(reason => { const count = preview.selection.excluded.filter(item => item.reason === reason).length; return count ? `${exclusions[reason as keyof typeof exclusions]}: ${count}` : null; }).filter(Boolean).join(" · ")}</small></p>}
-            <p>{pl ? "Prognoza obejmuje zapas na odpowiedź i 1024 tokeny marginesu. Przy poprawce wejście uwzględnia maksymalną długość poprzedniej odpowiedzi. Faktyczne zużycie może być niższe." : "Forecasts include an output allowance and a 1,024 token margin. Retry input assumes a maximum-length previous reply. Actual usage may be lower."}</p>
-            <ul className="dreaming-evidence-list">{preview.preparation.resources.budgets.map(budget => <li key={`${budget.operation}:${budget.slot}`}><strong>{operationLabel(budget.operation)} · {pl ? "próba" : "attempt"} {budget.slot + 1}</strong><br />{pl ? "Szacowane wejście" : "Estimated input"} {number(budget.inputTokens)} · {pl ? "Wyjście żądane / efektywne" : "Requested / effective output"} {number(budget.requestedOutputTokens)} / {budget.effectiveOutputTokens == null ? "—" : number(budget.effectiveOutputTokens)} · {pl ? "prognoza z rezerwą" : "forecast including reserve"} {number(budget.requiredContext)}{budget.checkAtDispatch && (pl ? " (do sprawdzenia przed poprawką)" : " (checked before retry)") }{budget.unconfirmedOutput && (pl ? " (ostrzegawczo: niepotwierdzony)" : " (advisory: unconfirmed)")}{!budget.verified && !budget.unconfirmedOutput && !budget.checkAtDispatch && (pl ? " (niepotwierdzony)" : " (unverified)")} · {pl ? "limit czasu" : "timeout"} {Math.round((preview.preparation.route.streamingMode === "streaming" ? budget.timeout.absoluteEmergencyTimeoutMs : budget.timeout.nonStreamingTimeoutMs) / 1000)} s</li>)}</ul>
+            <p>{pl ? "Prognoza obejmuje zapas na odpowiedź i margines bezpieczeństwa. Przy poprawce wejście uwzględnia maksymalną długość poprzedniej odpowiedzi. Faktyczne zużycie może być niższe." : "Forecasts include an output allowance and a safety margin. Retry input assumes a maximum-length previous reply. Actual usage may be lower."}</p>
+            <p>{pl ? "Limity modelu (kontekst / wyjście)" : "Model limits (context / output)"} {preview.preparation.route.capabilities?.contextTokens ?? "—"} / {preview.preparation.route.capabilities?.maxOutputTokens ?? "—"}</p>
+            <ul className="dreaming-evidence-list">{preview.preparation.resources.budgets.map(budget => <li key={`${budget.operation}:${budget.slot}`}><strong>{operationLabel(budget.operation)} · {pl ? "próba" : "attempt"} {budget.slot + 1}</strong><br />{pl ? "Szacowane wejście" : "Estimated input"} {number(budget.inputTokens)} · {pl ? "Wyjście żądane / efektywne" : "Requested / effective output"} {number(budget.requestedOutputTokens)} / {budget.effectiveOutputTokens == null ? "—" : number(budget.effectiveOutputTokens)} · {pl ? "prognoza z rezerwą" : "forecast including reserve"} {number(budget.requiredContext)}{budget.checkAtDispatch && (pl ? " (szacunek poprawki)" : " (retry estimate)") }{budget.unconfirmedOutput && (pl ? " (ostrzegawczo: niepotwierdzony)" : " (advisory: unconfirmed)")}{!budget.verified && !budget.unconfirmedOutput && !budget.checkAtDispatch && (pl ? " (niepotwierdzony)" : " (unverified)")} · {pl ? "margines" : "margin"} {number(budget.requiredContext - budget.inputTokens - budget.requestedOutputTokens)}{budget.diagnostic && <small> · {budget.diagnostic}</small>} · {pl ? "limit czasu" : "timeout"} {Math.round((preview.preparation.route.streamingMode === "streaming" ? budget.timeout.absoluteEmergencyTimeoutMs : budget.timeout.nonStreamingTimeoutMs) / 1000)} s</li>)}</ul>
             <details className="dreaming-disclosure"><summary>{pl ? "Kontrakt przebiegu" : "Run contract"}</summary><pre>{preview.preparation.resources.controllerInstruction}</pre></details>
           </details>
         </section>}

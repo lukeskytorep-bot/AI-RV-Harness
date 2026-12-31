@@ -23,9 +23,6 @@ pub(super) fn validate(request: &ProviderChatRequest) -> Result<(), String> {
     {
         return Err("OpenAI reasoning transport mismatch".into());
     }
-    if contract.is_none() && (effort.is_some() || request.temperature.is_some()) {
-        return Err("Unknown OpenAI model requires automatic reasoning and temperature".into());
-    }
     if let Some(m) = contract {
         if request.temperature.is_some_and(|t| !(0.0..=2.0).contains(&t)) {
             return Err("OpenAI temperature must be between 0 and 2".into());
@@ -40,7 +37,10 @@ pub(super) fn validate(request: &ProviderChatRequest) -> Result<(), String> {
         if !sampling && (request.temperature.is_some() || request.top_p.is_some()) {
             return Err("Set OpenAI temperature and top_p to Auto for this model and effort".into());
         }
-        if request.max_output_tokens.is_some_and(|n| Some(u64::from(n)) > m["output"].as_u64()) {
+        // Only Dreaming delegates the advertised output ceiling to the provider.
+        if request.dreaming_stage.is_none()
+            && request.max_output_tokens.is_some_and(|n| Some(u64::from(n)) > m["output"].as_u64())
+        {
             return Err("OpenAI model output limit exceeded".into());
         }
     }

@@ -19,6 +19,7 @@ export interface DreamingPathBudget {
   requestedOutputTokens: number;
   effectiveOutputTokens: number | null;
   verified: boolean;
+  diagnostic?: string;
   unconfirmedOutput?: true;
   unconfirmedContext?: true;
   checkAtDispatch?: true;

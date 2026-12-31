@@ -113,7 +113,7 @@ export async function readDreamingPreparationInputs(input: DreamingPreparationIn
     memory, lexicon };
 }
 
-export async function prepareDreaming(input: DreamingPreparationInput) {
+export async function prepareDreaming(input: DreamingPreparationInput, mode: "preview" | "start" = "preview") {
   const { repository, profile, language } = input;
   const { scope, viewer, config, model, selection, memory, lexicon }
     = await readDreamingPreparationInputs(input);
@@ -150,13 +150,13 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
       const requestedSettings = newRunGenerationSettings(config, {
         ...profileGenerationDefaults(profile, model), maxOutputTokens: requestedOutputTokens,
       });
-      const capabilities = config.provider === "openrouter"
-        ? { ...model.capabilities, maxOutputTokens: undefined } : model.capabilities;
+      // Advertised output limits inform diagnostics, never silently omit the requested budget.
+      const capabilities = { ...model.capabilities, maxOutputTokens: undefined };
       const settings = resolveGenerationSettings(capabilities, requestedSettings, { provider: config.provider });
       const capacityForecast = await preflightProviderCapacity({
         dreaming: true, config, model, inputTokens, settings, requestedOutputTokens,
         credentialScope: viewer.credentialFingerprint, endpointScope: normalizedViewerBaseUrl(config.baseUrl) ?? "",
-        ...(selection.selected.length ? { discover: id => (discovery ??= discoverOpenRouterModelEndpoints(config, id)) } : {}),
+        ...(mode === "preview" && selection.selected.length ? { discover: id => (discovery ??= discoverOpenRouterModelEndpoints(config, id)) } : {}),
       });
       const timeout = resolveProviderTimeoutPolicy(getOperationResourceProfile(operations[operation]).timeoutClass, input.timeoutMs);
       // Recovery contains the actual previous reply, often much shorter than its maximum.
@@ -171,14 +171,17 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
   };
   let batches = selection.selected.length ? [selection.selected] : [];
   let budgets = await pathBudgets(sourceTokens.reduce((sum, value) => sum + value, 0));
-  const fits = (budget: DreamingPathBudget) => budget.verified || budget.unconfirmedOutput === true || budget.unconfirmedContext === true || budget.checkAtDispatch === true;
-  // With multiple batches, reserve one of the four turns for synthesis.
+  // Partition only by the local context estimate. Discovery and optional retries
+  // must never veto a request or change the execution plan after a dry run.
+  const context = model.capabilities.contextTokens;
+  const reviewFits = (plans: DreamingPathBudget[]) => !context
+    || plans.filter(item => item.operation === "review").every(item => item.requiredContext <= context);
   for (let count = 2; count < DREAMING_MAX_REVIEW_TURNS && selection.selected.length >= count
-    && budgets.filter(budget => budget.operation !== "review").every(fits) && !budgets.every(fits); count++) {
+    && !reviewFits(budgets); count++) {
     const split = splitDreamingSources(selection.selected, sourceTokens, count);
     if (!split) continue;
     const candidateBudgets = await pathBudgets(split.largest);
-    if (candidateBudgets.every(fits)) { batches = split.batches; budgets = candidateBudgets; }
+    if (reviewFits(candidateBudgets)) { batches = split.batches; budgets = candidateBudgets; }
   }
   const renderedContract = [
     controllerInstruction,
@@ -216,21 +219,41 @@ export async function prepareDreaming(input: DreamingPreparationInput) {
     version: 1, language, modelRoute: model.route, sources: selection.sources,
     fieldGuideVersionId: fieldGuide.versionId, viewerNotesVersionId: viewerNotes.versionId, preparation,
   };
-  const blockers: ("sources" | "capacity" | "snapshot_size")[] = [];
+  const blockers: ("sources" | "snapshot_size")[] = [];
   if (!selection.selected.length) blockers.push("sources");
-  if (!budgets.every(fits)) blockers.push("capacity");
   if (selection.selected.length) {
     try { assertDreamingSnapshot(snapshot); } catch { blockers.push("snapshot_size"); }
   }
-  return { scope, selection, snapshot, preparation, blockers };
+  // Compare operator intent independently of discovery. Only the freshly resolved
+  // request is persisted, and this preview key never enters the run or a prompt.
+  const generationIntent = JSON.stringify([
+    profile.credentialProvider, profile.defaultViewerModelId, profile.defaultViewerTemperature,
+    profile.defaultViewerReasoningEffort, profile.defaultViewerCustomTemperatureMode,
+    profile.defaultViewerCustomReasoningMode, profile.defaultViewerOpenRouterSampling,
+    config.customCompatibilityProfile,
+  ]);
+  return { scope, selection, snapshot, preparation, blockers, generationIntent };
 }
 
-export async function startPreparedDreaming(input: DreamingPreparationInput, preview: Awaited<ReturnType<typeof prepareDreaming>>) {
-  const fresh = await prepareDreaming(input);
-  if (preview.blockers.length || fresh.blockers.length
-    || preview.scope.profileId !== fresh.scope.profileId || preview.scope.viewerId !== fresh.scope.viewerId
-    || JSON.stringify(preview.snapshot) !== JSON.stringify(fresh.snapshot)) {
-    throw new Error(input.language === "pl" ? "Dane przebiegu zmieniły się. Wykonaj ponownie próbę na sucho." : "Run inputs changed. Run a new dry run.");
+type Plan = Awaited<ReturnType<typeof prepareDreaming>>;
+
+function executionInputs(plan: Plan) {
+  const { route, resources, ...documents } = plan.preparation;
+  const { capabilities, ...binding } = route;
+  const { controllerInstruction, sourceBatches, budgets: _budgets, ...policy } = resources;
+  return JSON.stringify({ ...plan.snapshot, preparation: {
+    ...documents, binding, policy, generationIntent: plan.generationIntent,
+  } });
+}
+
+export async function startPreparedDreaming(input: DreamingPreparationInput, preview?: Plan) {
+  const fresh = await prepareDreaming(input, "start");
+  const pl = input.language === "pl";
+  if (fresh.blockers.includes("sources")) throw new Error(pl ? "Brak zgodnych ukończonych sesji." : "No matching completed sessions.");
+  if (fresh.blockers.includes("snapshot_size")) throw new Error(pl ? "Nieprawidłowy lub zbyt duży pakiet Dreaming." : "Invalid or oversized Dreaming snapshot.");
+  if (preview && !preview.blockers.length && (preview.scope.profileId !== fresh.scope.profileId
+    || preview.scope.viewerId !== fresh.scope.viewerId || executionInputs(preview) !== executionInputs(fresh))) {
+    throw new Error(pl ? "Dane przebiegu zmieniły się. Sprawdź wybór i naciśnij Start ponownie." : "Run inputs changed. Check your selection and press Start again.");
   }
   return input.repository.dreaming.create(fresh.scope, createId("dreaming"), fresh.snapshot);
 }

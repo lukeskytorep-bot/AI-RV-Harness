@@ -24,6 +24,7 @@ export async function preflightProviderCapacity(input: {
   const requiredContext = config.provider === "openrouter"
     ? envelope.effectiveRequiredContext : inputTokens + requestedOutputTokens + ANALYTICAL_CONTEXT_SAFETY_TOKENS;
   const acceptsText = model.capabilities.inputModalities.includes("text") && model.capabilities.outputModalities.includes("text");
+  let diagnostic: string | undefined;
   let routing: OpenRouterProviderRouting | undefined;
   const custom = config.provider === "custom_openai";
   const { contextTokens, maxOutputTokens, source } = model.capabilities;
@@ -38,6 +39,10 @@ export async function preflightProviderCapacity(input: {
       endpointScope: input.endpointScope, forceCapacityProtection: true, envelope, discover: input.discover,
       existingRouting: input.existingRouting, requireFreshDiscovery: input.requireFreshDiscovery,
     });
+    if (input.dreaming) {
+      const reasons = new Set(result.endpoints.flatMap(endpoint => endpoint.reasons));
+      diagnostic = [result.metadataSource, ...reasons].join(" · ");
+    }
     const selectors = result.mode === "normal"
       ? result.providerRouting?.only ?? result.endpoints.flatMap(endpoint => endpoint.routeTag ? [endpoint.routeTag] : [])
       : result.mode === "verified_fit" ? result.providerRouting?.only ?? [] : [];
@@ -48,7 +53,7 @@ export async function preflightProviderCapacity(input: {
     routing = { ...result.providerRouting, only, allowFallbacks: true };
     verified = only.length > 0;
   }
-  const effectiveOutputTokens = config.provider === "openrouter" && !verified ? null : settings.effective.maxOutputTokens ?? null;
+  const effectiveOutputTokens = config.provider === "openrouter" && !verified && !input.dreaming ? null : settings.effective.maxOutputTokens ?? null;
   // Compatible endpoints can advertise a context window without an output ceiling.
   // Keep the full output reserve and let the endpoint enforce its undisclosed maximum.
   const unconfirmedOutput = custom && acceptsText && contextFits && maxOutputTokens === undefined
@@ -56,6 +61,6 @@ export async function preflightProviderCapacity(input: {
     && effectiveOutputTokens === requestedOutputTokens;
   const unconfirmedContext = input.dreaming && custom && acceptsText && contextTokens === undefined
     && (maxOutputTokens === undefined || outputFits) && effectiveOutputTokens === requestedOutputTokens;
-  return { ...(unconfirmedContext ? { unconfirmedContext: true as const } : {}), requiredContext, effectiveOutputTokens, verified: verified && effectiveOutputTokens === requestedOutputTokens,
+  return { ...(diagnostic ? { diagnostic } : {}), ...(unconfirmedContext ? { unconfirmedContext: true as const } : {}), requiredContext, effectiveOutputTokens, verified: verified && effectiveOutputTokens === requestedOutputTokens,
     ...(unconfirmedOutput ? { unconfirmedOutput: true as const } : {}), ...(routing ? { routing } : {}) };
 }

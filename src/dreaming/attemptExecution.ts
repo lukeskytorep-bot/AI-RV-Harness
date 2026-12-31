@@ -2,12 +2,10 @@ import { inheritAutomaticRun } from "../application/automaticRun";
 import { requireExistingViewerIdentity } from "../aiCenter/viewerIdentitySelection";
 import { normalizedViewerBaseUrl, viewerMemoryScope } from "../aiCenter/viewerIdentityRoute";
 import { sha256Text } from "../application/sha256";
-import { preflightProviderCapacity, streamingTransportMode } from "../providers/capacityPreflight";
-import { resolveGenerationSettings } from "../providers/capabilities";
-import { estimateProviderInputTokens } from "../providers/inputTokenEstimate";
-import { discoverOpenRouterModelEndpoints } from "../providers/native";
+import { streamingTransportMode } from "../providers/capacityPreflight";
+import { providerErrorDetails } from "../providers/providerError";
 import { ANALYTICAL_OUTPUT_INITIAL_TOKENS, ANALYTICAL_OUTPUT_RECOVERY_TOKENS, assertCompleteAnalyticalResponse, isOutputLimitFailure } from "../providers/outputRecovery";
-import { executeProviderChat, type ProviderChatAttempt } from "../providers/requestExecutor";
+import { executeProviderChat, ProviderExecutionError, type ProviderChatAttempt } from "../providers/requestExecutor";
 import { classifyProviderFailure, parseProviderResponseEvidence, providerAttemptOutcomes } from "../providers/responseEvidence";
 import type { ProviderChatResponse, ProviderMessage } from "../providers/types";
 import { runWithStreamingRepetitionGuard } from "../sessions/streamingRepetitionGuard";
@@ -41,37 +39,25 @@ async function currentReviewRoute(repository: AppRepository, run: DreamingReview
   return { config: { ...config, credentialFingerprint: viewer.credentialFingerprint }, model, viewer };
 }
 
-async function preflightAttempt(repository: AppRepository, run: DreamingRun, key: DreamingAttemptKey, messages: ProviderMessage[]) {
+async function resolveAttempt(repository: AppRepository, run: DreamingRun, key: DreamingAttemptKey) {
   const preparation = assertDreamingReviewPlan(run);
-  const { config, model, viewer } = await currentReviewRoute(repository, run);
+  const { config, model } = await currentReviewRoute(repository, run);
   const capacityTokens = key.operation === "field_guide" ? preparation.memory.fieldGuide.capacityTokens : preparation.memory.viewerNotes.capacityTokens;
   const maximum = (key.operation === "review" || key.operation === "hypotheses_repair")
     ? key.slot === 0 ? ANALYTICAL_OUTPUT_INITIAL_TOKENS : ANALYTICAL_OUTPUT_RECOVERY_TOKENS
     : learningObjectOutputAllowance(capacityTokens, key.slot === 2 ? 1 : key.slot, "training_reveal");
   const budget = preparation.resources.budgets.find(item => item.operation === (key.operation === "hypotheses_repair" ? "review" : key.operation) && item.slot === (key.slot === 2 ? 1 : key.slot));
-  if (!budget || (!budget.verified && !budget.unconfirmedOutput && !(config.provider === "custom_openai" && (budget.unconfirmedContext || budget.checkAtDispatch))) || budget.requestedOutputTokens !== maximum || budget.settings.requested.maxOutputTokens !== maximum
-    || (config.provider === "openrouter" && !budget.routing?.only?.length)) {
-    throw new Error("Dreaming output budget was not verified at preparation.");
+  if (!budget || budget.requestedOutputTokens !== maximum || budget.settings.requested.maxOutputTokens !== maximum) {
+    throw new Error("Dreaming output budget does not match the saved plan.");
   }
-  const capabilities = config.provider === "openrouter" ? { ...model.capabilities, maxOutputTokens: undefined } : model.capabilities;
-  const settings = resolveGenerationSettings(capabilities, budget.settings.requested, { provider: config.provider });
-  if (settings.effective.maxOutputTokens !== maximum
-    || JSON.stringify(settings.effective) !== JSON.stringify(budget.settings.effective)) {
-    throw new Error("Dreaming effective model settings changed after preparation.");
+  // The committed request is authoritative even when discovery metadata changes.
+  const settings = structuredClone(budget.settings);
+  if (settings.effective.maxOutputTokens !== maximum) {
+    throw new Error("Dreaming effective output budget does not match the saved plan.");
   }
-  const capacity = await preflightProviderCapacity({
-    dreaming: true, config, model, settings, requestedOutputTokens: maximum,
-    inputTokens: estimateProviderInputTokens(messages).estimatedInputTokens,
-    credentialScope: viewer.credentialFingerprint, endpointScope: config.baseUrl ?? "",
-    ...(config.provider === "openrouter" ? {
-      discover: (id: string) => discoverOpenRouterModelEndpoints(config, id),
-      requireFreshDiscovery: true, existingRouting: budget.routing,
-    } : {}),
-  });
-  const advisory = (budget.unconfirmedOutput || budget.checkAtDispatch || budget.unconfirmedContext) && capacity.unconfirmedOutput
-    || budget.unconfirmedContext && capacity.unconfirmedContext;
-  if (!capacity.verified && !advisory) throw new Error("Dreaming payload no longer fits the frozen provider route.");
-  return { config, modelId: model.modelId, capabilities: model.capabilities, settings, routing: capacity.routing, timeoutMs: preparation.resources.timeoutMs };
+  // Preserve restrictions frozen in older runs. New runs never pin a forecast.
+  const routing = config.provider === "openrouter" ? budget.routing : undefined;
+  return { config, modelId: model.modelId, settings, routing, timeoutMs: preparation.resources.timeoutMs };
 }
 
 function responseReceipt(response: ProviderChatResponse, contractSha256: string) {
@@ -109,6 +95,7 @@ export interface DreamingExecutionInput {
   runId: string;
   signal?: AbortSignal;
   attempt?: ProviderChatAttempt;
+  onProviderFailure?: (message: string) => void;
 }
 
 export async function loadDreamingRun({ repository, scope, runId }: DreamingExecutionInput) {
@@ -142,9 +129,9 @@ export async function dispatchDreamingAttempt(
   if (!input.attempt && !isTauriRuntime()) {
     throw new Error(run.snapshot.language === "pl" ? "Przegląd Dreaming wymaga aplikacji desktopowej." : "Dreaming review requires the desktop app.");
   }
-  let dispatch: Awaited<ReturnType<typeof preflightAttempt>>;
+  let dispatch: Awaited<ReturnType<typeof resolveAttempt>>;
   try {
-    dispatch = await preflightAttempt(repository, run, key, messages);
+    dispatch = await resolveAttempt(repository, run, key);
   } catch (error) {
     input.signal?.throwIfAborted();
     if (key.operation !== "hypotheses_repair") throw error;
@@ -171,13 +158,13 @@ export async function dispatchDreamingAttempt(
         operationId: `dreaming.${key.operation}`,
         operationKind: (key.operation === "review" || key.operation === "hypotheses_repair") ? "post_reveal_viewer"
           : key.operation === "field_guide" ? "field_guide_update" : "viewer_notes_reflection",
-        configuredRetries: 0, capacityProtectedRouting: true, requireVerifiedRouting: true,
-        providerRouting: dispatch.routing, signal: guardSignal, internalOnStreamEvent, attempt: input.attempt,
+        configuredRetries: 0, dreamingAdvisory: true, providerRouting: dispatch.routing,
+        signal: guardSignal, internalOnStreamEvent, attempt: input.attempt,
         onAttemptStart: async () => {
-          const current = await currentReviewRoute(repository, run);
+          const current = await resolveAttempt(repository, run, key);
           if (JSON.stringify(current.config) !== JSON.stringify(dispatch.config)
-            || JSON.stringify(current.model.capabilities) !== JSON.stringify(dispatch.capabilities)) {
-            throw new Error("Dreaming provider configuration changed during preflight.");
+            || current.modelId !== dispatch.modelId) {
+            throw new Error("Dreaming provider configuration changed before dispatch.");
           }
           guardSignal.throwIfAborted();
           if (beforeReserve && !await beforeReserve()) {
@@ -200,6 +187,7 @@ export async function dispatchDreamingAttempt(
     await renewal;
     if (blocked && !reserved) return;
     if (!reserved || heartbeatAbort.signal.aborted) throw error;
+    const details = providerErrorDetails(error instanceof ProviderExecutionError ? error.causeError : error);
     const outcome = classifyProviderFailure(error);
     const evidence = outcome === "response_finished"
       ? providerAttemptOutcomes(error).find(attempt => attempt.outcome === "response_finished")?.responseEvidence : undefined;
@@ -207,6 +195,16 @@ export async function dispatchDreamingAttempt(
       ? { kind: "dispatch_unknown" }
       : { kind: "failed", reason: isOutputLimitFailure(error) ? "output_limit" : "provider_failure", evidence });
     input.signal?.throwIfAborted();
+    const status = details?.httpStatus ? `HTTP ${details.httpStatus} · ` : "";
+    // Never echo raw provider bodies, prompts or credential strings into the UI.
+    const pl = run.snapshot.language === "pl";
+    const reason = isOutputLimitFailure(error) ? (pl ? "Limit odpowiedzi" : "Output limit")
+      : details?.httpStatus === 413 ? (pl ? "Żądanie za duże" : "Request too large")
+      : /context (?:length|window|available)|maximum context|too many tokens|context_length_exceeded/i.test(details?.message ?? "")
+        ? (pl ? "Przekroczony limit kontekstu" : "Context limit exceeded")
+        : details?.httpStatus === 429 ? (pl ? "Limit wywołań" : "Rate limit")
+        : details?.code ?? outcome;
+    input.onProviderFailure?.(`${key.operation} #${key.slot + 1} · ${status}${reason} · ${details?.phase ?? "—"} · ${outcome}`);
     return;
   } finally {
     if (heartbeat) clearInterval(heartbeat);

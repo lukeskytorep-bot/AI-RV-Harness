@@ -76,6 +76,7 @@ fn chat_request(provider: ProviderKind, model_id: &str) -> ProviderChatRequest {
         custom_compatibility_profile: None,
         rv_ttt: None,
         rv_run_busy: false,
+        dreaming_stage: None,
         custom_streaming_enabled: false,
         timeout_ms: None,
         timeout_policy: None,
@@ -3730,12 +3731,26 @@ fn direct6_chat_sse_usage_and_partial_failure() {
 }
 
 #[test]
-fn direct6_unknown_model_requires_auto() {
-    let mut r = chat_request(ProviderKind::Openai, "gpt-unknown");
-    validate_chat_request(&r).unwrap();
-    r.temperature = Some(0.7);
-    assert!(validate_chat_request(&r).is_err());
-    r.temperature = None;
-    r.reasoning_effort = Some("low".into());
-    assert!(validate_chat_request(&r).is_err());
+fn openai_dreaming_only_delegates_the_output_ceiling() {
+    for (model, stage, budget) in [
+        ("gpt-4o", "review", 32768_u32),
+        ("gpt-4.1", "field_guide", 34816),
+        ("gpt-4.1", "viewer_notes", 50176),
+        ("gpt-4o", "hypotheses_repair", 49152),
+    ] {
+        let mut request = chat_request(ProviderKind::Openai, model);
+        request.max_output_tokens = Some(budget);
+        assert_eq!(validate_chat_request(&request).unwrap_err(), "OpenAI model output limit exceeded");
+        request.dreaming_stage = Some(serde_json::from_value(json!(stage)).unwrap());
+        validate_chat_request(&request).unwrap();
+        let (_, body) = build_chat_request(&request, "https://api.openai.com/v1").unwrap();
+        assert_eq!(body["max_completion_tokens"], json!(budget));
+        assert!(body.get("dreamingStage").is_none());
+        request.temperature = Some(3.0);
+        assert!(validate_chat_request(&request).is_err());
+        request.temperature = None;
+        request.seed = Some(42);
+        assert!(validate_chat_request(&request).is_err());
+    }
+    assert!(serde_json::from_value::<DreamingStage>(json!("training")).is_err());
 }

@@ -249,6 +249,7 @@ export async function resolveEffectiveRequestEnvelope(input: {
   endpointDiscovery?: OpenRouterEndpointDiscovery;
   capacityProtectedRouting?: boolean;
   requireVerifiedRouting?: boolean;
+  dreamingAdvisory?: boolean;
   streamWorkflowContext?: StreamWorkflowContext;
 }): Promise<EffectiveDispatchDecision> {
   const inputEstimate = estimateProviderInputTokens(input.messages);
@@ -276,7 +277,15 @@ export async function resolveEffectiveRequestEnvelope(input: {
   // Hosted capacity is unknown when discovery supplies no trusted limits.
   // It follows the same unverified-capacity path as other direct providers.
   if (input.config.provider === "ollama_cloud") certainty = "unknown";
-  if (input.config.provider === "openrouter") {
+  if (input.config.provider === "openrouter" && input.dreamingAdvisory
+    && input.operationId?.startsWith("dreaming.") && !input.requireVerifiedRouting) {
+    // Let OpenRouter decide on the actual payload. Preserve explicit constraints.
+    certainty = "unknown";
+    endpointRoutingMode = "unknown_attempt";
+    if (capacityEnvelope.manualSamplingParameters.length) {
+      providerRouting = { ...providerRouting, requireParameters: true };
+    }
+  } else if (input.config.provider === "openrouter") {
     if (!input.endpointDiscovery) {
       throw new Error("OpenRouter endpoint discovery callback is required for effective request resolution.");
     }

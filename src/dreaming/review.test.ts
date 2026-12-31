@@ -33,15 +33,15 @@ vi.mock("../providers/native", async importOriginal => ({
   discoverOpenRouterModelEndpoints: vi.fn(),
 }));
 
-async function fixture({ notebook = false, mode = "concepts", batches = [["s1"]], provider = "openai" }: {
-  notebook?: boolean; mode?: "full" | "concepts"; batches?: string[][]; provider?: "openai" | "openrouter";
+async function fixture({ temperature, notebook = false, mode = "concepts", batches = [["s1"]], provider = "openai" }: {
+  temperature?: number; notebook?: boolean; mode?: "full" | "concepts"; batches?: string[][]; provider?: "openai" | "openrouter";
 } = {}) {
   const config = { ...defaultConfig, provider };
   const identity = { ...defaultIdentity, provider, modelRoute: `${provider}:model` };
   const capabilities: ProviderModel["capabilities"] = {
     source: "provider", contextTokens: 200_000, maxOutputTokens: 60_000, inputModalities: ["text"],
     outputModalities: ["text"], supportsVision: false, supportsStreaming: false,
-    reasoning: { supported: false, efforts: [], confidence: "unknown" }, temperature: { supported: false, confidence: "unknown" },
+    reasoning: { supported: false, efforts: [], confidence: "unknown" }, temperature: { supported: temperature !== undefined, confidence: "unknown" },
     supportedParameters: ["max_tokens"], capturedAt: "t",
   };
   const model = { provider: config.provider, providerConfigId: config.id, modelId: identity.modelId, route: identity.modelRoute,
@@ -64,7 +64,7 @@ async function fixture({ notebook = false, mode = "concepts", batches = [["s1"]]
         budgets: ([0, 1] as const).map(slot => {
           const maxOutputTokens = slot === 0 ? 32768 : 49152;
           return { operation: "review", slot, requestedOutputTokens: maxOutputTokens, effectiveOutputTokens: maxOutputTokens,
-            inputTokens: 100_000, requiredContext: 150_000, verified: true, settings: resolveGenerationSettings(capabilities, { maxOutputTokens }),
+            inputTokens: 100_000, requiredContext: 150_000, verified: true, settings: resolveGenerationSettings(capabilities, { maxOutputTokens, temperature }),
             timeout: resolveProviderTimeoutPolicy("analytical", 120_000), ...(provider === "openrouter" ? { routing: { only: ["frozen"] } } : {}) };
         }),
       },
@@ -279,16 +279,30 @@ describe("DREAM-3 review", () => {
       .resolves.toEqual({ "s1-event": "changed" });
   });
 
-  it("blocks context drift and lease competition before spending a slot", async () => {
+  it("preserves frozen temperature through resume and retry after metadata loss", async () => {
+    const harness = await fixture({ temperature: 0.42 });
+    const lease = await harness.store.claim(scope, "run", "first-owner");
+    await harness.store.stop(scope, "run", lease);
+    harness.model.capabilities.temperature = { supported: false, confidence: "unknown" };
+    const chat = vi.fn<ProviderChatAttempt>().mockResolvedValueOnce(response("invalid"))
+      .mockResolvedValueOnce(response(done("s1")));
+    expect((await harness.review(chat)).state).toBe("done");
+    expect(chat.mock.calls.map(([r]) => r.settings.effective.temperature)).toEqual([0.42, 0.42]);
+    expect(chat.mock.calls.map(([r]) => r.dreamingStage)).toEqual(["review", "review"]);
+  });
+
+  it("keeps lease protection but sends despite context drift", async () => {
     const harness = await fixture();
-    const chat = vi.fn<ProviderChatAttempt>();
+    const chat = vi.fn<ProviderChatAttempt>().mockResolvedValue(response(done("s1")));
     harness.model.capabilities.contextTokens = 33_000;
-    await expect(harness.review(chat)).rejects.toThrow("no longer fits");
-    expect((await harness.load()).attempts).toHaveLength(0);
-    expect(chat).not.toHaveBeenCalled();
+    harness.model.capabilities.maxOutputTokens = 1024;
     const lease = await harness.store.claim(scope, "run", "other-owner");
     await expect(harness.review(chat)).rejects.toThrow("unavailable");
+    expect((await harness.load()).attempts).toHaveLength(0);
+    expect(chat).not.toHaveBeenCalled();
     await harness.store.stop(scope, "run", lease);
+    expect((await harness.review(chat)).state).toBe("done");
+    expect(chat.mock.calls[0][0].settings.effective.maxOutputTokens).toBe(32768);
   });
 
   it("does not reserve generation in Browser without a transport", async () => {
@@ -298,20 +312,26 @@ describe("DREAM-3 review", () => {
     expect((await harness.load()).attempts).toHaveLength(0);
   });
 
-  it("uses fresh OpenRouter data and never replaces an unavailable frozen route", async () => {
+  it("resumes with the frozen OpenRouter restriction even without metadata", async () => {
     const harness = await fixture({ provider: "openrouter" });
     const discovery = vi.mocked(discoverOpenRouterModelEndpoints);
-    const endpoint = (tag: string) => ({ tag, context_length: 210_000, max_completion_tokens: 65_536 });
-    discovery.mockResolvedValueOnce({ data: { endpoints: [endpoint("other")] } });
+    discovery.mockClear().mockRejectedValue(new Error("offline"));
     const transport = vi.fn<ProviderChatAttempt>().mockResolvedValue(response(done("s1")));
-    await expect(harness.review(transport)).rejects.toThrow("no longer fits");
-    expect((await harness.load()).attempts).toHaveLength(0);
-    expect(transport).not.toHaveBeenCalled();
-
-    discovery.mockResolvedValueOnce({ data: { endpoints: [endpoint("frozen"), endpoint("other")] } });
     expect((await harness.review(transport)).state).toBe("done");
+    expect(discovery).not.toHaveBeenCalled();
     expect(transport.mock.calls[0][0].providerRouting?.only).toEqual(["frozen"]);
     expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports the rejected step and HTTP status without copying private provider text", async () => {
+    const harness = await fixture({ provider: "openrouter" });
+    const onProviderFailure = vi.fn();
+    const attempt = vi.fn<ProviderChatAttempt>().mockRejectedValue({
+      code: "http_status", phase: "reading_body", httpStatus: 400, message: "maximum context PRIVATE-PROMPT",
+    });
+    await executeDreamingReview({ repository: harness.repository, scope, runId: "run", attempt, onProviderFailure });
+    expect(onProviderFailure).toHaveBeenCalledWith(expect.stringContaining("review #1 · HTTP 400 · Context limit exceeded"));
+    expect(JSON.stringify(onProviderFailure.mock.calls)).not.toContain("PRIVATE-PROMPT");
   });
 
   it("STOP releases a run with uncertain dispatch without automatic repeat", async () => {
