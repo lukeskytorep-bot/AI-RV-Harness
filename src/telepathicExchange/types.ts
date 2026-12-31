@@ -154,6 +154,7 @@ export interface TelepathicBlindSubmission {
 }
 
 export interface TelepathicReflectionRecord {
+  revealImageReadFailed?: true;
   participantId: string;
   role: TelepathicRole;
   reflection?: string;

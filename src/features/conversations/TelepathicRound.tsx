@@ -152,6 +152,10 @@ export function TelepathicRound({ pl, seriesId, round, rounds, activeRoundIndex,
             </div>
           </header>
           <div className="telepathic-participant-body">
+            {revealed && !lead && round.reflectionsByParticipant[participant.id]?.revealImageReadFailed &&
+              <p className="telepathic-visibility-note" role="status">{pl
+                ? "Nie udało się odczytać wszystkich zdjęć celu. Ten odbiorca otrzymał Reveal bez zdjęć."
+                : "Some target images could not be read. This receiver received the Reveal without images."}</p>}
             {!revealed && lead && targetStatus && <p className="telepathic-card-state">
               {transmitted ? (pl ? "Przekaz gotowy" : "Transmission ready") : (pl ? "Cel zamrożony" : "Target locked")}
             </p>}

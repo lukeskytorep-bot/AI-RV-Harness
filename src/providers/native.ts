@@ -321,12 +321,6 @@ function nativeConfig(config: ProviderConfig): {
   };
 }
 
-/** Pending identity metadata, never a generation or authentication success response. */
-export async function inspectNativeConnectionBinding(binding: import("./nativeConnectionIdentity").NativeConnectionSnapshot): Promise<{binding:import("./nativeConnectionIdentity").NativeConnectionSnapshot;generationAvailable:false}> {
-  requireDesktop();
-  return invoke("native_connection_binding", { binding });
-}
-
 export async function activateOllamaCloud(binding: import("./nativeConnectionIdentity").NativeConnectionSnapshot): Promise<string> {
   requireDesktop();
   return invoke("activate_ollama_cloud", { binding });

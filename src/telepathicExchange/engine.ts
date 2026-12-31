@@ -562,12 +562,12 @@ async function ensureBlind(
 async function revealImagesForParticipant(
   target: NonNullable<TelepathicRoundState["target"]>,
   route: ResolvedTelepathicAiRoute,
-): Promise<{ canReadImages: boolean; images: Array<{ mimeType: string; dataBase64: string }> }> {
+): Promise<{ readFailed?: true; canReadImages: boolean; images: Array<{ mimeType: string; dataBase64: string }> }> {
   if (!target.assets.length || !route.model.capabilities.supportsVision || !route.model.capabilities.inputModalities.includes("image")) {
     return { canReadImages: false, images: [] };
   }
   const usable = target.assets.filter((asset) => Boolean(asset.path));
-  if (usable.length !== target.assets.length) return { canReadImages: false, images: [] };
+  if (usable.length !== target.assets.length) return { readFailed: true, canReadImages: false, images: [] };
   try {
     const images = await Promise.all(usable.map((asset) => loadRevealImageForJudge({
       artifactId: asset.artifactId,
@@ -579,7 +579,7 @@ async function revealImagesForParticipant(
     })));
     return { canReadImages: true, images };
   } catch {
-    return { canReadImages: false, images: [] };
+    return { readFailed: true, canReadImages: false, images: [] };
   }
 }
 
@@ -621,6 +621,7 @@ async function ensureRevealAndReflections(
       participantId: item.id,
       role: isSender ? "sender" : "receiver",
       reflection: reflectionText ?? "",
+      ...("readFailed" in revealMaterial && revealMaterial.readFailed ? { revealImageReadFailed: true as const } : {}),
     };
     round.reflectionsByParticipant[item.id] = reflection;
     await saveCheckpoint(deps, state);

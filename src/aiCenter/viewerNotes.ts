@@ -23,7 +23,7 @@ import type {
 } from "./types";
 import { loadRevealImageForJudge } from "../artifacts/native";
 import { assertViewerNoteBasePair, viewerNoteBaseFromSnapshot } from "./baseVersion";
-import { ensureViewerIdentityForRoute, prepareViewerRoute } from "./viewerIdentityRoute";
+import { ensureViewerIdentityForRoute } from "./viewerIdentityRoute";
 import { requireExistingViewerIdentity } from "./viewerIdentitySelection";
 
 export const VIEWER_NOTES_ESTIMATOR_VERSION = "conservative-char-v1" as const;
@@ -553,17 +553,6 @@ async function runViewerNoteReflectionOwned(input: {
 
 export function currentViewerNotesLabel(bundle: ViewerNoteBundle): string {
   return bundle.activeVersion ? `v${bundle.activeVersion.versionNumber}` : "No notes yet";
-}
-
-export async function aiIdentityMatchesRoute(identity: AiIdentity, config: ProviderConfig, model: ProviderModel): Promise<boolean> {
-  const result = await prepareViewerRoute(config, model);
-  if (!result.ok) return false;
-  const route = result.value;
-  return identity.role === "viewer" && identity.routeStatus === "available"
-    && identity.providerConfigId === route.providerConfigId && identity.provider === route.provider
-    && identity.credentialFingerprint === route.credentialFingerprint
-    && identity.normalizedBaseUrl === route.baseUrl
-    && identity.modelId === route.modelId && identity.modelRoute === route.modelRoute;
 }
 
 export const runViewerNoteReflection = (input: Parameters<typeof runViewerNoteReflectionOwned>[0]) => withRvWorkflow(input.repository as AppRepository,input.sessionId,input.signal,(repository,signal)=>runViewerNoteReflectionOwned({...input,repository,signal}));

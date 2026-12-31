@@ -74,6 +74,7 @@ it.each(["conversation_exchange", "ai_ai_training"] as const)("%s keeps private 
   expect(telepathicThinkingRows(state)).toEqual([]);
   expect(host.textContent).toContain("Topic hidden");
   expect(host.querySelector('[aria-current="step"]')?.textContent).toContain("Reception");
+  expect(host.textContent).not.toContain("Reveal without images");
   expect(host.querySelector(".telepathic-reveal")).toBeNull();
   expect([...host.querySelectorAll(".telepathic-participant-card h3")].map(node => node.textContent)).toEqual([
     "Sender", mode === "conversation_exchange" ? "Receiver · You" : "Receiver", "Other receiver",
@@ -86,10 +87,12 @@ it.each(["conversation_exchange", "ai_ai_training"] as const)("%s keeps private 
 
   round.status = "completed";
   round.revealedAt = time;
+  round.reflectionsByParticipant.observer = { participantId: "observer", role: "receiver", revealImageReadFailed: true };
   state.transcript[4].kind="reflection";
   state.transcript[4].providerCallId="review";
   expect(telepathicThinkingRows(state).map(row=>row.id)).toEqual(["tel:target","tel:receiver","tel:review"]);
   await render();
+  expect(host.textContent).toContain("Reveal without images");
   const finalEvent={...state.transcript[4],id:"final",roundId:undefined,stage:"series_reflection",providerCallId:"final",sequence:6};
   const withFinal={...state,transcript:[...state.transcript,finalEvent]};
   expect(telepathicThinkingRows(withFinal).some(row=>row.id==="tel:final")).toBe(false);
@@ -136,6 +139,7 @@ it.each(["conversation_exchange", "ai_ai_training"] as const)("%s keeps private 
   delete round.revealedAt;
   round.status = "cancelled";
   await render();
+  expect(host.textContent).not.toContain("Reveal without images");
   expect(host.querySelector(".telepathic-reveal")).toBeNull();
   expect(host.querySelector('[aria-current="step"]')).toBeNull();
   expect(host.innerHTML).not.toMatch(/TARGET_PRIVATE|IMAGE_PRIVATE|BLIND_PRIVATE|REFLECTION_PRIVATE/);

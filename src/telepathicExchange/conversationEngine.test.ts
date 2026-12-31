@@ -77,7 +77,7 @@ describe("Conversation telepathic exchange human interaction", () => {
     expect(await store.getTelepathicSeries(config.seriesId)).toEqual(series);
   });
 
-  it("runs human-sender and human-receiver rounds without revealing target or prior-round data early", async () => {
+  it.each(["text", "missing", "unreadable"])("keeps blind isolation and reports image read failures only for vision receivers (%s)", async mode => {
     const store = new InMemoryTelepathicExchangeStore();
     const captured: string[] = [];
     let call = 0;
@@ -90,11 +90,16 @@ describe("Conversation telepathic exchange human interaction", () => {
       if (content.includes("Reply YES or NO")) return { content: "NO", usage: {}, providerRequestId: `r${++call}` };
       return { content: "AI reflection", usage: {}, providerRequestId: `r${++call}` };
     };
+    const receiver = model();
+    if (mode !== "text") {
+      receiver.capabilities.supportsVision = true;
+      receiver.capabilities.inputModalities = ["text", "image"];
+    }
     const deps = {
       store,
       providerAttempt: attempt,
       resolveRoute: async (participant: TelepathicParticipant): Promise<ResolvedTelepathicAiRoute> => ({
-        snapshot: structuredClone(participant.ai!), providerConfig: providerConfig(), model: model(), requestedSettings: { temperature: 0.9 },
+        snapshot: structuredClone(participant.ai!), providerConfig: providerConfig(), model: receiver, requestedSettings: { temperature: 0.9 },
         validatedIdentity: { profileId: participant.ai!.profileId, workspaceId: participant.ai!.workspaceId, aiIdentityId: participant.ai!.aiIdentityId, credentialFingerprint: participant.ai!.credentialFingerprint },
       }),
     };
@@ -103,11 +108,15 @@ describe("Conversation telepathic exchange human interaction", () => {
     let state = await advanceTelepathicConversationSeries(deps, config.seriesId);
     expect(telepathicConversationHumanStep(state).kind).toBe("prepare_target");
 
-    state = await saveHumanTelepathicTarget(deps, config.seriesId, { content: "HUMAN_TARGET_ALPHA" });
+    state = await saveHumanTelepathicTarget(deps, config.seriesId, { content: "HUMAN_TARGET_ALPHA", assets: [{
+      artifactId: "image", kind: "image", originalFileName: "target.png", mimeType: "image/png",
+      size: 12, sha256: "a".repeat(64), path: mode === "missing" ? undefined : "/missing/target.png",
+    }] });
     expect(telepathicConversationHumanStep(state).kind).toBe("confirm_transmission");
     await confirmHumanTelepathicTransmission(deps, config.seriesId);
     state = await advanceTelepathicConversationSeries(deps, config.seriesId);
     expect(state.rounds[0].revealedAt).toBeTruthy();
+    expect(state.rounds[0].reflectionsByParticipant[ai.id].revealImageReadFailed).toBe(mode === "text" ? undefined : true);
     expect(telepathicConversationHumanStep(state)).toMatchObject({ kind: "reflection", role: "sender" });
     expect(captured.find((item) => item.includes("Please give your first description"))).not.toContain("HUMAN_TARGET_ALPHA");
 
