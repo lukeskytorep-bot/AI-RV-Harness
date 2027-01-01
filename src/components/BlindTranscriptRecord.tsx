@@ -56,7 +56,7 @@ export function BlindTranscriptRecord({ events, fallbackTranscript, interfaceLan
       {block.note && <p className="blind-transcript-instruction-note">{block.note}</p>}
       <ThinkingBlock id={block.thinkingId} />
       <SafeMarkdown content={block.content} />
-      {byKey.get(block.key)?.map(item=><PhaseSketch key={item.key} item={item} pl={interfaceLanguage==="pl"}/>)}
+      {byKey.get(block.key)?.map(item=><PhaseSketch key={item.key} item={item} events={events} pl={interfaceLanguage==="pl"}/>)}
     </section>)}
   </div>;
 }

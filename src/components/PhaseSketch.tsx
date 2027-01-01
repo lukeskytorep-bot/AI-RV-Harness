@@ -1,11 +1,25 @@
+import type { SessionEventRecord } from "../sessions/types";
 import { useState } from "react";
 import { sketches, sketchUrl, sketchPng } from "../sessions/svgSketch";
 import { ThinkingBlock } from "./ThinkingBlock";
 
-export function PhaseSketch({item,pl}:{item:ReturnType<typeof sketches>[number];pl:boolean}) {
+export function PhaseSketch({item,pl,events}:{events:SessionEventRecord[];item:ReturnType<typeof sketches>[number];pl:boolean}) {
   const [zoom,setZoom]=useState(false);
   const [error,setError]=useState(false);
-  if (!item.svg) return <p>{pl?"Rysunek SVG nie został wygenerowany. Szczegóły w logu sesji.":"SVG drawing was not generated. See session log."}</p>;
+  if (!item.svg) {
+    const attempts=events.flatMap(event=>{
+      const m=event.metadata;
+      if(event.eventType!=="RCP_SVG_ATTEMPT" || m?.phase!==item.phase ||
+        m.passIndex!==item.pass || !Array.isArray(m.issues)) return [];
+      return m.issues.filter((issue):issue is string=>typeof issue==="string")
+        .map(issue=>(pl?"Próba ":"Attempt ")+String(m.attempt)+" · "+issue);
+    });
+    return <><p>{pl?"Rysunek SVG nie został wygenerowany. Szczegóły w logu sesji.":"SVG drawing was not generated. See session log."}</p>
+      {attempts.length>0 && <details>
+        <summary>{pl?"Diagnostyka SVG":"SVG diagnostics"}</summary>
+        <ul>{attempts.map((issue,index)=><li key={index}>{issue}</li>)}</ul>
+      </details>}</>;
+  }
   const title=(pl?"Szkic po fazie ":"Sketch after phase ")+item.phase;
   const url=sketchUrl(item.svg);
   const filename="rcp-"+item.pass+"-"+item.phase;

@@ -8,7 +8,11 @@ interface RuntimeExtension {
   recoveryBlock?: TelepathicSeriesState["recoveryBlock"];
   termination?: TelepathicSeriesState["termination"];
   version: 1;
-  rounds: Record<string, { guidance?: TelepathicSeriesState["rounds"][number]["guidance"]; blind: Record<string, NonNullable<TelepathicSeriesState["rounds"][number]["blindByParticipant"][string]["guidanceResponses"]>> }>;
+  rounds: Record<string, {
+    failedRevealImageReceiverIds?: string[];
+    guidance?: TelepathicSeriesState["rounds"][number]["guidance"];
+    blind: Record<string, NonNullable<TelepathicSeriesState["rounds"][number]["blindByParticipant"][string]["guidanceResponses"]>>;
+  }>;
   calls: Record<string, Pick<TelepathicSeriesState["providerCalls"][number], "usage" | "elapsedMs" | "physicalAttempts" | "costSource" | "finishReason" | "requestMessages" | "requestSettings" | "outputBudgetSnapshot" | "outputDiagnostics" | "responseEvidence" | "transportFailure" | "recovery" | "retryOfCallId" | "manualRetryAuthorization" | "manualRetryOfCallId">>;
   transcript?: TelepathicSeriesState["transcript"];
   finalization?: TelepathicSeriesState["finalization"];
@@ -16,10 +20,18 @@ interface RuntimeExtension {
   archivedAt?: string;
   archiveRevision?: number;
 }
+function failedRevealImageReceiverIds(round: TelepathicSeriesState["rounds"][number]) {
+  const ids = Object.values(round.reflectionsByParticipant)
+    .filter(record => record.role === "receiver" && record.revealImageReadFailed === true)
+    .map(record => record.participantId);
+  return ids.length ? ids : undefined;
+}
+
 export function serializeTelepathicPlan(state: TelepathicSeriesState): string {
   const runtime: RuntimeExtension = {
     version: 1, termination: state.termination, recoveryBlock: state.recoveryBlock,
     rounds: Object.fromEntries(state.rounds.map(round => [round.assignment.roundId, { guidance: round.guidance,
+      failedRevealImageReceiverIds: failedRevealImageReceiverIds(round),
       blind: Object.fromEntries(Object.values(round.blindByParticipant).filter(blind => blind.guidanceResponses).map(blind => [blind.participantId, blind.guidanceResponses!])) }])),
     calls: Object.fromEntries(state.providerCalls.map(({ id,usage,elapsedMs,physicalAttempts,costSource,finishReason,requestMessages,requestSettings,outputBudgetSnapshot,outputDiagnostics,responseEvidence,transportFailure,recovery,retryOfCallId,manualRetryAuthorization,manualRetryOfCallId }) => [id,{usage,elapsedMs,physicalAttempts,costSource,finishReason,requestMessages,requestSettings,outputBudgetSnapshot,outputDiagnostics,responseEvidence,transportFailure,recovery,retryOfCallId,manualRetryAuthorization,manualRetryOfCallId}])),
     transcript: state.transcript, finalization: state.finalization, activeElapsedMs: state.activeElapsedMs,
@@ -36,6 +48,13 @@ export function restoreTelepathicRuntime(state: TelepathicSeriesState, storedPla
     const extension = runtime.rounds[round.assignment.roundId];
     if (!extension) continue;
     round.guidance = extension.guidance;
+    if (Array.isArray(extension.failedRevealImageReceiverIds)) {
+      for (const record of Object.values(round.reflectionsByParticipant)) {
+        if (record.role === "receiver" && extension.failedRevealImageReceiverIds.includes(record.participantId)) {
+          record.revealImageReadFailed = true;
+        }
+      }
+    }
     for (const [id,responses] of Object.entries(extension.blind)) {
       if (!round.blindByParticipant[id]) throw new Error("Guidance without a persisted blind submission.");
       round.blindByParticipant[id].guidanceResponses = responses;

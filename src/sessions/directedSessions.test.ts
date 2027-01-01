@@ -269,3 +269,18 @@ it("sends an off-canvas sketch back for repair and keeps the clipped replacement
   const events=await repository.listSessionEvents(result.sessionId);
   expect(events.filter(e=>e.eventType==="RCP_SVG" && e.metadata?.svg)).toHaveLength(3);
 });
+
+it("accepts Gemma viewBox and RGBA without requesting a second drawing",async()=>{
+  const {repository}=setup();
+  let requests=0;
+  const result=await runner("rcp",repository,{svgSketches:true,sessionFocus:undefined,
+    chat:async({messages}:{messages:ProviderMessage[]})=>{
+      if(!messages[0].content.includes("Sketch only spatial")) return {content:"Evidence",usage:{}};
+      requests++;
+      return {content:'<svg viewBox="0 0 800 600"><rect x="20" y="20" width="160" height="30" fill="rgba(169,169,169,0.3)"/></svg>',usage:{}};
+    }});
+  expect(requests).toBe(3);
+  const events=await repository.listSessionEvents(result.sessionId);
+  expect(events.filter(e=>e.eventType==="RCP_SVG" && e.metadata?.svg)).toHaveLength(3);
+  expect(result.transcript).not.toContain("<svg");
+});

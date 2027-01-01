@@ -373,3 +373,29 @@ if (process.env.RVH_CHECKPOINT_BENCHMARK === "1") it("measures SQLite checkpoint
   expect((await repository.getTelepathicSeries(config.seriesId))?.providerCalls).toHaveLength(240);
  } finally { db.close(); }
 });
+
+it("persists Reveal image warnings only for the affected receiver and round across SQLite reopen", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "telepathy-warning-"));
+  const file = join(dir, "series.sqlite");
+  try {
+    const state = createTelepathicSeriesState({ ...config, roundCount: 2 });
+    for (const [index, round] of state.rounds.entries()) {
+      round.revealedAt = "2026-12-31T12:00:00Z";
+      round.reflectionsByParticipant.a = {
+        participantId: "a", role: "receiver", reflection: "Text received",
+        ...(index === 0 ? { revealImageReadFailed: true as const } : {}),
+      };
+      round.reflectionsByParticipant.lead = { participantId: "lead", role: "sender", reflection: "Sent" };
+    }
+    const writer = database(new DatabaseSync(file));
+    try { await writer.repository.saveTelepathicSeries(state); }
+    finally { writer.db.close(); }
+
+    const reader = database(new DatabaseSync(file), false);
+    try {
+      const loaded = await reader.repository.getTelepathicSeries("sqlite");
+      expect(loaded?.rounds.map(r => r.reflectionsByParticipant))
+        .toEqual(state.rounds.map(r => r.reflectionsByParticipant));
+    } finally { reader.db.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

@@ -1,14 +1,13 @@
+import { repairSketch, sketchPaint } from "./svgRepair";
 import type { SessionEventRecord } from "./types";
 
-// Only rebuild known geometric primitives. Never mount or decode the input as HTML/XML.
+// Only rebuild known geometric primitives and plain labels. Never mount or decode the input as HTML/XML.
 const geometry = new Map(Object.entries({
-  line:"x1 y1 x2 y2", circle:"cx cy r", ellipse:"cx cy rx ry",
+  text:"x y", line:"x1 y1 x2 y2", circle:"cx cy r", ellipse:"cx cy rx ry",
   rect:"x y width height", polygon:"points", polyline:"points", path:"d",
 }));
 const root = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500">';
 const numeric = (v:string) => /^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(v) && Math.abs(Number(v)) <= 4000;
-const paint = /^(?:none|black|white|grey|gray|red|green|blue|orange|purple|brown|yellow|#[a-fA-F0-9]{3}(?:[a-fA-F0-9]{3})?)$/;
-
 const widths=new Map(Object.entries({M:2,L:2,H:1,V:1,C:6,S:4,Q:4,T:2,A:7,Z:0}));
 const numberToken=/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
 
@@ -62,11 +61,7 @@ function transformList(value:string){
   });
 }
 
-function validPaint(v:string){
-  if(paint.test(v)) return true;
-  const rgb=/^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i.exec(v);
-  return !!rgb && rgb.slice(1).every(x=>Number(x)<=255);
-}
+const validPaint=(v:string)=>sketchPaint(v)!==undefined;
 
 const presentation=new Map<string,(v:string)=>boolean>([
   ["fill",validPaint],["stroke",validPaint],
@@ -91,8 +86,10 @@ export function parseSketch(raw:string) {
     .replace(/<(line|rect|circle|ellipse|polygon|polyline|path)\b([^<>]*?)(?<!\/)>/g,"<$1$2/>")
     .replace(/(["'])\s*[,;]\s*(?=[\w-]+\s*=)/g,"$1 ")
     .replace(/<\/svg\s*$/,"</svg>");
+  draft=draft.replace(/^<\?xml\s+version=["']1\.0["'](?:\s+encoding=["']utf-8["'])?\s*\?>\s*/i,"");
   if (/^<svg\b/.test(draft) && !draft.includes("</svg>") && draft.endsWith(">")) draft+="</svg>";
-  const parts=draft.match(/<[^<>]*>|[^<>]+|[<>]/g)?.filter(x=>x.trim()) ?? [];
+  draft=repairSketch(draft);
+  const parts=draft.match(/<text\b[^<>]*>[^<>]*<\/text>|<[^<>]*>|[^<>]+|[<>]/g)?.filter(x=>x.trim()) ?? [];
   if (parts.length>514) return {draft,svg:"",issues:["Too many elements. Maximum 256 shapes and groups combined."]};
   if (!/^<svg[\s>]/.test(parts[0]??"")) issues.push("Missing svg root");
   if (parts.at(-1)!=="</svg>") issues.push("Missing closing svg");
@@ -107,13 +104,17 @@ export function parseSketch(raw:string) {
       else shapes.push("</g>");
       return;
     }
-    const tag=/^<([a-z]+)\b([^<>]*?)\/?\s*>$/.exec(part);
+    const label=/^(<text\b[^<>]*>)([^<>]+)<\/text>$/.exec(part);
+    const tag=/^<([a-z]+)\b([^<>]*?)\/?\s*>$/.exec(label?.[1]??part);
     const name=tag?.[1]??"";
     const isRoot=i===0 && name==="svg";
     const fail=(why:string)=>issues.push("#"+(i+1)+" "+why);
     const group=name==="g";
     if(!isRoot) elements++;
     if (!tag || (!isRoot && !group && !geometry.has(name))) return fail("Unsupported element or malformed tag");
+    if(name==="text" && (!label || label[1].endsWith("/>") ||
+      !/^[\p{L}\p{M}\p{N} .,:!?()°+%/–—→←↑↓-]{1,80}$/u.test(label[2]) || !label[2].trim()))
+      return fail("Use a short plain text label");
     const required=geometry.get(name)?.split(" ")??[];
     const attrs=new Map<string,string>();
     const remainder=tag[2].replace(/\s+([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g,(_,key,a,b)=>{
@@ -124,6 +125,14 @@ export function parseSketch(raw:string) {
         if (!(key==="xmlns" && value==="http://www.w3.org/2000/svg" || key==="viewBox" && value.trim().split(/[\s,]+/).join(" ")==="0 0 800 500")) fail("Invalid root attribute "+key);
       } else if (presentation.has(key)) {
         if (!presentation.get(key)!(value)) fail("Invalid "+key);
+      } else if(name==="text" && key==="font-size"){
+        if(!numeric(value)||+value<1||+value>96) fail("Invalid font-size");
+      } else if(name==="text" && key==="text-anchor"){
+        if(!["start","middle","end"].includes(value)) fail("Invalid text-anchor");
+      } else if(name==="text" && key==="font-weight"){
+        if(!["normal","bold","400","700"].includes(value)) fail("Invalid font-weight");
+      } else if(name==="text" && key==="font-family"){
+        if(!["Arial","sans-serif","serif","monospace"].includes(value)) fail("Invalid font-family");
       } else if (name==="rect" && (key==="rx"||key==="ry")) {
         if(!numeric(value)||+value<0) fail("Invalid corner radius");
       } else if (!required.includes(key)) fail("Unsupported "+key);
@@ -148,17 +157,20 @@ export function parseSketch(raw:string) {
       shapes.push("<g"+attributes(attrs)+">");
       return;
     }
-    geometryCount++;
+    if(!label) geometryCount++;
+    if(name==="rect"||name==="text"){
+      for(const k of ["x","y"]) if(!attrs.has(k)) attrs.set(k,"0");
+    }
     for (const key of required) if (!attrs.has(key)) fail("Missing "+key);
     const inherited=new Map<string,string>();
     for(const parent of groups) for(const [k,v] of parent) inherited.set(k,v);
-    for(const [key,value] of [["stroke","#26364a"],["fill","none"],["stroke-width","2"]]){
+    for(const [key,value] of label?[["stroke","none"],["fill","#26364a"]]:[["stroke","#26364a"],["fill","none"],["stroke-width","2"]]){
       if(!attrs.has(key) && !inherited.has(key)) attrs.set(key,value);
     }
     const style=new Map([...inherited,...attrs]);
     const hidden=groups.some(g=>Number(g.get("opacity"))===0) || Number(attrs.get("opacity"))===0;
-    if (!issues.length && !hidden && mayBeVisible(name,style)) visible=true;
-    shapes.push("<"+name+attributes(attrs)+"/>");
+    if (!label && !issues.length && !hidden && mayBeVisible(name,style)) visible=true;
+    shapes.push("<"+name+attributes(attrs)+(label?">"+label[2]+"</text>":"/>"));
   });
   if(groups.length && parts.at(-1)==="</svg>"){
     const closing="</g>".repeat(groups.length);
@@ -207,7 +219,14 @@ const blankIssue="No visible drawing on the white 800 x 500 canvas. Move or scal
 
 // Conservative rejection before rendering. Keep overlapping shapes and thick strokes.
 function mayBeVisible(name:string,a:Map<string,string>) {
-  const ink=(key:string)=>! /^(none|white|#fff|#ffffff)$/i.test(a.get(key)!);
+  const ink=(key:string)=>{
+    const paint=a.get(key);
+    if(!paint || ["none","white","#fff","#ffffff","transparent"].includes(paint.toLowerCase())) return false;
+    // sketchPaint normalizes functional colors to comma-separated RGB(A).
+    if(!paint.startsWith("rgb")) return true;
+    const [r,g,b,alpha=1]=paint.slice(paint.indexOf("(")+1,-1).split(",").map(Number);
+    return alpha>0 && (r!==255 || g!==255 || b!==255);
+  };
   const stroke=ink("stroke") && Number(a.get("stroke-width"))>0 && Number(a.get("stroke-opacity"))!==0;
   if(!stroke && (name==="line" || !ink("fill") || Number(a.get("fill-opacity"))===0)) return false;
   if(name==="path" || a.has("transform")) return true; // final pixel test after transforms
@@ -236,9 +255,14 @@ export async function validateSketch(raw:string) {
   const parsed=parseSketch(raw);
   if(!parsed.svg || typeof Image==="undefined" || !Image.prototype.decode) return parsed;
   try {
-    const {ctx}=await renderSketch(parsed.svg);
-    const pixels=ctx.getImageData(0,0,1600,1000).data;
-    if(pixels.some(channel=>channel!==255)) return parsed;
+    // Only strip labels from the rebuilt, allowlisted SVG used for the pixel probe.
+    // The full composite must also remain visible (e.g. after white overlays).
+    const geometryOnly=parsed.svg.replace(/<text\b[^<>]*>[^<>]*<\/text>/g,"");
+    const hasInk=async(svg:string)=>{
+      const {ctx}=await renderSketch(svg);
+      return ctx.getImageData(0,0,1600,1000).data.some(channel=>channel!==255);
+    };
+    if(await hasInk(geometryOnly) && (geometryOnly===parsed.svg || await hasInk(parsed.svg))) return parsed;
     parsed.issues.push(blankIssue);
   } catch {
     parsed.issues.push("SVG rendering failed. Simplify the geometry.");
